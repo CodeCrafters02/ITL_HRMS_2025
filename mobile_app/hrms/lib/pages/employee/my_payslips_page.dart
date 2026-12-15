@@ -4,6 +4,7 @@ import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../models/payslip_model.dart';
 import '../../services/payslip_service.dart';
+import '../../services/employee_service.dart';
 import '../../theme/app_stitch_theme.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/stitch_background.dart';
@@ -24,11 +25,22 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> {
   final Map<String, String> _cachedFilePaths = {};
   int? _selectedYear;
   Set<int> _availableYears = {};
+  bool? _dobKnown; // null until the profile is loaded
 
   @override
   void initState() {
     super.initState();
     _fetchPayslips();
+    _loadDobStatus();
+  }
+
+  Future<void> _loadDobStatus() async {
+    try {
+      final resp = await EmployeeService.getEmployeeProfile();
+      if (!mounted || !resp.success || resp.data == null) return;
+      final dob = resp.data!.dateOfBirth;
+      setState(() => _dobKnown = dob != null && dob.trim().isNotEmpty);
+    } catch (_) {}
   }
 
   Future<void> _fetchPayslips() async {
@@ -372,6 +384,29 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> {
                 ),
 
               // Content
+              if (_dobKnown != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(_dobKnown! ? Icons.lock_outline_rounded : Icons.lock_open_rounded, size: 16,
+                          color: _dobKnown! ? const Color(0xFFB45309) : AppStitchTheme.lightOnSurfaceMuted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _dobKnown!
+                              ? 'Password-protected: your date of birth is on record, so your payslip PDFs open with '
+                                  'your date of birth in DDMMYYYY format (e.g. 15 Aug 1995 -> 15081995).'
+                              : 'Not protected: your date of birth is not on record, so payslip PDFs open without a '
+                                  'password. Add it in your profile - later payslips use it in DDMMYYYY format (e.g. 15081995).',
+                          style: TextStyle(fontSize: 12,
+                              color: _dobKnown! ? const Color(0xFFB45309) : AppStitchTheme.lightOnSurfaceMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(child: _buildContent()),
             ],
           ),
@@ -413,7 +448,7 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> {
               Text(
                 _selectedYear != null
                     ? 'No payslips found for $_selectedYear'
-                    : 'Your payslips will appear here once they are rolled out by HR.',
+                    : 'Your payslips will appear here as soon as payroll publishes them.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: AppStitchTheme.lightOnSurfaceMuted,

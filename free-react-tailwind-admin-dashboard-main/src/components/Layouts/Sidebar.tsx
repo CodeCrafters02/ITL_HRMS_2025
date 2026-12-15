@@ -235,8 +235,6 @@ const Sidebar = () => {
 
         markSeen('myTasks', '/employee/my-tasks');
         markSeen('assetRequests', '/employee/asset-requests');
-        markSeen('loanApprovals', '/employee/loan-approvals');
-        markSeen('reimbursementApprovals', '/employee/reimbursement/approvals');
         markSeen('leaveApplicationUpdates', '/employee/leave-application');
         markSeen('leaveApprovals', '/employee/leave-approval');
         markSeen('assignTask', '/employee/assign-task');
@@ -254,9 +252,8 @@ const Sidebar = () => {
 
     const unreadLeaveApprovalCount = Math.max(0, pendingLeaveApprovalIds.filter((id) => !seenLeaveApprovalIds.includes(id)).length);
     const unreadRequestsFolderCount =
-        unreadCount('assetRequests', employeeCounts.assetRequests) +
-        unreadCount('loanApprovals', employeeCounts.loanApprovals);
-    const unreadReimbursementFolderCount = unreadCount('reimbursementApprovals', employeeCounts.reimbursementApprovals);
+        unreadCount('assetRequests', employeeCounts.assetRequests);
+    const unreadReimbursementFolderCount = 0; // approvals moved to the Payroll system
 
     return (
         <div className={semidark ? 'dark' : ''}>

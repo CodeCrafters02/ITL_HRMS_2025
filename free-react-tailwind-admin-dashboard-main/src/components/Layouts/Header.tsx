@@ -227,8 +227,6 @@ const Header = () => {
                 { label: 'Leave Count', path: '/admin/configuration/leave-count' },
                 { label: 'Company Policies', path: '/admin/configuration/company-policies' },
                 { label: 'Office Structure', path: '/admin/configuration/office-structure' },
-                { label: 'Loan Configuration', path: '/admin/loan-configuration' },
-                { label: 'Loan Approvals', path: '/admin/loan-approvals' },
                 { label: 'Seat Approvals', path: '/admin/seat-approvals' },
                 { label: 'Seat Bookings Overview', path: '/admin/seat-bookings-overview' },
                 { label: 'Employee Register', path: '/admin/employee-register' },
@@ -243,12 +241,6 @@ const Header = () => {
                 { label: 'Leave History', path: '/admin/leave-history' },
                 { label: 'Attendance Logs', path: '/admin/attendance-logs' },
                 { label: 'Attendance Details', path: '/admin/attendance-details' },
-                { label: 'Salary Structure', path: '/admin/salary-structure' },
-                { label: 'Salary per Designation', path: '/admin/designation-salary' },
-                { label: 'Payroll Reports', path: '/admin/payroll-batches' },
-                { label: 'Disbursement Statement', path: '/admin/salary-disbursement' },
-                { label: 'Payslip Rollout', path: '/admin/payslip-rollout' },
-                { label: 'Income Config', path: '/admin/income-tax' },
                 { label: 'Assets & Inventory', path: '/admin/assets-inventory' },
                 { label: 'Work From Home', path: '/admin/wfh-management' },
                 { label: 'Calendar', path: '/admin/calendar' },
@@ -256,8 +248,6 @@ const Header = () => {
                 { label: 'Notifications', path: '/admin/notifications' },
                 { label: 'Learning Corner', path: '/admin/learning-corner' },
                 { label: 'Employee References', path: '/admin/employee-references' },
-                { label: 'Reimbursement Categories', path: '/admin/reimbursement/categories' },
-                { label: 'Reimbursement Approvals', path: '/admin/reimbursement/approvals' },
                 { label: 'Reimbursement History', path: '/admin/reimbursement/history' },
             ];
         }
@@ -276,12 +266,10 @@ const Header = () => {
             { label: 'Work From Home', path: '/employee/wfh-request' },
             { label: 'Request Reimbursement', path: '/employee/reimbursement/request' },
             { label: 'My Reimbursements', path: '/employee/reimbursement/status' },
-            { label: 'Reimbursement Approvals', path: '/employee/reimbursement/approvals' },
             { label: 'References', path: '/employee/references' },
             { label: 'Company Policies', path: '/employee/company-policy' },
             ...(isReportingManager
                 ? [
-                      { label: 'Loan Approvals', path: '/employee/loan-approvals' },
                       { label: 'Leave Request', path: '/employee/leave-approval' },
                       { label: 'Assign Task', path: '/employee/assign-task' },
                   ]

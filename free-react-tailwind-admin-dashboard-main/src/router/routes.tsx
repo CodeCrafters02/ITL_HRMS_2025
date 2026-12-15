@@ -180,20 +180,14 @@ const AdminConfRoomStructure = lazy(() => import('../pages/Admin/ConferenceRoomS
 const AdminConfRoomApproval = lazy(() => import('../pages/Admin/ConferenceRoomApproval'));
 const AdminConfRoomOverview = lazy(() => import('../pages/Admin/ConferenceRoomOverview'));
 const AdminNotifications = lazy(() => import('../pages/Admin/Notifications'));
-const AdminDesignationSalary = lazy(() => import('../pages/Admin/DesignationSalary'));
-const AdminSalaryStructure = lazy(() => import('../pages/Admin/SalaryStructure'));
-const AdminPayrollReport = lazy(() => import('../pages/Admin/PayrollReport'));
-const AdminSalaryDisbursement = lazy(() => import('../pages/Admin/SalaryDisbursement'));
-const AdminLoanConfig = lazy(() => import('../pages/Admin/LoanConfig'));
-const AdminLoanApprovals = lazy(() => import('../pages/Admin/LoanApprovals'));
 const WFHManagement = lazy(() => import('../pages/Admin/WFHManagement'));
 const AdminReportees = lazy(() => import('../pages/Admin/Reportees'));
 const AdminGeofencing = lazy(() => import('../pages/Admin/Geofencing'));
 const AdminAssignTask = lazy(() => import('../pages/Admin/AssignTask'));
-const AdminPayslipRollout = lazy(() => import('../pages/Admin/PayslipRollout'));
 const AdminSystemSettings = lazy(() => import('../pages/Admin/SystemSettings'));
 const TeamsChatRedirect = lazy(() => import('../pages/Common/TeamsChatRedirect'));
 const AdminBranding = lazy(() => import('../pages/Admin/Branding'));
+const AdminPayrollIntegration = lazy(() => import('../pages/Admin/PayrollIntegration'));
 
 // Employee Pages
 const EmployeeHub = lazy(() => import('../pages/Employee/EmployeeHub'));
@@ -234,10 +228,8 @@ const EmployeeLeaveApprovals = lazy(() => import('../pages/Employee/LeaveApprova
 const EmployeeMyPayslips = lazy(() => import('../pages/Employee/MyPayslips'));
 
 // Reimbursement Pages
-const ReimbursementCategories = lazy(() => import('../pages/Reimbursement/Categories'));
 const ReimbursementRequest = lazy(() => import('../pages/Reimbursement/Request'));
 const ReimbursementStatus = lazy(() => import('../pages/Reimbursement/Status'));
-const ReimbursementApprovals = lazy(() => import('../pages/Reimbursement/Approvals'));
 const ReimbursementHistory = lazy(() => import('../pages/Reimbursement/History'));
 
 const routes = [
@@ -570,11 +562,6 @@ const routes = [
         path: '/pages/error503',
         element: <ERROR503 />,
         layout: 'blank',
-    },
-    {
-        path: '/admin/payroll-report',
-        element: <AdminPayrollReport />,
-        layout: 'default',
     },
     {
         path: '/admin/wfh-management',
@@ -919,30 +906,6 @@ const routes = [
         element: <AdminAttendanceDetails />,
     },
     {
-        path: '/admin/salary-structure',
-        element: <AdminSalaryStructure />,
-    },
-    {
-        path: '/admin/payroll-batches',
-        element: <AdminPayrollReport />,
-    },
-    {
-        path: '/admin/salary-disbursement',
-        element: <AdminSalaryDisbursement />,
-    },
-    {
-        path: '/admin/payslip-rollout',
-        element: <AdminPayslipRollout />,
-    },
-    {
-        path: '/admin/income-tax',
-        element: <AdminComingSoon />,
-    },
-    {
-        path: '/admin/designation-salary',
-        element: <AdminDesignationSalary />,
-    },
-    {
         path: '/admin/assets-inventory',
         element: <AdminAssetsInventory />,
     },
@@ -969,14 +932,6 @@ const routes = [
     {
         path: '/admin/configuration/office-structure',
         element: <AdminOfficeStructure />,
-    },
-    {
-        path: '/admin/loan-configuration',
-        element: <AdminLoanConfig />,
-    },
-    {
-        path: '/admin/loan-approvals',
-        element: <AdminLoanApprovals />,
     },
     {
         path: '/admin/calendar',
@@ -1049,6 +1004,10 @@ const routes = [
     {
         path: '/admin/branding',
         element: <AdminBranding />,
+    },
+    {
+        path: '/admin/payroll-integration',
+        element: <AdminPayrollIntegration />,
     },
     {
         path: '/employee/hub',
@@ -1188,24 +1147,12 @@ const routes = [
     },
     // Reimbursement Routes
     {
-        path: '/admin/reimbursement/categories',
-        element: <ReimbursementCategories />,
-    },
-    {
         path: '/employee/reimbursement/request',
         element: <ReimbursementRequest />,
     },
     {
         path: '/employee/reimbursement/status',
         element: <ReimbursementStatus />,
-    },
-    {
-        path: '/employee/reimbursement/approvals',
-        element: <ReimbursementApprovals />,
-    },
-    {
-        path: '/admin/reimbursement/approvals',
-        element: <ReimbursementApprovals />,
     },
     {
         path: '/admin/reimbursement/history',
@@ -1218,10 +1165,6 @@ const routes = [
     {
         path: '/employee/wfh-request',
         element: <WFHRequest />,
-    },
-    {
-        path: '/employee/loan-approvals',
-        element: <AdminLoanApprovals />,
     },
 ];
 

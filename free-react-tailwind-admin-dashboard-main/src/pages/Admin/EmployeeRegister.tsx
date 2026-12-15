@@ -14,6 +14,7 @@ import PageHeader from '../../components/Common/PageHeader';
 
 import Modal from '../../components/Common/Modal';
 import Button, { IconButton } from '../../components/Common/Button';
+import { DobPasswordHint } from '../../components/Common/PayslipPasswordHint';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 const API_URL = `${API_BASE_URL}/app/employee/`;
 
@@ -927,7 +928,7 @@ const AdminEmployeeRegister = () => {
                                                                         <option value="other">other</option>
                                                                     </select>
                                                                 </div>
-                                                                <div><label className="font-semibold mb-1 block">DOB</label><input type="date" className="form-input" value={formData.date_of_birth} onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })} /></div>
+                                                                <div><label className="font-semibold mb-1 block">DOB</label><input type="date" className="form-input" value={formData.date_of_birth} onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })} /><DobPasswordHint dob={formData.date_of_birth} /></div>
                                                                 <div><label className="font-semibold mb-1 block">Email</label><input className="form-input" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} /></div>
                                                                 <div><label className="font-semibold mb-1 block">Mobile</label><input className="form-input" value={formData.mobile} onChange={(e) => setFormData({ ...formData, mobile: e.target.value })} /></div>
                                                             </div>
@@ -1132,7 +1133,7 @@ const AdminEmployeeRegister = () => {
                                                                         <option value="other">other</option>
                                                                     </select>
                                                                 </div>
-                                                                <div><label className="font-semibold mb-1 block">DOB</label><input type="date" className="form-input" value={formData.date_of_birth} onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })} /></div>
+                                                                <div><label className="font-semibold mb-1 block">DOB</label><input type="date" className="form-input" value={formData.date_of_birth} onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })} /><DobPasswordHint dob={formData.date_of_birth} /></div>
                                                                 <div><label className="font-semibold mb-1 block">Email *</label><input className="form-input" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} required /></div>
                                                                 <div><label className="font-semibold mb-1 block">Password *</label><input type="password" className="form-input" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} required /></div>
                                                                 <div><label className="font-semibold mb-1 block">Mobile</label><input className="form-input" value={formData.mobile} onChange={(e) => setFormData({ ...formData, mobile: e.target.value })} /></div>

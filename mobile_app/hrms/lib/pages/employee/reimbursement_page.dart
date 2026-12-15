@@ -20,7 +20,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   List<ReimbursementRequest> _myRequests = [];
-  List<ReimbursementRequest> _pendingApprovals = [];
   List<ReimbursementCategory> _categories = [];
   bool _isLoading = true;
   String _filterStatus = 'all';
@@ -28,7 +27,7 @@ class _ReimbursementPageState extends State<ReimbursementPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 1, vsync: this);
     _loadData();
   }
 
@@ -53,9 +52,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         if (results[1].success && results[1].data != null) {
           final all = results[1].data as List<ReimbursementRequest>;
           _myRequests = all;
-          _pendingApprovals = all
-              .where((r) => r.status == ReimbursementStatus.pending)
-              .toList();
         }
       });
     }
@@ -93,55 +89,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         onError: _showError,
       ),
     );
-  }
-
-  Future<void> _approve(ReimbursementRequest req) async {
-    final resp = await ReimbursementService.approveReimbursement(req.id);
-    if (resp.success) {
-      _showSuccess('Request approved');
-      _loadData();
-    } else {
-      _showError(resp.message ?? 'Failed to approve');
-    }
-  }
-
-  Future<void> _reject(ReimbursementRequest req) async {
-    final reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject Reimbursement'),
-        content: TextField(
-          controller: reasonController,
-          decoration: const InputDecoration(
-              labelText: 'Rejection reason', border: OutlineInputBorder()),
-          maxLines: 3,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444),
-                foregroundColor: Colors.white),
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      final resp = await ReimbursementService.rejectReimbursement(
-          req.id, reasonController.text);
-      if (resp.success) {
-        _showSuccess('Request rejected');
-        _loadData();
-      } else {
-        _showError(resp.message ?? 'Failed to reject');
-      }
-    }
   }
 
   List<ReimbursementRequest> get _filteredMyRequests {
@@ -211,32 +158,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
                     indicatorColor: AppStitchTheme.primary,
                     tabs: [
                       const Tab(text: 'My Claims'),
-                      Tab(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('Approvals'),
-                            if (_pendingApprovals.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEF4444),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  _pendingApprovals.length.toString(),
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -248,7 +169,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
                         controller: _tabController,
                         children: [
                           _buildMyClaimsTab(),
-                          _buildApprovalsTab(),
                         ],
                       ),
               ),
@@ -318,35 +238,11 @@ class _ReimbursementPageState extends State<ReimbursementPage>
                     itemCount: _filteredMyRequests.length,
                     itemBuilder: (_, i) => _ReimbursementCard(
                       request: _filteredMyRequests[i],
-                      showActions: false,
                     ),
                   ),
                 ),
         ),
       ],
-    );
-  }
-
-  Widget _buildApprovalsTab() {
-    if (_pendingApprovals.isEmpty) {
-      return _emptyState(
-        icon: Icons.check_circle_outline_rounded,
-        title: 'No Pending Approvals',
-        subtitle: 'All reimbursement requests have been handled.',
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-        itemCount: _pendingApprovals.length,
-        itemBuilder: (_, i) => _ReimbursementCard(
-          request: _pendingApprovals[i],
-          showActions: true,
-          onApprove: () => _approve(_pendingApprovals[i]),
-          onReject: () => _reject(_pendingApprovals[i]),
-        ),
-      ),
     );
   }
 
@@ -382,15 +278,9 @@ class _ReimbursementPageState extends State<ReimbursementPage>
 
 class _ReimbursementCard extends StatelessWidget {
   final ReimbursementRequest request;
-  final bool showActions;
-  final VoidCallback? onApprove;
-  final VoidCallback? onReject;
 
   const _ReimbursementCard({
     required this.request,
-    required this.showActions,
-    this.onApprove,
-    this.onReject,
   });
 
   Color get _statusColor {
@@ -511,43 +401,6 @@ class _ReimbursementCard extends StatelessWidget {
                           color: Color(0xFFEF4444),
                           fontWeight: FontWeight.w500),
                     ),
-                  ),
-                ],
-                if (showActions) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: onReject,
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: const Text('Reject'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFEF4444),
-                            side: const BorderSide(
-                                color: Color(0xFFEF4444), width: 1.5),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: onApprove,
-                          icon: const Icon(Icons.check_rounded, size: 16),
-                          label: const Text('Approve'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ],
               ],

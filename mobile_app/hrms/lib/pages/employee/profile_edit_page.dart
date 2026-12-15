@@ -77,8 +77,8 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       ),
     );
     if (picked != null) {
-      _dobCtrl.text =
-          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+      setState(() => _dobCtrl.text =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}');
     }
   }
 
@@ -339,6 +339,16 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     );
   }
 
+  /// The date of birth is also the payslip PDF password (DDMMYYYY).
+  String _payslipPasswordHint(String dob) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(dob);
+    if (m == null) {
+      return 'Also your payslip PDF password, in DDMMYYYY format (e.g. 15 Aug 1995 -> 15081995). '
+          'Without it, payslips are not password-protected.';
+    }
+    return 'Also your payslip PDF password, in DDMMYYYY format: ${m.group(3)}${m.group(2)}${m.group(1)}';
+  }
+
   Widget _buildDateField() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -352,6 +362,8 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
             ),
         decoration: InputDecoration(
           labelText: 'Date of Birth',
+          helperText: _payslipPasswordHint(_dobCtrl.text),
+          helperMaxLines: 3,
           labelStyle: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,

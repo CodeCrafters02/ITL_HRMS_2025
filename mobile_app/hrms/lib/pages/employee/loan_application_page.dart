@@ -21,9 +21,7 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
   late TabController _tabController;
   List<LoanCategory> _categories = [];
   List<LoanApplication> _myApplications = [];
-  List<LoanApplication> _pendingApprovals = [];
   bool _isLoading = true;
-  bool _isManager = false;
 
   @override
   void initState() {
@@ -43,18 +41,8 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
     final results = await Future.wait([
       LoanService.getLoanCategories(),
       LoanService.getMyLoanApplications(),
-      LoanService.getPendingLoanApplications(),
     ]);
     if (mounted) {
-      final pending = results[2].success && results[2].data != null
-          ? results[2].data as List<LoanApplication>
-          : <LoanApplication>[];
-      final isManager = pending.isNotEmpty;
-      final newLength = isManager ? 3 : 2;
-      if (_tabController.length != newLength) {
-        _tabController.dispose();
-        _tabController = TabController(length: newLength, vsync: this);
-      }
       setState(() {
         _isLoading = false;
         if (results[0].success && results[0].data != null) {
@@ -65,67 +53,8 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
         if (results[1].success && results[1].data != null) {
           _myApplications = results[1].data as List<LoanApplication>;
         }
-        _pendingApprovals = pending;
-        _isManager = isManager;
       });
     }
-  }
-
-  Future<void> _handleApprove(LoanApplication application) async {
-    final resp = await LoanService.approveLoan(application.id);
-    if (mounted) {
-      if (resp.success) {
-        _showSuccess(resp.message ?? 'Approved');
-        _loadData();
-      } else {
-        _showError(resp.message ?? 'Approval failed');
-      }
-    }
-  }
-
-  Future<void> _handleReject(LoanApplication application) async {
-    final remarksController = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject Loan Application'),
-        content: TextField(
-          controller: remarksController,
-          maxLines: 3,
-          decoration: InputDecoration(
-            labelText: 'Rejection Remarks',
-            hintText: 'Provide a reason for rejection',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEF4444),
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true && mounted) {
-      final resp = await LoanService.rejectLoan(application.id, remarksController.text);
-      if (mounted) {
-        if (resp.success) {
-          _showSuccess(resp.message ?? 'Rejected');
-          _loadData();
-        } else {
-          _showError(resp.message ?? 'Rejection failed');
-        }
-      }
-    }
-    remarksController.dispose();
   }
 
   void _showError(String msg) {
@@ -230,33 +159,6 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
                     tabs: [
                       const Tab(text: 'Available Loans'),
                       const Tab(text: 'My Applications'),
-                      if (_isManager)
-                        Tab(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('Pending Approvals'),
-                              if (_pendingApprovals.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFEF4444),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: Text(
-                                    '${_pendingApprovals.length}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
                     ],
                   ),
                 ),
@@ -269,7 +171,6 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
                         children: [
                           _buildCategoriesTab(),
                           _buildApplicationsTab(),
-                          if (_isManager) _buildApprovalsTab(),
                         ],
                       ),
               ),
@@ -312,28 +213,6 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
         padding: const EdgeInsets.all(16),
         itemCount: _myApplications.length,
         itemBuilder: (_, i) => _LoanApplicationCard(application: _myApplications[i]),
-      ),
-    );
-  }
-
-  Widget _buildApprovalsTab() {
-    if (_pendingApprovals.isEmpty) {
-      return _emptyState(
-        icon: Icons.how_to_reg_rounded,
-        title: 'No Pending Approvals',
-        subtitle: 'All loan applications from your team have been reviewed.',
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: _pendingApprovals.length,
-        itemBuilder: (_, i) => _LoanApprovalCard(
-          application: _pendingApprovals[i],
-          onApprove: () => _handleApprove(_pendingApprovals[i]),
-          onReject: () => _handleReject(_pendingApprovals[i]),
-        ),
       ),
     );
   }
@@ -1027,154 +906,6 @@ class _EmiDetail extends StatelessWidget {
                 fontWeight: FontWeight.w800,
                 color: AppStitchTheme.primary)),
       ],
-    );
-  }
-}
-
-class _LoanApprovalCard extends StatelessWidget {
-  final LoanApplication application;
-  final VoidCallback onApprove;
-  final VoidCallback onReject;
-
-  const _LoanApprovalCard({
-    required this.application,
-    required this.onApprove,
-    required this.onReject,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0.00');
-    final dateFmt = DateFormat('dd MMM yyyy');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(color: const Color(0xFFF59E0B), width: 4),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.person_rounded, color: Color(0xFFF59E0B), size: 18),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            application.employeeName ?? 'Unknown Employee',
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                          if (application.employeeId != null && application.employeeId!.isNotEmpty)
-                            Text(
-                              application.employeeId!,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: AppStitchTheme.lightOnSurfaceMuted,
-                                  ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Text(
-                        'Pending',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  application.categoryName,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    _DetailItem(label: 'Amount', value: '₹${fmt.format(application.requestedAmount)}'),
-                    const SizedBox(width: 16),
-                    _DetailItem(label: 'EMI', value: '₹${fmt.format(application.emiAmount)}/mo'),
-                    const SizedBox(width: 16),
-                    _DetailItem(label: 'Tenure', value: '${application.repaymentMonths}m'),
-                  ],
-                ),
-                if (application.reason != null && application.reason!.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Reason: ${application.reason}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 6),
-                Text(
-                  'Applied: ${dateFmt.format(application.createdAt)}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: onReject,
-                        icon: const Icon(Icons.close_rounded, size: 16),
-                        label: const Text('Reject'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFEF4444),
-                          side: const BorderSide(color: Color(0xFFEF4444)),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: onApprove,
-                        icon: const Icon(Icons.check_rounded, size: 16),
-                        label: const Text('Approve'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
