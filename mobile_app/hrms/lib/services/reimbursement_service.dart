@@ -167,45 +167,4 @@ class ReimbursementService {
     }
   }
 
-  /// Approve reimbursement (manager)
-  static Future<ApiResponse<void>> approveReimbursement(int requestId) async {
-    try {
-      final response = await _makeAuthenticatedRequest(
-        () async => await http.patch(
-          Uri.parse('${ApiConfig.reimbursementRequestsUrl}$requestId/'),
-          headers: await _getAuthHeaders(),
-          body: jsonEncode({'status': 'approved'}),
-        ),
-      );
-      if (response.statusCode == 200) return ApiResponse(success: true, message: 'Approved');
-      if (response.statusCode == 401) {
-        await AuthService.logout(isAutomatic: true);
-        return ApiResponse(success: false, message: 'Session expired. Please login again.');
-      }
-      return ApiResponse(success: false, message: 'Failed to approve');
-    } catch (e) {
-      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
-    }
-  }
-
-  /// Reject reimbursement (manager)
-  static Future<ApiResponse<void>> rejectReimbursement(int requestId, String reason) async {
-    try {
-      final response = await _makeAuthenticatedRequest(
-        () async => await http.patch(
-          Uri.parse('${ApiConfig.reimbursementRequestsUrl}$requestId/'),
-          headers: await _getAuthHeaders(),
-          body: jsonEncode({'status': 'rejected', 'rejection_reason': reason}),
-        ),
-      );
-      if (response.statusCode == 200) return ApiResponse(success: true, message: 'Rejected');
-      if (response.statusCode == 401) {
-        await AuthService.logout(isAutomatic: true);
-        return ApiResponse(success: false, message: 'Session expired. Please login again.');
-      }
-      return ApiResponse(success: false, message: 'Failed to reject');
-    } catch (e) {
-      return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
-    }
-  }
 }

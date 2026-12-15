@@ -9,6 +9,7 @@ import PageHeader from '../../components/Common/PageHeader';
 
 import Button from '../../components/Common/Button';
 import { buttonClasses } from '../../components/Common/Button';
+import { authFetch } from '../../utils/authFetch';
 const MyPayslips = () => {
     const dispatch = useDispatch();
     useEffect(() => {
@@ -16,6 +17,7 @@ const MyPayslips = () => {
     }, [dispatch]);
 
     const [payslips, setPayslips] = useState<Payslip[]>([]);
+    const [dobKnown, setDobKnown] = useState<boolean | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -25,6 +27,10 @@ const MyPayslips = () => {
     const loadPayslips = async () => {
         setLoading(true);
         try {
+            authFetch(`${import.meta.env.VITE_API_BASE_URL}/app/user-profile/`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((p) => setDobKnown(p ? !!p.date_of_birth : null))
+                .catch(() => setDobKnown(null));
             const data = await fetchPayslips({ page_size: 100 });
             const results = Array.isArray(data) ? data : (data.results || []);
             setPayslips(results);
@@ -50,6 +56,20 @@ const MyPayslips = () => {
                 variant="amber"
             />
 
+            {dobKnown !== null && (dobKnown ? (
+                <div className="panel flex items-start gap-3 border border-amber-200 bg-amber-50 py-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                    <span className="font-bold whitespace-nowrap">Password-protected:</span>
+                    <span>Your date of birth is on record, so your payslip PDFs open with a password: your date of birth in <b>DDMMYYYY</b> format
+                        (day, month, year - e.g. 15 Aug 1995 → <code>15081995</code>).</span>
+                </div>
+            ) : (
+                <div className="panel flex items-start gap-3 border border-gray-200 py-3 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-300">
+                    <span className="font-bold whitespace-nowrap">Not protected:</span>
+                    <span>Your date of birth is not on record, so your payslip PDFs open without a password. Add it under Account Settings (or ask HR) -
+                        payslips published after that are protected with your date of birth in <b>DDMMYYYY</b> format (e.g. 15081995).</span>
+                </div>
+            ))}
+
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 {loading ? (
                     <div className="col-span-full flex items-center justify-center py-20">
@@ -59,7 +79,7 @@ const MyPayslips = () => {
                     <div className="col-span-full panel flex flex-col items-center justify-center py-20 text-center opacity-60">
                         <IconFile className="w-16 h-16 mb-4 text-gray-400" />
                         <h3 className="text-xl font-bold">No Payslips Yet</h3>
-                        <p className="text-gray-500 mt-2">Your payslips will appear here once they are rolled out by HR.</p>
+                        <p className="text-gray-500 mt-2">Your payslips will appear here as soon as payroll publishes them.</p>
                     </div>
                 ) : (
                     payslips.map((payslip) => (

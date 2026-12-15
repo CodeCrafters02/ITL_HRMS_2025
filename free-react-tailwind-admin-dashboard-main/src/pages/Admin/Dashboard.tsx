@@ -12,7 +12,6 @@ import IconUserPlus from '../../components/Icon/IconUserPlus';
 import IconMenuCalendar from '../../components/Icon/Menu/IconMenuCalendar';
 import IconMenuUsers from '../../components/Icon/Menu/IconMenuUsers';
 import IconMenuContacts from '../../components/Icon/Menu/IconMenuContacts';
-import IconMenuInvoice from '../../components/Icon/Menu/IconMenuInvoice';
 import IconTrendingUp from '../../components/Icon/IconTrendingUp';
 import IconClock from '../../components/Icon/IconClock';
 import IconCalendar from '../../components/Icon/IconCalendar';
@@ -268,19 +267,11 @@ const AdminDashboard = () => {
             />
 
             {/* ─── Key metrics ─── */}
-            <StatGrid cols={5} className="!mb-0">
+            <StatGrid cols={4} className="!mb-0">
                 <StatCard to="/admin/employee-register" label="Employees" value={data.employee_overview.total} tone="primary" icon={<IconUsersGroup />} hint={`${data.employee_overview.active} active`} />
                 <StatCard to="/admin/attendance-details" label="Present Today" value={data.attendance_snapshot.present} tone="success" icon={<IconClock />} hint={`${presentPercentage}% attendance rate`} progress={presentPercentage} />
                 <StatCard to="/admin/leave-history" label="Leaves & Absences" value={data.leaves_today} tone="warning" icon={<IconListCheck />} hint={`${data.attendance_snapshot.absent} absent · ${absentPercentage}% of staff`} />
                 <StatCard to="/admin/branch-mgt/department" label="Departments" value={data.department_count} tone="info" icon={<IconServer />} hint={`+${data.employee_overview.new_joinees} new joiners`} />
-                <StatCard
-                    to="/admin/payroll-batches"
-                    label="Payroll Cycle"
-                    value={data.payroll_status === 'completed' ? 'Completed' : 'In progress'}
-                    tone={data.payroll_status === 'completed' ? 'success' : 'purple'}
-                    icon={<IconMenuInvoice />}
-                    hint={`Next release: ${data.next_salary_release_date ? new Date(data.next_salary_release_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Pending'}`}
-                />
             </StatGrid>
 
             {/* ─── Outlook Workspace (Calendar & Mail Side-by-Side) ─── */}
@@ -371,7 +362,6 @@ const AdminDashboard = () => {
                                 { label: 'Employees', icon: <IconMenuUsers className="w-4 h-4" />, to: '/admin/employee-register', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
                                 { label: 'Attendance', icon: <IconBarChart className="w-4 h-4" />, to: '/admin/attendance-logs', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
                                 { label: 'Leaves', icon: <IconMenuCalendar className="w-4 h-4" />, to: '/admin/leave-history', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Payroll', icon: <IconMenuInvoice className="w-4 h-4" />, to: '/admin/payroll-batches', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
                                 { label: 'Calendar', icon: <IconCalendar className="w-4 h-4" />, to: '/admin/calendar', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
                                 { label: 'Departments', icon: <IconMenuContacts className="w-4 h-4" />, to: '/admin/branch-mgt/department', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
                                 { label: 'Shifts', icon: <IconSettings className="w-4 h-4" />, to: '/admin/configuration/shift', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },

@@ -352,14 +352,6 @@ class Employee(models.Model):
     ]
     work_location = models.CharField(max_length=20, choices=WORK_LOCATION_CHOICES, default='office')
 
-    def save(self, *args, **kwargs):
-        # Sync activation status to linked UserRegister
-        if self.user:
-            if self.user.is_active != self.is_active:
-                self.user.is_active = self.is_active
-                self.user.save(update_fields=['is_active'])
-        super().save(*args, **kwargs)
-
     @property
     def is_reporting_manager(self):
         return self.reportees.exists()
@@ -380,6 +372,10 @@ class Employee(models.Model):
                 new_num += 1
                 candidate = f"{prefix}{new_num:04d}"
             self.employee_id = candidate
+        # Sync activation status to the linked login (was in a second save() that this one silently replaced)
+        if self.user and self.user.is_active != self.is_active:
+            self.user.is_active = self.is_active
+            self.user.save(update_fields=['is_active'])
         super().save(*args, **kwargs)
 
     def __str__(self):

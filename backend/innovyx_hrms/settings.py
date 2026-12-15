@@ -73,7 +73,8 @@ INSTALLED_APPS = [
     'app',
     'employee',
     'notifications',
-    'website'
+    'website',
+    'payroll_bridge',
 ]
 
 # Celery / periodic tasks

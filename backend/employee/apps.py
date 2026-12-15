@@ -1,3 +1,4 @@
+import os
 import logging
 from django.apps import AppConfig
 
@@ -14,8 +15,8 @@ class EmployeeConfig(AppConfig):
 
     def ready(self):
         global _scheduler_started
-        if _scheduler_started:
-            return
+        if _scheduler_started or os.environ.get('HRMS_DISABLE_SCHEDULER') == '1':
+            return  # HRMS_DISABLE_SCHEDULER=1: no background jobs (one-off commands, tests)
         _scheduler_started = True
 
         try:

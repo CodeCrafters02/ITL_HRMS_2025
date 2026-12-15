@@ -46,6 +46,7 @@ urlpatterns = [
     path('employee/', include('employee.urls')),
     path('website/', include('website.urls')),
     path('notifications/', include('notifications.urls')),
+    path('payroll-bridge/', include('payroll_bridge.urls')),
 
 
     path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),

@@ -165,35 +165,11 @@ export const buildAdminNav = (mode: AdminNavMode, t: TFunction): SideNavSection[
             title: t('Payroll & Finance'),
             items: [
                 {
-                    key: 'payroll-mgt',
-                    label: t('Payroll Mgt'),
-                    icon: <IconMenuInvoice />,
-                    children: [
-                        { label: t('Salary Structure'), to: '/admin/salary-structure' },
-                        { label: t('Salary per Designation'), to: '/admin/designation-salary' },
-                        { label: t('Payroll Reports'), to: '/admin/payroll-batches' },
-                        { label: t('Disbursement Statement'), to: '/admin/salary-disbursement' },
-                        { label: t('Payslip Rollout'), to: '/admin/payslip-rollout' },
-                        { label: t('Income Tax Config'), to: '/admin/income-tax' },
-                    ],
-                },
-                {
                     key: 'reimbursement-admin',
                     label: t('Reimbursements'),
                     icon: <IconCashBanknotes />,
                     children: [
-                        { label: t('Approvals'), to: '/admin/reimbursement/approvals' },
-                        { label: t('Categories'), to: '/admin/reimbursement/categories' },
                         { label: t('History & Stats'), to: '/admin/reimbursement/history' },
-                    ],
-                },
-                {
-                    key: 'loan-mgt',
-                    label: t('Loans & Advances'),
-                    icon: <IconMenuInvoice />,
-                    children: [
-                        { label: t('Loan Approvals'), to: '/admin/loan-approvals' },
-                        { label: t('Loan Configuration'), to: '/admin/loan-configuration' },
                     ],
                 },
             ],
@@ -253,6 +229,7 @@ export const buildAdminNav = (mode: AdminNavMode, t: TFunction): SideNavSection[
                 },
                 { label: t('Branding & Theme'), to: '/admin/branding', icon: <IconMenuComponents /> },
                 { label: t('System Settings'), to: '/admin/system-settings', icon: <IconSettings /> },
+                { label: t('Payroll Integration'), to: '/admin/payroll-integration', icon: <IconSettings /> },
             ],
         },
     ];

@@ -7,6 +7,7 @@ import { setPageTitle } from '../../store/themeConfigSlice';
 import IconUser from '../../components/Icon/IconUser';
 import PageHeader from '../../components/Common/PageHeader';
 import Button from '../../components/Common/Button';
+import { DobPasswordHint } from '../../components/Common/PayslipPasswordHint';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 const EMP_API_URL = `${API_BASE_URL}/app/employee/`;
 const DEPT_URL = `${API_BASE_URL}/app/departments/?page_size=1000`;
@@ -256,6 +257,7 @@ const AdminEmployeeEdit = () => {
                             <div>
                                 <label className="font-semibold mb-1 block">DOB</label>
                                 <input className="form-input" type="date" value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} />
+                                <DobPasswordHint dob={form.date_of_birth} />
                             </div>
                             <div>
                                 <label className="font-semibold mb-1 block">Email</label>

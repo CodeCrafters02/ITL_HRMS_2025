@@ -25,11 +25,7 @@ router.register(r'shift-policies', ShiftPolicyViewSet,basename='shift-policies')
 router.register(r'department-working-days', DepartmentWiseWorkingDaysViewSet,basename='department-working-days')
 router.register(r'calendar-events', CalendarEventViewSet,basename='calendar-events')
 router.register(r'relieved-employees', RelievedEmployeeViewSet, basename='relieved-employees')
-router.register(r'salary-structures', SalaryStructureViewSet, basename='salary-structures')
-router.register(r'payroll-batches', PayrollBatchViewSet, basename='payroll-batches')
-router.register(r'payrolls', PayrollViewSet, basename='payrolls')
 router.register(r'payslips', PayslipViewSet, basename='payslips')
-router.register(r'income-tax-configs', IncomeTaxConfigViewSet, basename='income-tax-configs')
 router.register(r'attendance', AttendanceViewSet, basename='attendance')
 router.register(r'policies', CompanyPoliciesViewSet, basename='company-policies')
 router.register(r'usermanagement', UserManagementViewSet, basename='usermanagement')
@@ -49,10 +45,6 @@ router.register(r'chat-conversations', ChatConversationViewSet, basename='chat-c
 router.register(r'chat-messages', ChatMessageViewSet, basename='chat-messages')
 router.register(r'reimbursement-categories', ReimbursementCategoryViewSet, basename='reimbursement-category')
 router.register(r'reimbursement-requests', ReimbursementRequestViewSet, basename='reimbursement-request')
-router.register(r'designation-salaries', DesignationSalaryViewSet, basename='designation-salary')
-router.register(r'gross-components', GrossSalaryComponentViewSet, basename='gross-components')
-router.register(r'deduction-components', SalaryDeductionComponentViewSet, basename='deduction-components')
-router.register(r'finalized-salary', FinalizedSalaryViewSet, basename='finalized-salary')
 router.register(r'loan-categories', LoanCategoryViewSet, basename='loan-category')
 router.register(r'loan-interest-slabs', LoanInterestSlabViewSet, basename='loan-interest-slab')
 router.register(r'loan-applications', LoanApplicationViewSet, basename='loan-application')
@@ -60,7 +52,6 @@ router.register(r'wfh-requests', WFHRequestViewSet, basename='wfh-request')
 router.register(r'work-location-logs', WorkLocationLogViewSet, basename='work-location-log')
 
 urlpatterns = [
-    path('salary-disbursement-statement/', SalaryDisbursementStatementView.as_view(), name='salary-disbursement-statement'),
     # --- Manual API Views (Checked First) ---
     path('chat/users/', ChatCompanyUsersAPIView.as_view(), name='chat-company-users'),
     path('company-branding/', CompanyBrandingAPIView.as_view(), name='company-branding'),
@@ -104,7 +95,6 @@ urlpatterns = [
     path('pending-leaves/<int:leave_id>/reject/', AdminRejectEmpLeaveView.as_view(), name='admin_leave_reject'),
     path('leave-history/', LeaveHistoryView.as_view(), name='leave_history'),
     path('attendance-logs/', AttendanceLogView.as_view(), name='attendance_log'),
-    path('generate-payroll/', GeneratePayrollView.as_view(), name='generate-payroll'),
     path('generate-letter-content/', GenerateLetterContentAPIView.as_view(), name='generate-letter-content'),
     path('token/refresh/', RefreshTokenView.as_view(), name='token_refresh'),
     path('assignshift/', AssignShiftAPIView.as_view(), name='assignshift'),
@@ -117,7 +107,6 @@ urlpatterns = [
     path('getreportees/', EmployeeReporteesView.as_view(), name='getreportees'),
     path('organization-hierarchy/', OrganizationHierarchyView.as_view(), name='organization-hierarchy'),
     path('personal-reporting-line/', PersonalReportingLineView.as_view(), name='personal-reporting-line'),
-    path('payroll-attendance-summary/', PayrollAttendanceSummaryView.as_view(), name='payroll-attendance-summary'),
 
     # --- Router URLs (Catch-all - Checked Last) ---
     path('', include(router.urls)),

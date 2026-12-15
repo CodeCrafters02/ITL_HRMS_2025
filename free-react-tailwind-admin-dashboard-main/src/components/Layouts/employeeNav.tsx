@@ -112,7 +112,6 @@ export const buildEmployeeNav = (mode: EmployeeNavMode, t: TFunction, c: Employe
         { label: t('Asset Requests'), to: '/employee/asset-requests', badge: c.assetRequests },
         { label: t('Loan Application'), to: '/employee/loan-application' },
         { label: t('Work From Home'), to: '/employee/wfh-request' },
-        ...(c.isManager ? [{ label: t('Loan Approvals'), to: '/employee/loan-approvals', badge: c.loanApprovals }] : []),
     ];
 
     return [
@@ -137,7 +136,6 @@ export const buildEmployeeNav = (mode: EmployeeNavMode, t: TFunction, c: Employe
                     children: [
                         { label: t('Request Reimbursement'), to: '/employee/reimbursement/request' },
                         { label: t('My Requests'), to: '/employee/reimbursement/status' },
-                        { label: t('Approvals'), to: '/employee/reimbursement/approvals', badge: c.reimbursementApprovals },
                     ],
                 },
             ],

@@ -15,6 +15,7 @@ import Swal from 'sweetalert2';
 
 import PageHeader from '../../components/Common/PageHeader';
 import IconSettings from '../../components/Icon/IconSettings';
+import { DobPasswordHint } from '../../components/Common/PayslipPasswordHint';
 const AccountSetting = () => {
     const dispatch = useDispatch();
     useEffect(() => {
@@ -285,6 +286,7 @@ const AccountSetting = () => {
                                 <div>
                                     <label htmlFor="dob">Date of Birth</label>
                                     <input id="dob" type="date" value={userData.date_of_birth} onChange={(e) => setUserData({ ...userData, date_of_birth: e.target.value })} className="form-input" />
+                                    <DobPasswordHint dob={userData.date_of_birth} />
                                 </div>
                                 <div>
                                     <label htmlFor="gender">Gender</label>
