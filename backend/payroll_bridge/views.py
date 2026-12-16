@@ -51,7 +51,7 @@ class HealthView(BridgeView):
 
 # Fields Payroll may change in the HRMS (both systems may edit them). Payroll field -> HRMS Employee field.
 WRITABLE = {'phone': 'mobile', 'dob': 'date_of_birth', 'pan': 'pan_no', 'uan': 'uan', 'esic_no': 'esic_no',
-            'address': 'temporary_address', 'bank_name': 'bank_name', 'bank_account_number': 'account_no',
+            'address': 'temporary_address', 'permanent_address': 'permanent_address', 'bank_name': 'bank_name', 'bank_account_number': 'account_no',
             'bank_ifsc': 'ifsc_code'}
 INFO_WRITABLE = {'bank_branch': 'bank_branch', 'bank_account_holder': 'account_holder_name'}
 
@@ -81,6 +81,8 @@ class EmployeeDetailView(BridgeView):
         for src, dst in WRITABLE.items():
             if src in request.data:
                 v = request.data[src] or None
+                if dst in ('temporary_address', 'permanent_address') and v:
+                    v = str(v)[:255]  # the HRMS column holds 255 characters
                 if dst == 'date_of_birth' and v:
                     v = parse_date(str(v))
                     if v is None:

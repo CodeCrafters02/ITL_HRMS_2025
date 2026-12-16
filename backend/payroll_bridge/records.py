@@ -38,7 +38,8 @@ def employee_record(e, info=None):
         'pan': _s(e.pan_no),
         'uan': _s(e.uan),
         'esic_no': _s(e.esic_no),
-        'address': _s(e.temporary_address or e.permanent_address),
+        'address': _s(e.temporary_address),  # current / temporary address
+        'permanent_address': _s(e.permanent_address),
         'status': 'exited' if exited else 'active',
         'last_working_day': relieved.relieving_date.isoformat() if relieved else None,
         'payment_mode': 'cash' if e.payment_method == 'cash' else 'bank',
