@@ -147,6 +147,10 @@ export const recordLoginSuccess = (rememberMe: boolean) => {
 
 // Explicit user logout
 export const clearAllSessionData = () => {
+    // Remove the cookie that opens sensitive files in this browser
+    fetch(`${import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'}/app/file-session/`, { method: 'DELETE', credentials: 'include' })
+        .catch(() => undefined);
+    window.dispatchEvent(new Event('hrms:file-session-cleared'));
     if (heartbeatInterval) {
         clearInterval(heartbeatInterval);
         heartbeatInterval = null;

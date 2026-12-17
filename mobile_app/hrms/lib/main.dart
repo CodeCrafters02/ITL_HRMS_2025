@@ -1,3 +1,4 @@
+import 'package:hrms/services/storage_service.dart';
 import 'package:flutter/material.dart';
 import 'config/env.dart';
 import 'pages/auth/register_page.dart';
@@ -52,6 +53,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await StorageService.warmUp();
 
   // All runtime config (API URL, SSO IDs) comes from the bundled .env
   await Env.load();

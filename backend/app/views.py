@@ -77,7 +77,12 @@ class CustomPasswordChangeAPIView(generics.UpdateAPIView):
 class MasterRegisterViewSet(viewsets.ModelViewSet):
     queryset = UserRegister.objects.filter(role='master')
     serializer_class = UserRegisterSerializer
-    permission_classes = [permissions.AllowAny]
+
+    def get_permissions(self):
+        # Creating the very first master is open (first-time setup); everything else needs a master login.
+        if self.action == 'create' and not UserRegister.objects.filter(role='master').exists():
+            return [permissions.AllowAny()]
+        return [permissions.IsAuthenticated(), IsMaster()]
 
     def create(self, request):
         serializer = self.get_serializer(data=request.data)
@@ -92,8 +97,7 @@ class MasterRegisterViewSet(viewsets.ModelViewSet):
     
 class UserManagementViewSet(viewsets.ModelViewSet):
     serializer_class = UserSerializer
-    # permission_classes = [permissions.IsAuthenticated, IsMaster]
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated, IsMaster]  # user accounts of every company: masters only
     pagination_class = CustomPagination
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['username', 'email', 'first_name', 'last_name', 'role', 'company__name']
@@ -869,6 +873,37 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                 last_name=u.last_name or None,
                 email=u.email,
             )
+
+    # What an employee (not admin/master) may see of a coworker: directory details only. Their own record, and every
+    # record for admins, is returned in full. ID numbers and files, bank, salary, contact and family details are not.
+    COWORKER_FIELDS = {
+        'id', 'employee_id', 'first_name', 'middle_name', 'last_name', 'full_name', 'email', 'photo',
+        'company', 'company_name', 'department', 'department_name', 'designation', 'designation_name',
+        'level', 'reporting_manager', 'reporting_manager_name', 'reporting_level', 'reporting_level_name',
+        'date_of_joining', 'work_location', 'is_active',
+    }
+
+    def _redact(self, item):
+        user = self.request.user
+        if getattr(user, 'role', '') in ('admin', 'master') or not isinstance(item, dict):
+            return item
+        own = getattr(getattr(user, 'employee_profile', None), 'pk', None)
+        if item.get('id') == own:
+            return item
+        return {k: v for k, v in item.items() if k in self.COWORKER_FIELDS}
+
+    def list(self, request, *args, **kwargs):
+        resp = super().list(request, *args, **kwargs)
+        if isinstance(resp.data, dict) and isinstance(resp.data.get('results'), list):
+            resp.data['results'] = [self._redact(d) for d in resp.data['results']]
+        elif isinstance(resp.data, list):
+            resp.data = [self._redact(d) for d in resp.data]
+        return resp
+
+    def retrieve(self, request, *args, **kwargs):
+        resp = super().retrieve(request, *args, **kwargs)
+        resp.data = self._redact(resp.data)
+        return resp
 
     def get_permissions(self):
         # Employees can view (list/retrieve) employees from their company,

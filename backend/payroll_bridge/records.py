@@ -48,6 +48,8 @@ def employee_record(e, info=None):
         'bank_account_number': _s(e.account_no),
         'bank_ifsc': _s(e.ifsc_code),
         'bank_branch': info.bank_branch if info else '',
+        # file name only: Payroll downloads the photo from employees/<id>/photo/ when this changes
+        'photo': e.photo.name if e.photo else '',
     }
     basic, gross = e.basic_salary or Decimal(0), e.gross_salary or Decimal(0)
     # The salary is sent only until Payroll takes it over (first import); after that Payroll owns it.

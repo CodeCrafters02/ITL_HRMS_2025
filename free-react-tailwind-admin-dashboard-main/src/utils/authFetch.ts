@@ -10,6 +10,24 @@ const rawFetch: typeof fetch = window.fetch.bind(window);
 
 let refreshInFlight: Promise<string | null> | null = null;
 
+// Sensitive files (Aadhaar / PAN cards, payslips, bills...) open only for a signed-in user. Links and <img> tags cannot
+// send the Bearer token, so the API sets an HttpOnly cookie for /files/ - renewed here whenever the token changes.
+const FILE_SESSION_URL = `${API_BASE_URL}/app/file-session/`;
+let fileSessionFor: string | null = null;
+let fileSessionPending: Promise<void> | null = null;
+
+// Signing out removes the cookie (sessionManager); ask for a new one with the next token used.
+window.addEventListener('hrms:file-session-cleared', () => { fileSessionFor = null; });
+
+const syncFileSession = (token: string | null) => {
+    if (!token || token === fileSessionFor) return;
+    fileSessionFor = token;
+    fileSessionPending = rawFetch(FILE_SESSION_URL, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
+        .then((res) => { if (!res.ok) fileSessionFor = null; })
+        .catch(() => { fileSessionFor = null; })
+        .finally(() => { fileSessionPending = null; });
+};
+
 const decodeJwtExpiryMs = (token: string | null): number | null => {
     if (!token) return null;
     const parts = token.split('.');
@@ -99,8 +117,10 @@ const isExpiring = (token: string | null) => {
 const ensureFreshToken = async (): Promise<string | null> => {
     const current = localStorage.getItem('access_token');
     if (!current) return null;
-    if (!isExpiring(current)) return current;
-    return (await refreshAccessToken()) ?? localStorage.getItem('access_token');
+    const token = isExpiring(current) ? (await refreshAccessToken()) ?? localStorage.getItem('access_token') : current;
+    syncFileSession(token);
+    if (fileSessionPending) await fileSessionPending;
+    return token;
 };
 
 const handleAuthLost = () => {
@@ -152,6 +172,7 @@ let installed = false;
 export const installAuthInterceptors = () => {
     if (installed) return;
     installed = true;
+    syncFileSession(localStorage.getItem('access_token'));
 
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         const url = urlOf(input);

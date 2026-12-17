@@ -215,6 +215,21 @@ const AdminEmployeeRegister = () => {
         }
     };
     const photoUrl = selectedEmployee?.photo ? (String(selectedEmployee.photo).startsWith('http') ? selectedEmployee.photo : `${API_BASE_URL}${selectedEmployee.photo}`) : null;
+    // Documents uploaded for the selected employee in the Payroll system (HR uploads and the employee's detail form)
+    const [payrollDocs, setPayrollDocs] = useState<{ id: number; doc_type: string; name: string; uploaded_at: string | null; url: string }[]>([]);
+    useEffect(() => {
+        const id = selectedEmployee?.id;
+        setPayrollDocs([]);
+        if (!id) return;
+        let alive = true;
+        fetch(`${API_BASE_URL}/payroll-bridge/employees/${id}/payroll-documents/`, { headers: getHeaders() })
+            .then((res) => (res.ok ? res.json() : []))
+            .then((docs) => { if (alive) setPayrollDocs(Array.isArray(docs) ? docs : []); })
+            .catch(() => undefined);
+        return () => { alive = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedEmployee?.id]);
+
     const aadharUrl = selectedEmployee?.aadhar_card ? (String(selectedEmployee.aadhar_card).startsWith('http') ? selectedEmployee.aadhar_card : `${API_BASE_URL}${selectedEmployee.aadhar_card}`) : null;
     const panUrl = selectedEmployee?.pan_card ? (String(selectedEmployee.pan_card).startsWith('http') ? selectedEmployee.pan_card : `${API_BASE_URL}${selectedEmployee.pan_card}`) : null;
 
@@ -877,6 +892,13 @@ const AdminEmployeeRegister = () => {
                                                                                 <span className="font-semibold">PAN Card:</span>{' '}
                                                                                 {panUrl ? <a className="text-primary underline" href={panUrl} target="_blank" rel="noreferrer">View / Download</a> : '-'}
                                                                             </div>
+                                                                            {payrollDocs.map((d) => (
+                                                                                <div key={d.id}>
+                                                                                    <span className="font-semibold">{d.doc_type}</span>{' '}
+                                                                                    <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-primary">Payroll</span>{' '}
+                                                                                    <a className="text-primary underline" href={d.url} target="_blank" rel="noreferrer" title={d.name}>View / Download</a>
+                                                                                </div>
+                                                                            ))}
                                                                         </div>
                                                                     </div>
                                                                     <div className="panel">

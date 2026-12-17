@@ -18,7 +18,8 @@ from rest_framework.views import APIView
 from app.models import AssetRequest, Company, Department, Designation, Employee, Level, LoanApplication, Payslip, ReimbursementRequest
 
 from .auth import ApiKeyAuthentication, HasApiKey, IsCompanyAdmin
-from .models import ApiClient, EmployeePayrollInfo, LoanPayrollStatus, ReimbursementPayrollStatus
+from .models import (ApiClient, EmployeePayrollInfo, LoanPayrollStatus, PayrollEmployeeDocument,
+                     ReimbursementPayrollStatus)
 from .records import attendance_summary, employee_queryset, employee_record, employee_records
 
 
@@ -115,6 +116,157 @@ class EmployeeDetailView(BridgeView):
             e.save()
             info.save()
         return Response({'changed': changed, 'record': employee_record(e, info)})
+
+
+# Employee files kept in the HRMS that Payroll may show: key -> (Employee field, label).
+EMPLOYEE_DOCUMENTS = {'aadhaar': ('aadhar_card', 'Aadhaar card'), 'pan': ('pan_card', 'PAN card')}
+
+
+class EmployeeDocumentsView(BridgeView):
+    """The ID documents uploaded for an employee in the HRMS (names only; files through the view below)."""
+
+    def get(self, request, pk):
+        e = employee_queryset(self.company_id).filter(pk=pk).first()
+        if e is None:
+            raise Http404
+        docs = []
+        for key, (field, label) in EMPLOYEE_DOCUMENTS.items():
+            f = getattr(e, field)
+            if f:
+                docs.append({'key': key, 'doc_type': label, 'name': f.name.rsplit('/', 1)[-1]})
+        return Response(docs)
+
+
+class EmployeePhotoView(BridgeView):
+    def get(self, request, pk):
+        e = employee_queryset(self.company_id).filter(pk=pk).first()
+        if e is None or not e.photo:
+            raise Http404
+        try:
+            handle = e.photo.open('rb')
+        except FileNotFoundError:
+            raise Http404
+        return FileResponse(handle, filename=e.photo.name.rsplit('/', 1)[-1])
+
+    @transaction.atomic
+    def post(self, request, pk):
+        """Replace the employee's profile photo with one uploaded in Payroll."""
+        import base64
+        from django.core.files.base import ContentFile
+        e = Employee.objects.select_for_update().filter(company_id=self.company_id, pk=pk).first()
+        if e is None:
+            raise Http404
+        try:
+            data = base64.b64decode(request.data.get('file_base64') or '', validate=True)
+        except Exception:
+            raise ValidationError({'file_base64': 'Not valid base64.'})
+        if not data or len(data) > 5 * 1024 * 1024:
+            raise ValidationError({'file_base64': 'The photo must be 5 MB or smaller.'})
+        ext = '.png' if data.startswith(b'\x89PNG') else '.jpg' if data.startswith(b'\xff\xd8') else \
+            '.webp' if data[:4] == b'RIFF' and data[8:12] == b'WEBP' else None
+        if ext is None:
+            raise ValidationError({'file_base64': 'A JPG, PNG or WEBP image is required.'})
+        old_name = e.photo.name if e.photo else ''
+        e.photo.save(f'{e.employee_id or e.pk}_photo{ext}', ContentFile(data), save=False)
+        e.save(update_fields=['photo'])
+        if old_name and old_name != e.photo.name:
+            e.photo.storage.delete(old_name)
+        return Response({'name': e.photo.name})
+
+
+class EmployeeDocumentFileView(BridgeView):
+    def get(self, request, pk, key):
+        e = employee_queryset(self.company_id).filter(pk=pk).first()
+        if e is None or key not in EMPLOYEE_DOCUMENTS:
+            raise Http404
+        f = getattr(e, EMPLOYEE_DOCUMENTS[key][0])
+        if not f:
+            raise Http404
+        try:
+            handle = f.open('rb')
+        except FileNotFoundError:
+            raise Http404
+        return FileResponse(handle, filename=f.name.rsplit('/', 1)[-1])
+
+    @transaction.atomic
+    def post(self, request, pk, key):
+        """Replace the employee's Aadhaar or PAN card with a file uploaded in Payroll."""
+        import base64
+        import os
+        from django.core.files.base import ContentFile
+        e = Employee.objects.select_for_update().filter(company_id=self.company_id, pk=pk).first()
+        if e is None or key not in EMPLOYEE_DOCUMENTS:
+            raise Http404
+        try:
+            data = base64.b64decode(request.data.get('file_base64') or '', validate=True)
+        except Exception:
+            raise ValidationError({'file_base64': 'Not valid base64.'})
+        if not data or len(data) > 5 * 1024 * 1024:
+            raise ValidationError({'file_base64': 'The file must be 5 MB or smaller.'})
+        if _sniff(data) not in DOCUMENT_TYPES:
+            raise ValidationError({'file_base64': 'A PDF, JPG or PNG file is required.'})
+        field = EMPLOYEE_DOCUMENTS[key][0]
+        old = getattr(e, field)
+        old_name = old.name if old else ''
+        name = os.path.basename(str(request.data.get('filename') or f'{key}_card'))[:100]
+        getattr(e, field).save(name, ContentFile(data), save=False)
+        e.save(update_fields=[field])
+        if old_name and old_name != getattr(e, field).name:
+            getattr(e, field).storage.delete(old_name)
+        return Response({'key': key, 'doc_type': EMPLOYEE_DOCUMENTS[key][1],
+                         'name': getattr(e, field).name.rsplit('/', 1)[-1]})
+
+
+DOCUMENT_TYPES = ('application/pdf', 'image/jpeg', 'image/png')
+
+
+def _sniff(data):
+    return ('application/pdf' if data.startswith(b'%PDF') else 'image/png' if data.startswith(b'\x89PNG')
+            else 'image/jpeg' if data.startswith(b'\xff\xd8') else None)
+
+
+class PayrollDocumentsView(BridgeView):
+    """A document uploaded in Payroll for an employee (or its removal). Idempotent per Payroll document id."""
+
+    @transaction.atomic
+    def post(self, request):
+        import base64
+        from django.core.files.base import ContentFile
+        from django.utils.dateparse import parse_datetime
+        d = request.data
+        if d.get('skip'):
+            return Response({'ok': True, 'skipped': True})
+        try:
+            doc_id = int(d.get('payroll_document_id'))
+        except (TypeError, ValueError):
+            raise ValidationError({'payroll_document_id': 'Required.'})
+        doc = PayrollEmployeeDocument.objects.select_for_update().filter(
+            company_id=self.company_id, payroll_document_id=doc_id).first()
+        if d.get('status') == 'deleted':
+            if doc:
+                doc.file.delete(save=False)
+                doc.delete()
+            return Response({'ok': True, 'status': 'deleted'})
+        e = Employee.objects.filter(company_id=self.company_id, pk=d.get('employee_id')).first()
+        if e is None:
+            raise ValidationError({'employee_id': 'No such employee in this company.'})
+        try:
+            data = base64.b64decode(d.get('file_base64') or '', validate=True)
+        except Exception:
+            raise ValidationError({'file_base64': 'Not valid base64.'})
+        if _sniff(data) not in DOCUMENT_TYPES:
+            raise ValidationError({'file_base64': 'A PDF, JPG or PNG file is required.'})
+        if doc is None:
+            doc = PayrollEmployeeDocument(company_id=self.company_id, payroll_document_id=doc_id)
+        elif doc.file:
+            doc.file.delete(save=False)
+        doc.employee_id = e.pk
+        doc.doc_type = str(d.get('doc_type') or 'Document')[:60]
+        doc.original_name = str(d.get('filename') or '')[:200]
+        doc.uploaded_at = parse_datetime(str(d.get('uploaded_at') or '')) or timezone.now()
+        doc.file.save(doc.original_name or f'payroll_document_{doc_id}', ContentFile(data), save=False)
+        doc.save()
+        return Response({'ok': True, 'id': doc.pk, 'status': 'saved'}, status=status.HTTP_201_CREATED)
 
 
 # ---------------------------------------------------------------- attendance
@@ -392,3 +544,17 @@ class KeyRevokeView(APIView):
             raise Http404
         c.revoke()
         return Response(_key_json(c))
+
+
+class EmployeePayrollDocumentsView(APIView):
+    """For the HRMS employee profile (normal login): documents that came from Payroll."""
+    permission_classes = [IsCompanyAdmin]
+
+    def get(self, request, pk):
+        e = Employee.objects.filter(pk=pk).values('company_id').first()
+        if e is None or (request.user.role != 'master' and e['company_id'] != request.user.company_id):
+            raise Http404
+        docs = PayrollEmployeeDocument.objects.filter(company_id=e['company_id'], employee_id=pk)
+        return Response([{'id': d.pk, 'doc_type': d.doc_type, 'name': d.original_name,
+                          'uploaded_at': d.uploaded_at, 'url': request.build_absolute_uri(d.file.url)}
+                         for d in docs if d.file])

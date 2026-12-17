@@ -11,6 +11,21 @@ class StorageService {
   static const String _biometricEnabledKey = 'biometric_enabled';
   static const String _isDemoModeKey = 'is_demo_mode';
 
+  // The signed-in token, kept in memory so images can send it: private files (photos, chat images...)
+  // open only for a signed-in user.
+  static String? _cachedAccessToken;
+
+  /// Headers for loading a private file (photo, attachment) from the HRMS.
+  static Map<String, String>? get fileHeaders {
+    final token = _cachedAccessToken;
+    return token == null || token.isEmpty ? null : {'Authorization': 'Bearer $token'};
+  }
+
+  /// Load the stored token into memory - call once at startup.
+  static Future<void> warmUp() async {
+    await getAccessToken();
+  }
+
   // Save tokens after login
   static Future<void> saveTokens({
     required String accessToken,
@@ -23,6 +38,7 @@ class StorageService {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_accessTokenKey, accessToken);
+    _cachedAccessToken = accessToken;
     await prefs.setString(_refreshTokenKey, refreshToken);
     await prefs.setString(_userRoleKey, role);
     if (username != null) {
@@ -42,7 +58,8 @@ class StorageService {
   // Get access token
   static Future<String?> getAccessToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_accessTokenKey);
+    _cachedAccessToken = prefs.getString(_accessTokenKey);
+    return _cachedAccessToken;
   }
 
   // Get refresh token
@@ -114,6 +131,7 @@ class StorageService {
   static Future<void> clearAll() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accessTokenKey);
+    _cachedAccessToken = null;
     await prefs.remove(_refreshTokenKey);
     await prefs.remove(_userRoleKey);
     await prefs.remove(_usernameKey);

@@ -1,3 +1,4 @@
+import 'package:hrms/services/storage_service.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -42,6 +43,7 @@ class OptimizedImage extends StatelessWidget {
 
     Widget image = CachedNetworkImage(
       imageUrl: imageUrl,
+      httpHeaders: StorageService.fileHeaders,
       width: width,
       height: height,
       fit: fit,

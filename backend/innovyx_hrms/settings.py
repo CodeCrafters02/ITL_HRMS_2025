@@ -170,6 +170,7 @@ SITE_URL = "http://localhost:8000/"
 # CORS_ALLOW_ALL_ORIGINS = True
 # CORS_ALLOW_ALL_HEADERS = True
 # CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_CREDENTIALS = True  # the web app's /app/file-session/ call sets the file cookie (origins are listed below)
 
 SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
 
@@ -275,6 +276,15 @@ STATIC_URL = 'static/'
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+# Uploaded files are private except a few public folders: their links are signed and expire (innovyx_hrms/secure_media.py).
+# Set FILE_SIGNING_KEY in .env on servers - the SECRET_KEY above is in git, so links signed with it could be forged.
+STORAGES = {
+    'default': {'BACKEND': 'innovyx_hrms.secure_media.SignedMediaStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+FILE_SIGNING_KEY = os.getenv('FILE_SIGNING_KEY', '')
+FILE_LINK_SECONDS = int(os.getenv('FILE_LINK_SECONDS', '3600'))
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

@@ -1,3 +1,4 @@
+import 'package:hrms/services/storage_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -627,7 +628,7 @@ class _AssignTaskPageState extends State<AssignTaskPage> with SingleTickerProvid
         children: [
           CircleAvatar(
             radius: 10,
-            backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl) : null,
+            backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl, headers: StorageService.fileHeaders) : null,
             backgroundColor: AppStitchTheme.primary.withValues(alpha: 0.1),
             child: avatarUrl == null
                 ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold))

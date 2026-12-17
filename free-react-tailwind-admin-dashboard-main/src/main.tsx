@@ -22,6 +22,10 @@ import store from './store/index';
 import { installAuthInterceptors } from './utils/authFetch';
 installAuthInterceptors();
 
+// Private files open from a blob: address in the app, never from the API address
+import { installSecureFileLinks } from './utils/secureFiles';
+installSecureFileLinks();
+
 // Microsoft Teams tab: silent SSO + theme sync before first render (no-op outside Teams)
 import { bootstrapTeams } from './utils/teams';
 import { toggleTheme } from './store/themeConfigSlice';

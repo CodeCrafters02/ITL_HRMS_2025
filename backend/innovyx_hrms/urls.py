@@ -15,7 +15,9 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path,include
+from django.urls import path, include, re_path
+
+from innovyx_hrms import secure_media
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
     TokenRefreshView,)
@@ -54,5 +56,10 @@ urlpatterns = [
     path('swagger.json', schema_view.without_ui(cache_timeout=0), name='schema-json'),
 
 ]
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded files: signed, expiring links for private files; /media/ answers only for public folders.
+# Not limited to DEBUG, so a server where Django receives /media/ requests is protected too.
+urlpatterns += [
+    re_path(r'^files/(?P<token>[^/]+)/(?P<filename>[^/]*)$', secure_media.signed_file),
+    path('app/file-session/', secure_media.FileSessionView.as_view()),
+    re_path(r'^media/(?P<path>.+)$', secure_media.public_media),
+]

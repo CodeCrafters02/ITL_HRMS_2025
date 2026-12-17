@@ -90,3 +90,20 @@ class LoanPayrollStatus(models.Model):
     decision_reason = models.TextField(blank=True)
     decided_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class PayrollEmployeeDocument(models.Model):
+    """A document uploaded for an employee in Payroll (by HR, or by the employee through a detail link),
+    copied here so the HRMS employee profile lists it next to the Aadhaar and PAN card."""
+    company_id = models.IntegerField(db_index=True)
+    employee_id = models.IntegerField(db_index=True)
+    payroll_document_id = models.IntegerField()
+    doc_type = models.CharField(max_length=60)
+    file = models.FileField(upload_to='payroll_documents/%Y/%m/')
+    original_name = models.CharField(max_length=200, blank=True)
+    uploaded_at = models.DateTimeField(null=True, blank=True)  # when it was uploaded in Payroll
+    received_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('company_id', 'payroll_document_id')]
+        ordering = ['-uploaded_at', '-pk']

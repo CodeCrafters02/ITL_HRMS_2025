@@ -1,3 +1,4 @@
+import 'package:hrms/services/storage_service.dart';
 import 'dart:async';
 import 'widgets/outlook_mail_widgets.dart';
 
@@ -1698,6 +1699,7 @@ class _AnnouncementsCarousel extends StatelessWidget {
                           Positioned.fill(
                             child: Image.network(
                               a.imageUrl!,
+                              headers: StorageService.fileHeaders,
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => const SizedBox.shrink(),
                             ),
