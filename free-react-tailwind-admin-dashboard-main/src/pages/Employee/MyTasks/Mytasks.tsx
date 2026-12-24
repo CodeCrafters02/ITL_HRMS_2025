@@ -1,413 +1,165 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { EmployeeTask, MyTasksResponse, TaskAssignment, TaskPriority, TaskStatus, fetchMyTasks, updateTaskAssignmentStatus } from './api';
-import IconLayoutGrid from '../../../components/Icon/IconLayoutGrid';
+import { useState } from 'react';
 import IconListCheck from '../../../components/Icon/IconListCheck';
+import { AdminPage, apiRequest, Badge, Button, Column, FilterSelect, formatDate, Identity, MasterModal, ModalBody, notifyError, notifySuccess, ServerTable, Tone, usePage, useServerTable } from '../../../components/Master';
+import { isoDay } from '../../../components/MyWork';
+import { ProgressBar, useFetch } from '../../../components/Performance';
 
-import Button from '../../../components/Common/Button';
-import PageHeader from '../../../components/Common/PageHeader';
-import DataTable, { Column } from '../../../components/Common/DataTable';
-import CardGrid from '../../../components/Common/CardGrid';
-import Modal from '../../../components/Common/Modal';
-import StatCard, { StatGrid } from '../../../components/Common/StatCard';
-import IconClock from '../../../components/Icon/IconClock';
-import IconChecks from '../../../components/Icon/IconChecks';
-import IconInfoTriangle from '../../../components/Icon/IconInfoTriangle';
-type PriorityFilter = 'all' | TaskPriority;
-type StatusFilter = 'all' | TaskStatus;
-type ViewMode = 'card' | 'table';
+type Status = 'todo' | 'inprogress' | 'inreview' | 'done';
+type Assignment = { id: number; employee: number; role: 'owner' | 'contributor'; status: Status; employee_name: string; avatar_url: string | null };
+type Item = { id: number; title: string; description: string; deadline: string; priority: string; status: Status; assignments: Assignment[]; progress: number };
+type Task = Item & { created_at?: string; subtask_details: Item[] };
 
-const priorityStyleMap: Record<TaskPriority, string> = {
-    high: 'bg-danger-light text-danger',
-    medium: 'bg-warning-light text-warning',
-    low: 'bg-success-light text-success',
+const STATUS: Record<Status, { label: string; tone: Tone }> = { todo: { label: 'To do', tone: 'neutral' }, inprogress: { label: 'In progress', tone: 'info' }, inreview: { label: 'In review', tone: 'violet' }, done: { label: 'Done', tone: 'success' } };
+const STATUSES = Object.entries(STATUS).map(([value, { label }]) => ({ value, label }));
+const PRIORITY: Record<string, { label: string; tone: Tone }> = { high: { label: 'High', tone: 'danger' }, medium: { label: 'Medium', tone: 'warning' }, low: { label: 'Low', tone: 'neutral' } };
+const ENDPOINT = '/employee/my-tasks/';
+
+const Due = ({ item }: { item: Item }) => {
+    const day = item.deadline?.slice(0, 10);
+    const late = item.status !== 'done' && day < isoDay();
+    return (
+        <span className={late ? 'font-semibold text-rose-700' : ''}>
+            {formatDate(day)}
+            {late && <span className="block text-[13px]">Overdue</span>}
+            {!late && item.status !== 'done' && day === isoDay() && <span className="block text-[13px] font-semibold text-amber-800">Due today</span>}
+        </span>
+    );
 };
-
-const statusStyleMap: Record<TaskStatus, string> = {
-    todo: 'bg-dark-light text-white-dark',
-    inprogress: 'bg-info-light text-info',
-    inreview: 'bg-secondary-light text-secondary',
-    done: 'bg-success-light text-success',
-};
-
-const statusLabelMap: Record<TaskStatus, string> = {
-    todo: 'To Do',
-    inprogress: 'In Progress',
-    inreview: 'In Review',
-    done: 'Done',
-};
-
-const priorityLabelMap: Record<TaskPriority, string> = {
-    high: 'High',
-    medium: 'Medium',
-    low: 'Low',
-};
-
-const parseDate = (value: string) => {
-    if (!value) return null;
-    const normalized = value.includes(' ') ? value.replace(' ', 'T') : value;
-    const date = new Date(normalized);
-    return Number.isNaN(date.getTime()) ? null : date;
-};
-
-const formatDate = (value: string) => {
-    const date = parseDate(value);
-    if (!date) return value || '-';
-    return date.toLocaleDateString();
-};
-
-const formatDateTime = (value: string) => {
-    if (!value) return '-';
-    return value.replace('T', ' ');
-};
-
-const fullNameFromLocalStorage = () => {
-    const first = (localStorage.getItem('first_name') || '').trim();
-    const last = (localStorage.getItem('last_name') || '').trim();
-    const combined = `${first} ${last}`.trim();
-    const fallback = (localStorage.getItem('username') || '').trim();
-    return (combined || fallback).toLowerCase();
-};
-
-const getOwnAssignment = (assignments: TaskAssignment[], currentUserName: string) =>
-    assignments.find((assignment) => assignment.employee_name?.trim().toLowerCase() === currentUserName);
+const Priority = ({ value }: { value: string }) => <Badge tone={PRIORITY[value]?.tone ?? 'neutral'}>{PRIORITY[value]?.label ?? value}</Badge>;
 
 const MyTasks = () => {
-    const dispatch = useDispatch();
+    usePage('My tasks');
+    const table = useServerTable<Task>({ endpoint: ENDPOINT, filters: { status: '', priority: '' } });
+    const me = useFetch<{ id?: number } | null>('/employee/employee-id/', null);
+    const [openId, setOpenId] = useState<number | null>(null);
+    const [busy, setBusy] = useState<number | null>(null);
+    const open = table.rows.find((t) => t.id === openId);
+    const sum = table.meta.summary;
+    const mine = (item: Item) => item.assignments?.find((a) => a.employee === me.data?.id);
 
-    const [tasks, setTasks] = useState<EmployeeTask[]>([]);
-    const [summary, setSummary] = useState<MyTasksResponse['summary'] | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-
-    const [search, setSearch] = useState('');
-    const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-
-    const [viewMode, setViewMode] = useState<ViewMode>('card');
-    const [selectedTask, setSelectedTask] = useState<EmployeeTask | null>(null);
-    const [updatingAssignmentId, setUpdatingAssignmentId] = useState<number | null>(null);
-
-    const currentUserName = useMemo(() => fullNameFromLocalStorage(), []);
-
-    const loadTasks = useCallback(async () => {
-        setLoading(true);
-        setError(null);
+    const change = async (a: Assignment, status: string) => {
+        setBusy(a.id);
         try {
-            const data = await fetchMyTasks({
-                search: search.trim(),
-                status: statusFilter,
-                priority: priorityFilter,
-                page,
-                page_size: pageSize,
-            });
-            setTasks(data.results || []);
-            setSummary(data.summary);
-            setTotalCount(data.count || 0);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load tasks';
-            setError(message);
+            await apiRequest(`/employee/tasks-assignment/${a.id}/status/`, { method: 'PATCH', body: { status } });
+            notifySuccess(`Marked as ${STATUS[status as Status].label.toLowerCase()}`);
+        } catch (e: any) {
+            notifyError(e.message, 'The status was not changed');
         } finally {
-            setLoading(false);
-        }
-    }, [search, statusFilter, priorityFilter, page, pageSize]);
-
-    useEffect(() => {
-        dispatch(setPageTitle('My Tasks'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            loadTasks();
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [loadTasks]);
-
-    useEffect(() => {
-        if (!selectedTask) return;
-        const refreshedSelected = tasks.find((task) => task.id === selectedTask.id);
-        if (refreshedSelected) {
-            setSelectedTask(refreshedSelected);
-        }
-    }, [tasks, selectedTask]);
-
-
-    const handleStatusUpdate = async (assignmentId: number, status: TaskStatus) => {
-        try {
-            setUpdatingAssignmentId(assignmentId);
-            await updateTaskAssignmentStatus(assignmentId, status);
-            await loadTasks();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to update status';
-            setError(message);
-        } finally {
-            setUpdatingAssignmentId(null);
+            setBusy(null);
+            table.reload();
         }
     };
-
-
-    const statusSelect = (assignment: TaskAssignment) => (
-        <select
-            value={assignment.status}
-            onChange={(e) => handleStatusUpdate(assignment.id, e.target.value as TaskStatus)}
-            disabled={updatingAssignmentId === assignment.id}
-            className="form-select text-xs py-1.5 px-2 disabled:opacity-60"
-        >
-            <option value="todo">To Do</option>
-            <option value="inprogress">In Progress</option>
-            <option value="inreview">In Review</option>
-            <option value="done">Done</option>
-        </select>
-    );
-
-    const filterControls = (
-        <>
-            <select className="form-select h-10 w-40 rounded-xl" value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value as PriorityFilter); setPage(1); }}>
-                <option value="all">All Priorities</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
+    const picker = (item: Item) => {
+        const a = mine(item);
+        if (!a) return item.assignments?.length ? <Badge tone={STATUS[item.status].tone}>{STATUS[item.status].label}</Badge> : null;
+        return (
+            <select aria-label={`My status for ${item.title}`} className="form-select h-11 w-36 rounded-xl border-slate-200 py-0 pl-3 pr-8 text-sm font-semibold sm:h-10" value={a.status} disabled={busy === a.id} onChange={(e) => change(a, e.target.value)}>
+                {STATUSES.map((s) => (
+                    <option key={s.value} value={s.value}>
+                        {s.label}
+                    </option>
+                ))}
             </select>
-            <select className="form-select h-10 w-44 rounded-xl" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}>
-                <option value="all">All Statuses</option>
-                <option value="todo">To Do</option>
-                <option value="inprogress">In Progress</option>
-                <option value="inreview">In Review</option>
-                <option value="done">Done</option>
-            </select>
-        </>
-    );
-
-    const viewSwitcher = (
-        <div className="flex items-center gap-1.5">
-            <Button size="sm" variant={viewMode === 'card' ? 'primary' : 'outline'} onClick={() => setViewMode('card')} aria-label="Card view"><IconLayoutGrid /></Button>
-            <Button size="sm" variant={viewMode === 'table' ? 'primary' : 'outline'} onClick={() => setViewMode('table')} aria-label="Table view"><IconListCheck /></Button>
-        </div>
-    );
-
-    const columns: Column<EmployeeTask>[] = [
+        );
+    };
+    const columns: Column<Task>[] = [
         {
-            key: 'title', title: 'Task',
-            render: (_v, task) => (
-                <div className="max-w-[320px]">
-                    <p className="truncate font-semibold">{task.title}</p>
-                    <p className="mt-1 truncate text-xs text-white-dark">{task.description || '-'}</p>
+            key: 'task',
+            header: 'Task',
+            render: (t) => (
+                <div className="min-w-0 max-w-md">
+                    <span className="block break-words font-semibold text-slate-900">{t.title}</span>
+                    {t.description && <span className="line-clamp-1 break-words text-[13px] text-slate-500">{t.description}</span>}
                 </div>
             ),
         },
-        { key: 'priority', title: 'Priority', render: (_v, task) => <span className={`badge ${priorityStyleMap[task.priority]}`}>{priorityLabelMap[task.priority]}</span> },
+        { key: 'priority', header: 'Priority', render: (t) => <Priority value={t.priority} /> },
+        { key: 'due', header: 'Due', render: (t) => <Due item={t} /> },
+        { key: 'progress', header: 'Team progress', hideBelow: 'lg', render: (t) => <div className="w-28"><ProgressBar value={t.progress} label={`Progress of ${t.title}`} /></div> },
+        { key: 'status', header: 'My status', render: picker },
         {
-            key: 'deadline', title: 'Deadline',
-            render: (_v, task) => {
-                const dueDate = parseDate(task.deadline);
-                const isOverdue = dueDate ? dueDate.getTime() < Date.now() : false;
-                return <span className={isOverdue ? 'font-semibold text-danger' : ''}>{formatDate(task.deadline)}</span>;
-            },
-        },
-        { key: 'created_at', title: 'Created On', hideBelow: 'lg', render: (_v, task) => formatDateTime(task.created_at) },
-        {
-            key: 'progress', title: 'Progress',
-            render: (_v, task) => (
-                <div className="flex min-w-[130px] items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                        <div className="h-full bg-primary" style={{ width: `${task.progress}%` }} />
-                    </div>
-                    <span className="text-xs font-semibold text-primary">{task.progress}%</span>
-                </div>
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (t) => (
+                <Button size="sm" variant="secondary" onClick={() => setOpenId(t.id)}>
+                    Open
+                </Button>
             ),
         },
-        {
-            key: 'assignments', title: 'My Assignment', hideBelow: 'md',
-            render: (_v, task) => {
-                const ownAssign = getOwnAssignment(task.assignments, currentUserName);
-                return ownAssign ? statusSelect(ownAssign) : <span className="text-xs text-white-dark">-</span>;
-            },
-        },
-        { key: 'details', title: 'Details', align: 'center', render: (_v, task) => <Button variant="outline" size="sm" onClick={() => setSelectedTask(task)}>Open</Button> },
     ];
-
     return (
-        <div className="space-y-6 animate__animated animate__fadeIn">
-            <PageHeader
-                title="My Tasks"
-                subtitle="Monitor assignments, update status, and keep work on schedule."
+        <AdminPage
+            description="Work your manager gave you. Set your own status as you go, and the task’s progress follows."
+            stats={
+                sum && [
+                    { label: 'All tasks', value: sum.total, tone: 'primary' },
+                    { label: 'In progress', value: sum.in_progress, tone: 'info' },
+                    { label: 'Overdue', value: sum.overdue, tone: sum.overdue ? 'danger' : 'neutral' },
+                    { label: 'Done', value: sum.done, tone: 'success' },
+                ]
+            }
+        >
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(t) => t.id}
+                noun="tasks"
+                title="Tasks"
+                searchPlaceholder="Task or subtask"
+                filters={
+                    <>
+                        <FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={STATUSES} />
+                        <FilterSelect label="Priority" allLabel="All priorities" value={table.filters.priority} onChange={(v) => table.setFilter('priority', v)} options={Object.entries(PRIORITY).map(([value, { label }]) => ({ value, label }))} />
+                    </>
+                }
+                emptyIcon={<IconListCheck />}
+                emptyTitle="No tasks yet"
+                emptyDescription="Tasks appear here when your manager gives you one."
             />
-
-            {error && (
-                <div className="panel border border-danger/30 bg-danger-light text-danger">
-                    <div className="flex items-center justify-between gap-3">
-                        <p className="font-semibold">{error}</p>
-                        <Button variant="danger" size="sm" type="button" onClick={loadTasks}>
-                            Retry
-                        </Button>
-                    </div>
-                </div>
-            )}
-
-            <StatGrid cols={4} className="!mb-0">
-                <StatCard label="Assigned" value={summary?.total ?? 0} tone="primary" icon={<IconListCheck />} />
-                <StatCard label="In Progress" value={summary?.in_progress ?? 0} tone="info" icon={<IconClock />} />
-                <StatCard label="Completed" value={summary?.done ?? 0} tone="success" icon={<IconChecks />} />
-                <StatCard label="Overdue" value={summary?.overdue ?? 0} tone="danger" icon={<IconInfoTriangle />} />
-            </StatGrid>
-
-            {viewMode === 'table' ? (
-                <DataTable
-                    columns={columns}
-                    data={tasks}
-                    loading={loading}
-                    page={page}
-                    pageSize={pageSize}
-                    pageSizeOptions={[6, 10, 20, 50]}
-                    totalCount={totalCount}
-                    onPageChange={setPage}
-                    onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                    searchValue={search}
-                    onSearchChange={(v) => { setSearch(v); setPage(1); }}
-                    onRefresh={loadTasks}
-                    searchPlaceholder="Search title or description..."
-                    emptyMessage="No tasks available for current filters"
-                    entityLabel="tasks"
-                    filters={filterControls}
-                    actionButton={viewSwitcher}
-                />
-            ) : (
-                <CardGrid
-                    items={tasks}
-                    loading={loading}
-                    page={page}
-                    pageSize={pageSize}
-                    pageSizeOptions={[6, 10, 20, 50]}
-                    totalCount={totalCount}
-                    onPageChange={setPage}
-                    onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                    searchValue={search}
-                    onSearchChange={(v) => { setSearch(v); setPage(1); }}
-                    onRefresh={loadTasks}
-                    searchPlaceholder="Search title or description..."
-                    emptyMessage="No tasks available for current filters"
-                    entityLabel="tasks"
-                    filters={filterControls}
-                    actions={viewSwitcher}
-                    renderCard={(task) => {
-                        const ownAssign = getOwnAssignment(task.assignments, currentUserName);
-                        const dueDate = parseDate(task.deadline);
-                        const isOverdue = dueDate ? dueDate.getTime() < Date.now() : false;
-
-                        return (
-                            <div className="panel border border-white-light dark:border-[#1b2e4b]">
-                                <div className="flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <h3 className="font-semibold text-base truncate">{task.title}</h3>
-                                        <p className="text-xs text-white-dark mt-1 line-clamp-2 min-h-[34px]">{task.description || 'No description provided.'}</p>
-                                        <p className="text-[11px] text-white-dark mt-1">Created: {formatDateTime(task.created_at)}</p>
-                                    </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <span className={`badge ${priorityStyleMap[task.priority]}`}>{priorityLabelMap[task.priority]}</span>
-                                        <Button variant="outline" size="sm" type="button"  onClick={() => setSelectedTask(task)}>
-                                            View
-                                        </Button>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4">
-                                    <div className="flex items-center justify-between text-xs mb-1.5">
-                                        <span className="text-white-dark">Progress</span>
-                                        <span className="font-semibold text-primary">{task.progress}%</span>
-                                    </div>
-                                    <div className="h-2 bg-[#ebedf2] dark:bg-[#1b2e4b] rounded-full overflow-hidden">
-                                        <div className="h-full bg-primary rounded-full" style={{ width: `${task.progress}%` }} />
-                                    </div>
-                                </div>
-
-                                <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-2">
-                                        <p className="text-white-dark">Status</p>
-                                        <p className="mt-1">
-                                            <span className={`badge ${statusStyleMap[task.status]}`}>{statusLabelMap[task.status]}</span>
-                                        </p>
-                                    </div>
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-2">
-                                        <p className="text-white-dark">Deadline</p>
-                                        <p className={`font-semibold mt-1 ${isOverdue ? 'text-danger' : ''}`}>{formatDate(task.deadline)}</p>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4">
-                                    <p className="text-[11px] text-white-dark mb-1.5">My Assignment</p>
-                                    {ownAssign ? statusSelect(ownAssign) : <span className="text-xs text-white-dark">Not directly assigned</span>}
-                                </div>
-
-                            </div>
-                        );
-                    }}
-                />
-            )}
-
-
-            {selectedTask && (
-                <Modal open onClose={() => setSelectedTask(null)} title={selectedTask.title} subtitle={selectedTask.description || 'No description provided.'} size="3xl">
-                                <div className="mt-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-3">
-                                        <p className="text-xs text-white-dark">Priority</p>
-                                        <p className="font-semibold mt-1">{priorityLabelMap[selectedTask.priority]}</p>
-                                    </div>
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-3">
-                                        <p className="text-xs text-white-dark">Status</p>
-                                        <p className="mt-1">
-                                            <span className={`badge ${statusStyleMap[selectedTask.status]}`}>{statusLabelMap[selectedTask.status]}</span>
-                                        </p>
-                                    </div>
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-3">
-                                        <p className="text-xs text-white-dark">Deadline</p>
-                                        <p className="font-semibold mt-1">{formatDate(selectedTask.deadline)}</p>
-                                    </div>
-                                    <div className="rounded-md bg-[#f8f9fa] dark:bg-[#060818] p-3">
-                                        <p className="text-xs text-white-dark">Created On</p>
-                                        <p className="font-semibold mt-1">{formatDateTime(selectedTask.created_at)}</p>
-                                    </div>
-                                </div>
-
-                                <div className="mt-5">
-                                    <h4 className="font-semibold mb-3">Subtasks ({selectedTask.subtask_details.length})</h4>
-                                    {selectedTask.subtask_details.length === 0 ? (
-                                        <p className="text-white-dark">No subtasks available.</p>
-                                    ) : (
-                                        <div className="space-y-3">
-                                            {selectedTask.subtask_details.map((sub) => (
-                                                <div key={sub.id} className="rounded-md border border-white-light dark:border-[#1b2e4b] p-4">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <p className="font-semibold">{sub.title}</p>
-                                                        <span className={`badge ${statusStyleMap[sub.status]}`}>{statusLabelMap[sub.status]}</span>
-                                                    </div>
-                                                    <p className="text-sm text-white-dark mt-1">{sub.description || '-'}</p>
-                                                    <div className="mt-3 flex items-center justify-between text-xs text-white-dark">
-                                                        <span>Progress: {sub.progress}%</span>
-                                                        <span>Deadline: {formatDate(sub.deadline)}</span>
-                                                    </div>
-                                                    <div className="mt-3">
-                                                        <p className="text-[11px] text-white-dark mb-1.5">My Subtask Assignment</p>
-                                                        {(() => {
-                                                            const ownSubtaskAssignment = getOwnAssignment(sub.assignments, currentUserName);
-                                                            return ownSubtaskAssignment ? (
-                                                                statusSelect(ownSubtaskAssignment)
-                                                            ) : (
-                                                                <span className="text-xs text-white-dark">Not directly assigned</span>
-                                                            );
-                                                        })()}
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                </Modal>
-            )}
-        </div>
+            <MasterModal open={!!open} onClose={() => setOpenId(null)} dismissible title={open?.title || ''} description={open ? `Given on ${formatDate(open.created_at?.slice(0, 10))}` : undefined}>
+                {open && (
+                    <ModalBody>
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+                            <Priority value={open.priority} />
+                            <Due item={open} />
+                            {picker(open)}
+                        </div>
+                        {open.description && <p className="mt-5 whitespace-pre-line break-words text-[15px] leading-relaxed text-slate-700">{open.description}</p>}
+                        {open.subtask_details?.length > 0 && (
+                            <section className="mt-6">
+                                <h3 className="text-base font-extrabold text-slate-900">My subtasks</h3>
+                                <ul className="mt-2 divide-y divide-slate-100">
+                                    {open.subtask_details.map((s) => (
+                                        <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                                            <div className="min-w-0 flex-1 basis-52 text-sm">
+                                                <p className="break-words font-semibold text-slate-900">{s.title}</p>
+                                                {s.description && <p className="break-words text-slate-600">{s.description}</p>}
+                                                <Due item={s} />
+                                            </div>
+                                            {picker(s)}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
+                        )}
+                        {open.assignments?.length > 0 && (
+                            <section className="mt-6">
+                                <h3 className="text-base font-extrabold text-slate-900">People on this task</h3>
+                                <ul className="mt-2 divide-y divide-slate-100">
+                                    {open.assignments.map((a) => (
+                                        <li key={a.id} className="flex items-center justify-between gap-3 py-3">
+                                            <Identity name={a.employee_name} src={a.avatar_url || undefined} secondary={a.role === 'owner' ? 'Lead' : 'Contributor'} />
+                                            <Badge tone={STATUS[a.status].tone}>{STATUS[a.status].label}</Badge>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
+                        )}
+                    </ModalBody>
+                )}
+            </MasterModal>
+        </AdminPage>
     );
 };
 

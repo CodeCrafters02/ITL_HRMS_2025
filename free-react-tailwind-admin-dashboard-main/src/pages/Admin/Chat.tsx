@@ -464,7 +464,7 @@ ${filtered
                 .map((u) => {
                     const name = `${u.first_name || ''} ${u.last_name || ''}`.trim();
                     const title = name ? `${name} (${u.username})` : u.username;
-                    const statusColor = u.status === 'online' ? 'bg-success' : u.status === 'away' ? 'bg-warning' : u.status === 'dnd' ? 'bg-danger' : 'bg-secondary';
+                    const statusColor = u.status === 'online' ? 'bg-success' : u.status === 'away' ? 'bg-warning' : u.status === 'dnd' || u.status === 'busy' ? 'bg-danger' : 'bg-secondary';
                     return `
 <button type="button" data-user-id="${u.id}" class="w-full text-left px-3 py-2 rounded-md border border-[#e0e6ed] hover:bg-[#f5f5f5] mb-2 flex items-center gap-3">
   <div class="relative shrink-0">
@@ -894,7 +894,7 @@ ${filtered
                                                         className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-[#1b2e4b] ${
                                                             otherUser.status === 'online' ? 'bg-success' :
                                                             otherUser.status === 'away' ? 'bg-warning' :
-                                                            otherUser.status === 'dnd' ? 'bg-danger' :
+                                                            otherUser.status === 'dnd' || otherUser.status === 'busy' ? 'bg-danger' :
                                                             'bg-secondary'
                                                         }`}
                                                     ></span>
@@ -943,7 +943,7 @@ ${filtered
                                             className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-[#1b2e4b] ${
                                                 getOtherUser(activeConv)!.status === 'online' ? 'bg-success' :
                                                 getOtherUser(activeConv)!.status === 'away' ? 'bg-warning' :
-                                                getOtherUser(activeConv)!.status === 'dnd' ? 'bg-danger' :
+                                                getOtherUser(activeConv)!.status === 'dnd' || getOtherUser(activeConv)!.status === 'busy' ? 'bg-danger' :
                                                 'bg-secondary'
                                             }`}
                                         ></span>

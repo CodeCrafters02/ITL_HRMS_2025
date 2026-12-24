@@ -68,7 +68,7 @@ class _LearningCornerPageState extends State<LearningCornerPage> {
             Center(
               child: InteractiveViewer(
                 child: Image.network(
-                  imageUrl,
+                  ApiConfig.fileUrl(imageUrl),
                   headers: headers,
                   cacheWidth: 800,
                   cacheHeight: 600,
@@ -264,7 +264,7 @@ class _LearningCornerPageState extends State<LearningCornerPage> {
                           return GestureDetector(
                             onTap: () => _viewImage(item.image!),
                             child: Image.network(
-                              item.image!,
+                              ApiConfig.fileUrl(item.image!),
                               width: 48,
                               height: 48,
                               fit: BoxFit.cover,

@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 import '../../../services/lms_service.dart';
 import 'lms_widgets.dart';
 
-/// Quiz runner — scoring and attempt rules match the web `CourseSyllabusPlayer`.
+/// Quiz runner. The server marks the answers and enforces the attempt limit.
 /// Pops `true` when passed, `false` when submitted but failed, `null` if left untouched.
 class QuizPage extends StatefulWidget {
   const QuizPage({super.key, required this.quiz, required this.enrollmentId, required this.previousAttempts});
@@ -93,22 +93,12 @@ class _QuizPageState extends State<QuizPage> {
       if (first >= 0) _pager.animateToPage(first, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
       return;
     }
-    num got = 0, total = 0;
-    for (final x in _questions) {
-      final marks = LmsService.n(x['marks']);
-      total += marks;
-      final chosen = (_answers[LmsService.n(x['id']).toInt()] ?? '').trim().toLowerCase();
-      if (chosen == '${x['correct_answer'] ?? ''}'.trim().toLowerCase()) got += marks;
-    }
-    final pct = total > 0 ? (got * 100 / total).round() : 100;
-    final passed = pct >= _pass;
     _timer?.cancel();
     setState(() => _saving = true);
     final r = await LmsService.submitAttempt(
       assessment: LmsService.n(q['id']).toInt(),
       enrollment: widget.enrollmentId,
-      score: pct,
-      passed: passed,
+      answers: _answers,
     );
     if (!mounted) return;
     setState(() => _saving = false);
@@ -117,7 +107,7 @@ class _QuizPageState extends State<QuizPage> {
       return;
     }
     HapticFeedback.mediumImpact();
-    setState(() => _result = (score: pct, passed: passed));
+    setState(() => _result = (score: LmsService.n(r.data?['score']).round(), passed: r.data?['is_passed'] == true));
   }
 
   Future<bool> _confirmLeave() async =>

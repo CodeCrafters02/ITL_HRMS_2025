@@ -1,8 +1,37 @@
 import 'env.dart';
 
 class ApiConfig {
+  /// The readable message in a refused request. The server sends a map or a list, and each value can be a list.
+  static String? errorOf(dynamic error) {
+    if (error is List) return error.isEmpty ? null : errorOf(error.first);
+    if (error is Map) {
+      for (final key in ['detail', 'non_field_errors', 'error', 'message']) {
+        if (error[key] != null) return errorOf(error[key]);
+      }
+      return error.isEmpty ? null : errorOf(error.values.first);
+    }
+    final text = error?.toString().trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
   /// Backend base URL — `API_BASE_URL` in `.env`.
   static String get baseUrl => Env.require('API_BASE_URL');
+
+  /// Photos and private files are absolute links built by the server, which behind the proxy may say http:// (that
+  /// Android/iOS refuse) or an internal host. Anything served by our own API (/files/, /media/ or the API host) is
+  /// loaded from [baseUrl]; other images (external sites) are left as they are.
+  static String fileUrl(String url) => rebaseFileUrl(url, baseUrl);
+
+  static String rebaseFileUrl(String url, String apiBase) {
+    final base = apiBase.endsWith('/') ? apiBase.substring(0, apiBase.length - 1) : apiBase;
+    final u = Uri.tryParse(url.trim());
+    if (u == null || url.trim().isEmpty) return url;
+    if (!u.hasScheme) return '$base${url.startsWith('/') ? '' : '/'}${url.trim()}';
+    final b = Uri.tryParse(base);
+    final ours = u.path.startsWith('/files/') || u.path.startsWith('/media/') || (b != null && u.host == b.host);
+    if (!ours) return url;
+    return '$base${u.path}${u.hasQuery ? '?${u.query}' : ''}';
+  }
 
   /// Login footer "Contact IT Support" mailto — `IT_SUPPORT_EMAIL` in `.env`.
   static String get itSupportEmail => Env.get('IT_SUPPORT_EMAIL', fallback: 'it-support@company.local');

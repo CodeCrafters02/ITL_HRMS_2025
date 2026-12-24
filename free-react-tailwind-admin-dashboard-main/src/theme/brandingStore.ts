@@ -10,6 +10,21 @@ export interface Branding {
     loaded: boolean;
 }
 
+const cacheKey = () => `brand_theme_${localStorage.getItem('user_id') || ''}`;
+/** Last theme seen by this user, so the page opens in the company's colours instead of flashing the default blue */
+const cachedTheme = (): BrandTheme | null => {
+    try {
+        const role = localStorage.getItem('user_role');
+        if (!localStorage.getItem('access_token') || (role !== 'admin' && role !== 'employee') || window.location.pathname.startsWith('/auth')) return null;
+        const raw = localStorage.getItem(cacheKey());
+        return raw ? themeFromApi(JSON.parse(raw)) : null;
+    } catch {
+        return null;
+    }
+};
+const startTheme = cachedTheme();
+if (startTheme) applyTheme(startTheme);
+
 let state: Branding = {
     name: (() => {
         try {
@@ -19,7 +34,7 @@ let state: Branding = {
         }
     })(),
     logoUrl: null,
-    theme: DEFAULT_THEME,
+    theme: startTheme || DEFAULT_THEME,
     loaded: false,
 };
 
@@ -37,6 +52,7 @@ const absorb = (d: any) => {
     applyTheme(theme);
     try {
         if (d?.name) localStorage.setItem('company_name', d.name);
+        localStorage.setItem(cacheKey(), JSON.stringify(Object.fromEntries(Object.entries(d || {}).filter(([k]) => k.startsWith('theme')))));
     } catch {
         /* storage unavailable */
     }

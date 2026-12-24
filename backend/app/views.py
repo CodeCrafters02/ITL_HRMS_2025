@@ -1,5 +1,6 @@
 from rest_framework import viewsets, generics, status
 from rest_framework.exceptions import ValidationError
+from rest_framework import exceptions as drf_exceptions
 from django.shortcuts import get_object_or_404
 import pytz
 import string
@@ -8,6 +9,7 @@ from rest_framework.response import Response
 from django.utils.timezone import localtime
 from django.db.models import Sum, Q, Count
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from datetime import datetime, timedelta, time
 from calendar import monthrange
 from django.db import transaction
@@ -31,10 +33,11 @@ import re
 import urllib.parse
 import requests
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from .permissions import IsMaster, IsAdminUser, IsCompanyChatUser, CanReadCompanyCalendar
+from .permissions import IsMaster, IsAdminUser, IsCompanyChatUser, CanReadCompanyCalendar, OwnRecordOrAdmin, ReadOnlyOrAdmin
 from .serializers import *
 from .models import *
-from .outlook import OutlookMailAPIView, save_ms_refresh_token, sync_ms_profile_photo
+from . import login_guard
+from .outlook import OutlookMailAPIView, save_ms_refresh_token, sync_ms_profile_photo_later
 from .teams import TeamsSSOAPIView
 
 from rest_framework import filters
@@ -50,7 +53,30 @@ from .chat_serializers import (
 class CustomPagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = 'page_size'
-    max_page_size = 100
+    max_page_size = 1000  # dropdowns load whole lists; tables ask for 10-100
+
+
+class SortFilter(filters.BaseFilterBackend):
+    """`?ordering=<column>` or `-<column>`, limited to the columns named in the view's `sort_map`."""
+
+    def filter_queryset(self, request, queryset, view):
+        key = (request.query_params.get('ordering') or '').strip()
+        fields = getattr(view, 'sort_map', {}).get(key.lstrip('-'))
+        if fields:
+            sign = '-' if key.startswith('-') else ''
+            return queryset.order_by(*(sign + f for f in fields), '-pk')
+        return queryset if queryset.ordered else queryset.order_by('-pk')
+
+
+def in_use(what, **counts):
+    """409 answer explaining why something can't be deleted, or None when nothing uses it."""
+    used = [f"{n} {label if n != 1 else label.rstrip('s')}" for label, n in counts.items() if n]
+    if not used:
+        return None
+    return Response({'detail': f"This {what} is used by {' and '.join(used)}. Move them to another {what} first, then delete it."},
+                    status=status.HTTP_409_CONFLICT)
+
+
 class MyIPAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -141,6 +167,30 @@ class UserManagementViewSet(viewsets.ModelViewSet):
             serializer.save(created_by=user)
         else:
             serializer.save()
+
+    @staticmethod
+    def _is_last_active_master(target):
+        return (target.role == 'master' and target.is_active
+                and not UserRegister.objects.filter(role='master', is_active=True).exclude(pk=target.pk).exists())
+
+    def perform_update(self, serializer):
+        target, me = serializer.instance, self.request.user
+        data = serializer.validated_data
+        loses_master = ('role' in data and data['role'] != 'master') or data.get('is_active') is False
+        if target.pk == me.pk and loses_master:
+            raise drf_exceptions.ValidationError({"detail": "You cannot deactivate your own account or remove your own master role."})
+        if loses_master and self._is_last_active_master(target):
+            raise drf_exceptions.ValidationError({"detail": "This is the last active master account. Add another master first."})
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.pk == self.request.user.pk:
+            raise drf_exceptions.ValidationError({"detail": "You cannot delete your own account."})
+        if self._is_last_active_master(instance):
+            raise drf_exceptions.ValidationError({"detail": "This is the last active master account and cannot be deleted."})
+        instance.delete()
+
+
 class AdminRegisterViewSet(viewsets.ModelViewSet):
     serializer_class = AdminRegisterSerializer
     permission_classes = [IsAuthenticated, IsMaster]
@@ -153,6 +203,7 @@ class AdminRegisterViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         unassigned = self.request.query_params.get('unassigned') == 'true'
         include_id = self.request.query_params.get('include_id')
+        include_id = include_id if include_id and include_id.isdigit() else None
         
         queryset_filter = Q(role='admin')
         
@@ -214,34 +265,66 @@ class MasterDashboardView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        companies_data = []
-        companies = Company.objects.all()
+        from django.db.models.functions import TruncMonth
+        from app.models import Employee
 
-        for company in companies:
-            
-            admins = UserRegister.objects.filter(company=company, role='admin')
+        now = timezone.now()
+        users = UserRegister.objects.all()
+        admins_by_company = {}
+        for row in users.filter(role='admin').order_by('username').values('company_id', 'username', 'email'):
+            admins_by_company.setdefault(row['company_id'], []).append({'username': row['username'], 'email': row['email']})
+        companies = Company.objects.annotate(
+            employee_count=Count('users', filter=Q(users__role='employee'), distinct=True),
+            active_employee_count=Count('users', filter=Q(users__role='employee', users__is_active=True), distinct=True),
+        ).order_by('name')
 
-            admin_serializer = MasterDashboardSerializer(admins, many=True)
-            logo_url = request.build_absolute_uri(company.logo.url) if company.logo else None
+        companies_data = [{
+            "id": company.id,
+            "name": company.name,
+            "address": company.address,
+            "location": company.location,
+            "email": company.email,
+            "phone_number": company.phone_number,
+            "logo": request.build_absolute_uri(company.logo.url) if company.logo else None,
+            "admins": admins_by_company.get(company.id, []),
+            "employee_count": company.employee_count,
+            "active_employee_count": company.active_employee_count,
+            "entra_auto_sync": company.entra_auto_sync,
+            "entra_last_sync_at": company.entra_last_sync_at,
+            "created_at": company.created_at,
+        } for company in companies]
 
+        # New accounts per month, last 6 months (oldest first, empty months included)
+        start = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(days=150)).replace(day=1)
+        joined = {r['m'].strftime('%Y-%m'): r['n'] for r in users.filter(date_joined__gte=start)
+                  .annotate(m=TruncMonth('date_joined')).values('m').annotate(n=Count('id')) if r['m']}
+        growth, cursor = [], start
+        for _ in range(6):
+            key = cursor.strftime('%Y-%m')
+            growth.append({"month": key, "label": cursor.strftime('%b'), "count": joined.get(key, 0)})
+            cursor = (cursor + timedelta(days=32)).replace(day=1)
 
-            companies_data.append({
-                "id": company.id,
-                "name": company.name,
-                "address": company.address,
-                "location": company.location,
-                "email": company.email,
-                "phone_number": company.phone_number,
-                "logo": logo_url,
-                "admins": admin_serializer.data,
-            })
+        recent = [{
+            "id": u.id, "username": u.username, "email": u.email, "role": u.role,
+            "name": f"{u.first_name} {u.last_name}".strip(),
+            "company": u.company.name if u.company_id else None,
+            "last_login": u.last_login,
+        } for u in users.filter(last_login__isnull=False).select_related('company').order_by('-last_login')[:6]]
 
         return Response({
             "companies": companies_data,
-            "total_companies": companies.count(),
-            "total_admins": UserRegister.objects.filter(role='admin').count(),
-            "total_masters": UserRegister.objects.filter(role='master').count(),
-            "total_employees": UserRegister.objects.filter(role='employee').count()
+            "total_companies": len(companies_data),
+            "total_admins": users.filter(role='admin').count(),
+            "total_masters": users.filter(role='master').count(),
+            "total_employees": users.filter(role='employee').count(),
+            "active_users": users.filter(is_active=True).count(),
+            "inactive_users": users.filter(is_active=False).count(),
+            "new_users_30d": users.filter(date_joined__gte=now - timedelta(days=30)).count(),
+            "signed_in_24h": users.filter(last_login__gte=now - timedelta(hours=24)).count(),
+            "employees_with_profile": Employee.objects.count(),
+            "growth": growth,
+            "recent_logins": recent,
+            "generated_at": now,
         })
 
 def get_client_ip(request):
@@ -255,22 +338,19 @@ def get_client_ip(request):
 class LoginAPIView(APIView):
 
     def post(self, request):
-        username = request.data.get("username")
-        password = request.data.get("password")
+        username, password = str(request.data.get("username") or "").strip(), str(request.data.get("password") or "")
+        tries = [(f"login:{username.lower()}:{login_guard.client_ip(request)}", 10), (f"login:{username.lower()}", 50)]
+        if any(login_guard.blocked(key, limit) for key, limit in tries):
+            return login_guard.wait_response()
 
-        user = None
-        try:
-            # allow login with either username or email
-            user_obj = UserRegister.objects.get(Q(username=username) | Q(email=username))
-            user = authenticate(username=user_obj.username, password=password)
-        except UserRegister.DoesNotExist:
-            user = None
-        except UserRegister.MultipleObjectsReturned:
-            # fallback if multiple matching emails exists
-            user_obj = UserRegister.objects.filter(Q(username=username) | Q(email=username)).first()
-            user = authenticate(username=user_obj.username, password=password)
+        # Login with either username or email
+        match = UserRegister.objects.filter(username=username).first() or UserRegister.objects.filter(email__iexact=username).first() if username else None
+        user = authenticate(username=match.username, password=password) if match else None
+        for key, _ in tries:
+            login_guard.clear(key) if user else login_guard.count(key)
 
         if user is not None:
+            RelievedEmployee.apply_due()  # last working day may have passed since the last background run
             # Check Employee profile activation status directly
             if hasattr(user, 'employee') and not user.employee.is_active:
                 return Response({"detail": "Your employee account is inactive. Please contact HR."}, status=status.HTTP_403_FORBIDDEN)
@@ -279,6 +359,7 @@ class LoginAPIView(APIView):
                 return Response({"detail": "User account is disabled."}, status=status.HTTP_403_FORBIDDEN)
 
             # ✅ Issue JWT tokens
+            UserRegister.objects.filter(pk=user.pk).update(last_login=timezone.now())
             refresh = RefreshToken.for_user(user)
             access_token = str(refresh.access_token)
             refresh_token = str(refresh)
@@ -303,11 +384,6 @@ class LoginAPIView(APIView):
      
 from rest_framework import filters
 from rest_framework.pagination import PageNumberPagination
-
-class CustomPagination(PageNumberPagination):
-    page_size = 10
-    page_size_query_param = 'page_size'
-    max_page_size = 100
 
 class CompanyWithAdminViewSet(viewsets.ModelViewSet):
     queryset = Company.objects.all()
@@ -515,25 +591,29 @@ class AdminDashboardAPIView(APIView):
         
 
         # Attendance Snapshot - Calculate based on shift timing
-        employees_for_attendance = base_employee_qs
-        attendance_snapshot = self._calculate_attendance_snapshot(company, today, employees_for_attendance)
+        from .day_status import day_rows, summarize
+        week = day_rows(company, base_employee_qs.select_related('shift_assigned'), today - timedelta(days=6), today)
+        attendance_snapshot = summarize([r for r in week if r['current']])
+        attendance_trend = []
+        for n in range(6, -1, -1):
+            d = today - timedelta(days=n)
+            attendance_trend.append({'date': d, **summarize([r for r in week if r['date'] == str(d)])})
 
         # Pending Leave Requests
         pending_leaves = EmpLeave.objects.filter(company=company, status='Pending').count()
 
-        # Payroll Status
-        current_month = today.month
-        current_year = today.year
-        payroll_batches = PayrollBatch.objects.filter(company=company, month=current_month, year=current_year)
-        payroll_status = "pending"
-        if payroll_batches.filter(status='Locked').exists():
-            payroll_status = "completed"
-
-        # Upcoming Salary Release (next batch with status 'Draft')
-        next_salary_release = payroll_batches.filter(status='Draft').order_by('id').first()
-        next_salary_release_date = None
-        if next_salary_release:
-            next_salary_release_date = f"{current_year}-{current_month}-01"  # Or use a real field if you have one
+        from employee.models import RegistrationRequest
+        pending = {
+            'leave': pending_leaves,
+            'wfh': WFHRequest.objects.filter(employee__company=company, status='pending').count(),
+            'seats': SeatBooking.objects.filter(employee__company=company, status='pending', is_active=True).count(),
+            'rooms': ConferenceRoomBooking.objects.filter(room__company=company, status='pending').count(),
+            'registrations': RegistrationRequest.objects.filter(Q(company=company) | Q(company__isnull=True), status='pending').count(),
+            'assets': AssetRequest.objects.filter(company=company, approval_status='pending').count(),
+        }
+        departments = list(Department.objects.filter(company=company)
+                           .annotate(people=Count('employees', filter=Q(employees__is_active=True) & ~Q(employees__user__role__in=['admin', 'master'])))
+                           .order_by('-people', 'department_name').values('id', 'department_name', 'people'))
 
         return Response({
             "department_count": total_departments,
@@ -555,167 +635,27 @@ class AdminDashboardAPIView(APIView):
            
             "attendance_snapshot": attendance_snapshot,
             "pending_leave_requests": pending_leaves,
-            "payroll_status": payroll_status,
-            "next_salary_release_date": next_salary_release_date,
+            "attendance_trend": attendance_trend,
+            "pending": pending,
+            "departments": departments,
             "birthday_message": birthday_message,
         })
 
-    def _calculate_attendance_snapshot(self, company, today, employees):
-        """
-        Calculate attendance snapshot based on shift timing and current time.
-        Returns counts for present, absent, half_day, full_day_leave, on_leave
-        """
-        present = 0
-        absent = 0
-        half_day = 0
-        full_day_leave = 0
-        on_leave = 0
-        
-        # Get current time in local timezone
-        now = timezone.localtime(timezone.now())
-        current_time = now.time()
-        
-        # Get default grace period from company's shift policies
-        default_grace_period = self._get_company_default_grace_period(company)
-        
-        # Get approved leaves for today
-        approved_leaves = EmpLeave.objects.filter(
-            company=company,
-            from_date__lte=today,
-            to_date__gte=today,
-            status='Approved'
-        ).values_list('employee_id', flat=True)
-        
-        for employee in employees:
-            # Check if employee is on approved leave
-            if employee.id in approved_leaves:
-                on_leave += 1
-                continue
-                
-            # Get employee's attendance record for today
-            attendance = Attendance.objects.filter(
-                employee=employee, 
-                date=today
-            ).first()
-            
-            # Get employee's shift
-            shift = getattr(employee, 'shift_assigned', None)
-            
-            if attendance and attendance.check_in:
-                # Employee has checked in - determine status based on check-in time
-                check_in_local = timezone.localtime(attendance.check_in)
-                check_in_time = check_in_local.time()
-                
-                if shift:
-                    shift_start = shift.checkin
-                    grace_period = shift.grace_period or default_grace_period
-                    half_day_duration = shift.half_day or timedelta(hours=4)
-                    
-                    # Calculate half day time (shift start + half day duration)
-                    half_day_time = (datetime.combine(today, shift_start) + half_day_duration).time()
-                    grace_time = (datetime.combine(today, shift_start) + grace_period).time()
-                    
-                    if check_in_time >= half_day_time:
-                        # Checked in at or after half day time
-                        full_day_leave += 1
-                    elif check_in_time >= grace_time:
-                        # Checked in at or after grace period but before half day
-                        half_day += 1
-                    else:
-                        # Checked in within grace period
-                        present += 1
-                else:
-                    # No shift assigned - use default logic with company grace period
-                    default_shift_start = time(9, 0)  # Assume 9 AM default start
-                    default_half_day = timedelta(hours=4)  # 4 hours for half day
-                    half_day_time = (datetime.combine(today, default_shift_start) + default_half_day).time()
-                    grace_time = (datetime.combine(today, default_shift_start) + default_grace_period).time()
-                    
-                    if check_in_time >= half_day_time:
-                        full_day_leave += 1
-                    elif check_in_time >= grace_time:
-                        half_day += 1
-                    else:
-                        present += 1
-            else:
-                # Employee hasn't checked in - determine status based on current time
-                if shift:
-                    shift_start = shift.checkin
-                    grace_period = shift.grace_period or default_grace_period
-                    half_day_duration = shift.half_day or timedelta(hours=4)
-                    
-                    grace_time = (datetime.combine(today, shift_start) + grace_period).time()
-                    half_day_time = (datetime.combine(today, shift_start) + half_day_duration).time()
-                    
-                    if current_time >= half_day_time:
-                        # Past half day time and no check-in
-                        full_day_leave += 1
-                    elif current_time >= grace_time:
-                        # Past grace period but before half day
-                        half_day += 1
-                    else:
-                        # Still within grace period
-                        absent += 1
-                else:
-                    # No shift assigned - use default logic with company grace period
-                    default_shift_start = time(9, 0)  # Assume 9 AM default start
-                    default_half_day = timedelta(hours=4)  # 4 hours for half day
-                    grace_time = (datetime.combine(today, default_shift_start) + default_grace_period).time()
-                    half_day_time = (datetime.combine(today, default_shift_start) + default_half_day).time()
-                    
-                    if current_time >= half_day_time:
-                        full_day_leave += 1
-                    elif current_time >= grace_time:
-                        half_day += 1
-                    else:
-                        absent += 1
-        
-        return {
-            "present": present,
-            "absent": absent,
-            "half_day": half_day,
-            "full_day_leave": full_day_leave,
-            "on_leave": on_leave,
-        }
-
-    def _get_company_default_grace_period(self, company):
-        """
-        Get the default grace period for the company from its shift policies.
-        Returns the minimum grace period found, or 15 minutes as fallback.
-        """
-        from .models import ShiftPolicy
-        
-        # Get all shift policies for the company
-        shift_policies = ShiftPolicy.objects.filter(company=company)
-        
-        if shift_policies.exists():
-            # Find the minimum grace period among all shift policies
-            grace_periods = []
-            for shift in shift_policies:
-                if shift.grace_period:
-                    grace_periods.append(shift.grace_period)
-            
-            if grace_periods:
-                # Return the minimum grace period
-                return min(grace_periods)
-            else:
-                # No grace periods set, use default
-                return timedelta(minutes=15)
-        else:
-            # No shift policies exist, use default
-            return timedelta(minutes=15)
 
 class DepartmentViewSet(viewsets.ModelViewSet):
     serializer_class = DepartmentSerializer
     permission_classes = [IsAuthenticated, IsAdminUser | IsMaster]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'department_name': ('department_name',), 'creation_date': ('creation_date',)}
     search_fields = ['department_name']
     
     def get_queryset(self):
         user = self.request.user
         if user.role == 'master':
-            return Department.objects.all().order_by('id')
+            qs = Department.objects.all().order_by('id')
+            company = self.request.query_params.get('company')
+            return qs.filter(company_id=company) if company and company.isdigit() else qs
         return Department.objects.filter(company=user.company).order_by('id')
 
     def perform_create(self, serializer):
@@ -724,18 +664,25 @@ class DepartmentViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({"company": "No company found for the current user."})
         serializer.save(company=company)
 
+    def destroy(self, request, *args, **kwargs):
+        d = self.get_object()
+        return in_use('department', employees=d.employees.count(), designations=d.designation_set.count()) or super().destroy(request, *args, **kwargs)
+
 
 class LevelViewSet(viewsets.ModelViewSet):
     serializer_class = LevelSerializer
     permission_classes = [IsAuthenticated, IsAdminUser | IsMaster]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'level_name': ('level_name',)}
     search_fields = ['level_name', 'description']
    
     def get_queryset(self):
         user = self.request.user
         if user.role == 'master':
-            return Level.objects.all().order_by('id')
+            qs = Level.objects.all().order_by('id')
+            company = self.request.query_params.get('company')
+            return qs.filter(company_id=company) if company and company.isdigit() else qs
         return Level.objects.filter(company=user.company).order_by('id')
 
     def perform_create(self, serializer):
@@ -744,26 +691,34 @@ class LevelViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({"company": "No company found for the current user."})
         serializer.save(company=company)
 
+    def destroy(self, request, *args, **kwargs):
+        lv = self.get_object()
+        return in_use('level', employees=lv.employees.count(), designations=lv.designations.count()) or super().destroy(request, *args, **kwargs)
+
 
 class DesignationViewSet(viewsets.ModelViewSet):
     serializer_class = DesignationSerializer
     permission_classes = [IsAuthenticated, IsAdminUser | IsMaster]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'designation_name': ('designation_name',), 'department_name': ('department__department_name',), 'level_name': ('level__level_name',)}
     search_fields = ['designation_name', 'department__department_name', 'level__level_name']
    
     def get_queryset(self):
         user = self.request.user
         if user.role == 'master':
             qs = Designation.objects.select_related('department', 'level').order_by('id')
+            company = self.request.query_params.get('company')
+            if company and company.isdigit():
+                qs = qs.filter(company_id=company)
         else:
             qs = Designation.objects.filter(company=user.company).select_related('department', 'level').order_by('id')
 
         dept = self.request.query_params.get('department')
-        if dept:
+        if dept and dept.isdigit():
             qs = qs.filter(department_id=dept)
         lvl = self.request.query_params.get('level')
-        if lvl:
+        if lvl and lvl.isdigit():
             qs = qs.filter(level_id=lvl)
         return qs
 
@@ -771,14 +726,19 @@ class DesignationViewSet(viewsets.ModelViewSet):
         company = self.request.user.company
         if not company:
             raise serializers.ValidationError({"company": "No company found for the current user."})
-        serializer.save(company=company)        
+        serializer.save(company=company)
+
+    def destroy(self, request, *args, **kwargs):
+        d = self.get_object()
+        return in_use('designation', employees=d.employees.count()) or super().destroy(request, *args, **kwargs)
+
 
 class EmployeeViewSet(viewsets.ModelViewSet):
     queryset = Employee.objects.all()
     serializer_class = EmployeeSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = [
         'employee_id',
         'first_name',
@@ -810,7 +770,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             employee=employee,
             from_location=old_loc,
             to_location=new_loc,
-            changed_by=request.user.employee_profile,
+            changed_by=getattr(request.user, 'employee_profile', None),
             reason=reason
         )
 
@@ -1018,7 +978,8 @@ class SupplyItemViewSet(viewsets.ModelViewSet):
         if self.action in ['list', 'retrieve']:
             return [IsAuthenticated()]
         return [IsAuthenticated(), IsAdminUser()]
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {k: (k,) for k in ('item_code', 'item_name', 'sub_category', 'available_quantity')}
     search_fields = ['item_code', 'item_name', 'vendor_details', 'sub_category']
 
     def get_queryset(self):
@@ -1030,7 +991,8 @@ class FixedAssetViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = CustomPagination
     parser_classes = [JSONParser, MultiPartParser, FormParser]
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {k: (k,) for k in ('asset_tag', 'category', 'model_brand', 'status')}
     search_fields = ['asset_tag', 'serial_number', 'model_brand', 'category', 'status']
 
     def get_queryset(self):
@@ -1055,7 +1017,6 @@ class FixedAssetViewSet(viewsets.ModelViewSet):
         if self.request.user.role != 'admin':
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("Only admins can update assets.")
-        print(f"DEBUG: FixedAsset update data: {serializer.validated_data}")
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -1075,7 +1036,7 @@ class AssetRequestViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         # Employees can create requests and view their own.
-        if self.action in ("create", "list", "retrieve"):
+        if self.action in ("create", "list", "retrieve", "destroy", "order"):
             return [IsAuthenticated()]
         # Only admins can approve/edit/delete requests
         return [IsAuthenticated(), IsAdminUser()]
@@ -1100,24 +1061,43 @@ class AssetRequestViewSet(viewsets.ModelViewSet):
         u = self.request.user
         emp = getattr(u, 'employee_profile', None) if getattr(u, 'role', None) == 'employee' else None
         
+        if u.role == 'employee' and not emp:
+            raise serializers.ValidationError({"detail": "There is no employee profile for this account."})
         supply_item = serializer.validated_data.get('related_supply_item')
         qty = serializer.validated_data.get('requested_quantity', 1)
-        
-        if supply_item:
-            if supply_item.available_quantity < qty:
-                from rest_framework.exceptions import ValidationError
-                raise ValidationError({"detail": f"Out of stock. Only {supply_item.available_quantity} available."})
-            if supply_item.max_per_order and qty > supply_item.max_per_order:
-                from rest_framework.exceptions import ValidationError
-                raise ValidationError({"detail": f"Maximum allowed is {supply_item.max_per_order} per order."})
 
-            supply_item.available_quantity -= qty
-            supply_item.save()
-            
-        if emp:
-            serializer.save(company=u.company, requested_by=emp)
-        else:
-            serializer.save(company=u.company)
+        with transaction.atomic():
+            if supply_item:
+                supply_item = SupplyItem.objects.select_for_update().get(pk=supply_item.pk)
+                if supply_item.available_quantity < qty:
+                    raise serializers.ValidationError({"detail": f"Only {supply_item.available_quantity} {supply_item.item_name} left in stock."})
+                if supply_item.max_per_order and qty > supply_item.max_per_order:
+                    raise serializers.ValidationError({"detail": f"You can order at most {supply_item.max_per_order} {supply_item.item_name} at a time."})
+                supply_item.available_quantity -= qty
+                supply_item.save(update_fields=['available_quantity', 'updated_at'])
+            serializer.save(company=u.company, **({'requested_by': emp} if emp else {}))
+
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    def order(self, request):
+        """Several supply items as one order: everything is reserved, or nothing is."""
+        items, note = request.data.get('items'), str(request.data.get('remarks') or '').strip()
+        if not isinstance(items, list) or not 1 <= len(items) <= 50 or not all(isinstance(i, dict) for i in items):
+            return Response({"detail": "Add at least one item."}, status=400)
+        batch, saved = f"BATCH-{uuid.uuid4().hex[:12].upper()}", []
+        with transaction.atomic():
+            for i in items:
+                s = self.get_serializer(data={'related_supply_item': i.get('id'), 'requested_quantity': i.get('quantity'), 'remarks': note, 'batch_id': batch})
+                s.is_valid(raise_exception=True)
+                if not s.validated_data.get('related_supply_item'):
+                    raise serializers.ValidationError({"detail": "Choose the items from the catalog."})
+                self.perform_create(s)
+                saved.append(s.data)
+        return Response(saved, status=201)
+
+    def destroy(self, request, *args, **kwargs):
+        if request.user.role == 'employee' and self.get_object().approval_status != 'pending':
+            return Response({"detail": "This request has already been decided and can't be withdrawn."}, status=400)
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=['post'], url_path='batch-action')
     def batch_action(self, request):
@@ -1134,32 +1114,35 @@ class AssetRequestViewSet(viewsets.ModelViewSet):
         if not reqs.exists():
             return Response({"detail": f"No requests found for ID/Batch: {batch_id}."}, status=404)
 
-        for r in reqs:
-            # If changing from pending to rejected, add stock back
-            if new_status == 'rejected' and r.approval_status != 'rejected':
-                if r.related_supply_item:
-                    r.related_supply_item.available_quantity += r.requested_quantity
-                    r.related_supply_item.save()
-            
-            # If changing from rejected back to approved/pending, reduce stock (if enough)
-            elif new_status != 'rejected' and r.approval_status == 'rejected':
-                if r.related_supply_item:
-                    if r.related_supply_item.available_quantity < r.requested_quantity:
-                         pass
-                    r.related_supply_item.available_quantity -= r.requested_quantity
-                    r.related_supply_item.save()
+        if new_status not in dict(AssetRequest.APPROVAL_CHOICES):
+            return Response({"detail": "Choose approved, rejected or pending."}, status=400)
+        payment = None
+        if new_status == 'approved' and request.data.get('employee_payment_amount') not in (None, ''):
+            try:
+                payment = Decimal(str(request.data['employee_payment_amount']))
+            except ArithmeticError:
+                payment = Decimal('-1')
+            if not payment.is_finite() or payment < 0:
+                return Response({"detail": "Enter the employee payment as a number, 0 or more."}, status=400)
 
-            r.approval_status = new_status
-            if new_status == 'approved':
-                # Capture action type and payment amount for any asset type if provided
-                r.admin_action_type = request.data.get('admin_action_type', r.admin_action_type)
-                payment_val = request.data.get('employee_payment_amount')
-                if payment_val is not None:
-                    try:
-                        r.employee_payment_amount = Decimal(str(payment_val))
-                    except:
-                        pass
-            r.save()
+        with transaction.atomic():
+            for index, r in enumerate(reqs.order_by('id')):
+                item = SupplyItem.objects.select_for_update().filter(pk=r.related_supply_item_id).first()
+                was_rejected = r.approval_status == 'rejected'
+                if item and was_rejected != (new_status == 'rejected'):
+                    # Rejecting returns the reserved stock; taking a rejection back reserves it again
+                    item.available_quantity += r.requested_quantity if new_status == 'rejected' else -r.requested_quantity
+                    if item.available_quantity < 0:
+                        transaction.set_rollback(True)
+                        return Response({"detail": f"Not enough {item.item_name} in stock."}, status=400)
+                    item.save(update_fields=['available_quantity', 'updated_at'])
+                r.approval_status = new_status
+                if new_status == 'approved':
+                    r.admin_action_type = request.data.get('admin_action_type', r.admin_action_type)
+                    if payment is not None:
+                        # The amount is for the whole order. Payroll charges every row above 0, so only one row carries it
+                        r.employee_payment_amount = payment if index == 0 else Decimal('0')
+                r.save()
 
         return Response({"detail": f"Batch {batch_id} set to {new_status}."})
 
@@ -1224,9 +1207,9 @@ class AssetSupportingDocumentViewSet(viewsets.ModelViewSet):
 class ReimbursementCategoryViewSet(viewsets.ModelViewSet):
     queryset = ReimbursementCategory.objects.all()
     serializer_class = ReimbursementCategorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ReadOnlyOrAdmin]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['name', 'description']
     
     def get_queryset(self):
@@ -1247,7 +1230,7 @@ class ReimbursementRequestViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['employee__first_name', 'employee__last_name', 'category__name', 'custom_category', 'description', 'status']
 
     def get_queryset(self):
@@ -1264,6 +1247,9 @@ class ReimbursementRequestViewSet(viewsets.ModelViewSet):
         else:
             queryset = ReimbursementRequest.objects.none()
             
+        if emp and self.request.query_params.get('mine') == 'true':
+            queryset = queryset.filter(employee=emp)
+
         # Advanced Filtering
         status_param = self.request.query_params.get('status')
         if status_param:
@@ -1362,20 +1348,47 @@ class ReimbursementRequestViewSet(viewsets.ModelViewSet):
     def reject(self, request, pk=None):
         return Response({"detail": "Reimbursement approvals now happen in the Payroll system."}, status=status.HTTP_410_GONE)
 
+    def _locked(self):
+        """Employees can change or withdraw only their own request, and only while it is waiting for a decision."""
+        obj, user = self.get_object(), self.request.user
+        if user.role in ('admin', 'master'):
+            return None
+        if obj.employee.user_id != user.pk:
+            return Response({'detail': 'You can only change your own requests.'}, status=status.HTTP_403_FORBIDDEN)
+        if obj.status.lower() != 'pending':
+            return Response({'detail': 'This request has already been decided and can no longer be changed.'}, status=status.HTTP_400_BAD_REQUEST)
+        return None
+
+    def update(self, request, *args, **kwargs):
+        return self._locked() or super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        return self._locked() or super().destroy(request, *args, **kwargs)
+
+
 class RecruitmentViewSet(viewsets.ModelViewSet):
     queryset = Recruitment.objects.all()
     serializer_class = RecruitmentSerializer
     permission_classes = [IsAuthenticated, IsAdminUser | IsMaster]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {k: (k,) for k in ('reference_id', 'name', 'email', 'job_title', 'status', 'interview_date')}
     search_fields = ['reference_id', 'name', 'email', 'job_title', 'status', 'guardian_name']
 
+    def get_queryset(self):
+        qs = Recruitment.objects.order_by('-id')
+        return qs if self.request.user.role == 'master' else qs.filter(company=self.request.user.company)
+
+    def perform_create(self, serializer):
+        serializer.save(company=self.request.user.company)
+
     def perform_update(self, serializer):
+        old_status = serializer.instance.status
         instance = serializer.save()
 
         # Trigger email only if status field is updated
         new_status = self.request.data.get('status')
-        if new_status:
+        if new_status and new_status != old_status:
             if new_status == 'rejected':
                 send_mail(
                     subject='Application Status',
@@ -1383,11 +1396,11 @@ class RecruitmentViewSet(viewsets.ModelViewSet):
                         f"Dear {instance.name},\n\n"
                         f"We regret to inform you that you were not selected for the position of {instance.job_title}.\n"
                         "We wish you all the best in your future endeavors.\n\n"
-                        "Regards,\nYour Company"
+                        f"Regards,\n{instance.company.name if instance.company else 'HR team'}"
                     ),
                     from_email=settings.DEFAULT_FROM_EMAIL,
                     recipient_list=[instance.email],
-                    fail_silently=False,
+                    fail_silently=True,
                 )
 
 class LeaveViewSet(viewsets.ModelViewSet):
@@ -1395,7 +1408,8 @@ class LeaveViewSet(viewsets.ModelViewSet):
     serializer_class = LeaveSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'leave_name': ('leave_name',), 'count': ('count',)}
     search_fields = ['leave_name']
 
     def get_queryset(self):
@@ -1430,12 +1444,20 @@ class LeaveViewSet(viewsets.ModelViewSet):
         serializer.save(effective_from=eff)
         return Response(serializer.data)
 
+    def destroy(self, request, *args, **kwargs):
+        n = EmpLeave.objects.filter(leave_type=self.get_object()).count()
+        if n:
+            return Response({'detail': f"This leave type has {n} leave request{'s' if n != 1 else ''} on record, so it can't be deleted. Set its days to 0 to stop new requests."}, status=status.HTTP_409_CONFLICT)
+        return super().destroy(request, *args, **kwargs)
+
+
 class LearningCornerViewSet(viewsets.ModelViewSet):
     queryset = LearningCorner.objects.all()
     serializer_class = LearningCornerSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'title': ('title',)}
     search_fields = ['title', 'description']
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -1484,8 +1506,15 @@ class NotificationViewSet(viewsets.ModelViewSet):
 class ShiftPolicyViewSet(viewsets.ModelViewSet):
     serializer_class = ShiftPolicySerializer
     permission_classes = [IsAuthenticated,IsAdminUser]
+
+    def get_permissions(self):
+        # Masters can read every company's shifts (to assign one to an employee); only admins change them
+        if self.action in ('list', 'retrieve') and getattr(self.request.user, 'role', '') == 'master':
+            return [IsAuthenticated(), IsMaster()]
+        return super().get_permissions()
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'shift_type': ('shift_type',), 'checkin': ('checkin',)}
     search_fields = ['shift_type']
 
     def perform_create(self, serializer):
@@ -1537,7 +1566,16 @@ class ShiftPolicyViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         ShiftPolicy.promote_due()
-        return ShiftPolicy.objects.filter(company=self.request.user.company)
+        user = self.request.user
+        if user.role == 'master':
+            qs = ShiftPolicy.objects.all().order_by('id')
+            company = self.request.query_params.get('company')
+            return qs.filter(company_id=company) if company and company.isdigit() else qs
+        return ShiftPolicy.objects.filter(company=user.company)
+
+    def destroy(self, request, *args, **kwargs):
+        n = Employee.objects.filter(shift_assigned=self.get_object()).count()
+        return in_use('shift', employees=n) or super().destroy(request, *args, **kwargs)
 
 
 class DepartmentWiseWorkingDaysViewSet(viewsets.ModelViewSet):
@@ -1545,7 +1583,7 @@ class DepartmentWiseWorkingDaysViewSet(viewsets.ModelViewSet):
     serializer_class = DepartmentWiseWorkingDaysSerializer
     permission_classes = [IsAuthenticated,IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['department__department_name', 'shifts__shift_type']
 
     def get_queryset(self):
@@ -1667,8 +1705,20 @@ class CalendarEventViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return CalendarEvent.objects.filter(company=self.request.user.company)
 
+    @staticmethod
+    def _key(day, name):
+        """Same day and same name, whatever the capitals and spacing, is the same entry."""
+        return str(day), ' '.join(name.split()).casefold()
+
     def perform_create(self, serializer):
-        serializer.save(company=self.request.user.company)
+        company = self.request.user.company
+        data = serializer.validated_data
+        with transaction.atomic():
+            Company.objects.select_for_update().get(pk=company.pk)
+            same_day = CalendarEvent.objects.filter(company=company, date=data['date']).values_list('date', 'name')
+            if self._key(data['date'], data['name']) in {self._key(d, n) for d, n in same_day}:
+                raise serializers.ValidationError({'detail': f"{data['name']} is already on the calendar for this day."})
+            serializer.save(company=company)
 
     @action(detail=False, methods=['post'], url_path='bulk-import')
     def bulk_import(self, request):
@@ -1687,56 +1737,49 @@ class CalendarEventViewSet(viewsets.ModelViewSet):
         if not isinstance(rows, list):
             return Response({'detail': 'rows must be a list'}, status=status.HTTP_400_BAD_REQUEST)
 
-        created = 0
-        updated = 0
-        skipped = 0
+        created = updated = skipped = invalid = 0
         out = []
+        with transaction.atomic():
+            # One import at a time per company, so a double click cannot add the list twice
+            Company.objects.select_for_update().get(pk=company.pk)
+            existing = {}
+            for event in CalendarEvent.objects.filter(company=company).order_by('id'):
+                existing.setdefault(self._key(event.date, event.name), event)
 
-        for r in rows:
-            if not isinstance(r, dict):
-                skipped += 1
-                continue
-            name = (r.get('name') or '').strip()
-            date_val = r.get('date')
-            if not name or not date_val:
-                skipped += 1
-                continue
-            desc = (r.get('description') or '').strip()
-            is_holiday = bool(r.get('is_holiday', True))
+            for r in rows:
+                r = r if isinstance(r, dict) else {}
+                name = ' '.join(str(r.get('name') or '').split())
+                try:
+                    day = parse_date(str(r.get('date') or ''))
+                except ValueError:
+                    day = None
+                if not name or not day or len(name) > CalendarEvent._meta.get_field('name').max_length:
+                    invalid += 1
+                    continue
+                desc = str(r.get('description') or '').strip()
+                is_holiday = bool(r.get('is_holiday', True))
 
-            obj, was_created = CalendarEvent.objects.get_or_create(
-                company=company,
-                date=date_val,
-                name=name,
-                defaults={'description': desc, 'is_holiday': is_holiday},
-            )
-            if was_created:
-                created += 1
-            else:
-                changed = False
-                if desc and obj.description != desc:
-                    obj.description = desc
-                    changed = True
-                if obj.is_holiday != is_holiday:
+                obj = existing.get(self._key(day, name))
+                if obj is None:
+                    obj = CalendarEvent.objects.create(company=company, date=day, name=name, description=desc, is_holiday=is_holiday)
+                    existing[self._key(day, name)] = obj
+                    created += 1
+                elif (desc and obj.description != desc) or obj.is_holiday != is_holiday:
+                    obj.description = desc or obj.description
                     obj.is_holiday = is_holiday
-                    changed = True
-                if changed:
                     obj.save(update_fields=['description', 'is_holiday', 'updated_at'])
                     updated += 1
                 else:
                     skipped += 1
-            out.append({'id': obj.id, 'name': obj.name, 'date': str(obj.date), 'is_holiday': obj.is_holiday})
+                out.append({'id': obj.id, 'name': obj.name, 'date': str(obj.date), 'description': obj.description, 'is_holiday': obj.is_holiday})
 
-        return Response(
-            {'created': created, 'updated': updated, 'skipped': skipped, 'results': out},
-            status=status.HTTP_200_OK,
-        )
+        return Response({'created': created, 'updated': updated, 'skipped': skipped, 'invalid': invalid, 'results': out})
 
 
 class ChatConversationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsCompanyChatUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ["name", "members__user__username", "members__user__email"]
     serializer_class = ChatConversationSerializer
 
@@ -2068,16 +2111,14 @@ class RelievedEmployeeViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='search-employee')
     def search_employee(self, request):
+        from .utils import person_search
         query = request.GET.get('q', '')
         company = request.user.company
         employees = Employee.objects.filter(
             is_active=True,
-            company=company
-        ).filter(
-            Q(first_name__icontains=query) |
-            Q(last_name__icontains=query) |
-            Q(employee_id__icontains=query)
-        )[:20]
+            company=company,
+            relieved_info__isnull=True,
+        ).exclude(user__role__in=['admin', 'master']).filter(person_search(query))[:20]
         results = [
             {
                 'id': emp.id,
@@ -2093,37 +2134,26 @@ class RelievedEmployeeViewSet(viewsets.ModelViewSet):
     serializer_class = RelievedEmployeeSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee_id': ('employee__employee_id',), 'employee_name': ('employee__first_name', 'employee__last_name'), 'relieving_date': ('relieving_date',)}
     search_fields = [
         'employee__employee_id',
         'employee__first_name',
         'employee__middle_name',
         'employee__last_name',
-        'employee__full_name',
         'employee__department__department_name',
         'employee__designation__designation_name',
     ]
 
     def get_queryset(self):
-        return RelievedEmployee.objects.filter(employee__company=self.request.user.company)
+        RelievedEmployee.apply_due()
+        return RelievedEmployee.objects.filter(employee__company=self.request.user.company).select_related('employee').order_by('-relieving_date', '-id')
 
     def perform_create(self, serializer):
-        
-        relieved_instance = serializer.save()
-       
-        employee = relieved_instance.employee
-        if employee:
-           
-            assigned_supply = EmployeeSupplyAssignment.objects.filter(employee=employee)
-            for row in assigned_supply:
-                si = row.supply_item
-                si.available_quantity += 1
-                si.save(update_fields=['available_quantity', 'updated_at'])
-            assigned_supply.delete()
-            # Mark employee as inactive
-            employee.is_active = False
-            employee.save()
-
+        due = serializer.validated_data['relieving_date'] <= timezone.localdate()
+        relieved = serializer.save(applied=False)
+        if due:
+            relieved.apply()
 
 
 class PayslipViewSet(viewsets.ReadOnlyModelViewSet):
@@ -2136,8 +2166,14 @@ class PayslipViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         user = self.request.user
         if user.role in ['admin', 'master']:
-            return Payslip.objects.filter(company=user.company).order_by('-year', '-month')
-        return Payslip.objects.filter(employee__user=user, status='Published').order_by('-created_at')
+            qs = Payslip.objects.filter(company=user.company)
+        else:
+            qs = Payslip.objects.filter(employee__user=user, status='Published')
+        for field in ('year', 'month'):  # optional ?year=2026&month=12 filters (the mobile app sends year)
+            value = self.request.query_params.get(field)
+            if value and str(value).isdigit():
+                qs = qs.filter(**{field: int(value)})
+        return qs.order_by('-year', '-month', '-created_at')
 
 class AttendanceViewSet(viewsets.ModelViewSet):
     queryset = Attendance.objects.all()
@@ -2158,200 +2194,49 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             
         search = self.request.query_params.get('search')
         if search:
-            queryset = queryset.filter(
-                Q(employee__employee_id__icontains=search) |
-                Q(employee__first_name__icontains=search) |
-                Q(employee__last_name__icontains=search)
-            )
+            from .utils import person_search
+            queryset = queryset.filter(person_search(search, prefix='employee__'))
         return queryset
 
-    def list(self, request, *args, **kwargs):
-        company = request.user.company
-        from_date_str = request.query_params.get('from_date')
-        to_date_str = request.query_params.get('to_date')
-        search = request.query_params.get('search', '').strip()
-        status_filter = request.query_params.get('status', 'All').lower()
-        
-        # Determine date range
-        try:
-            today = timezone.localdate()
-            from_date = datetime.strptime(from_date_str, '%Y-%m-%d').date() if from_date_str else today
-            to_date = datetime.strptime(to_date_str, '%Y-%m-%d').date() if to_date_str else today
-        except (ValueError, TypeError):
-            from_date = to_date = today
+    def _rows(self, request):
+        from .day_status import day_rows
+        q = request.query_params
+        today = timezone.localdate()
 
-        # 1. Get all active employees for the company (excluding admin/master roles)
-        employee_qs = Employee.objects.filter(company=company, is_active=True).exclude(user__role__in=['admin', 'master']).select_related('department', 'shift_assigned')
+        def day(name):
+            try:
+                return date.fromisoformat(q.get(name) or str(today))
+            except ValueError:
+                raise serializers.ValidationError({'detail': 'Dates must look like 2026-12-31.'})
+        d0, d1 = sorted((day('from_date'), day('to_date')))
+        if (d1 - d0).days > 92:
+            raise serializers.ValidationError({'detail': 'Choose a range of three months or less.'})
+        emps = (Employee.objects.filter(company=request.user.company, is_active=True)
+                .exclude(user__role__in=['admin', 'master']).select_related('shift_assigned').order_by('employee_id', 'id'))
+        search = q.get('search', '').strip()
         if search:
-            employee_qs = employee_qs.filter(
-                Q(employee_id__icontains=search) |
-                Q(first_name__icontains=search) |
-                Q(last_name__icontains=search)
-            )
+            from .utils import person_search
+            emps = emps.filter(person_search(search))
+        return day_rows(request.user.company, emps, d0, d1)
 
-        # 2. Bulk fetch existing data for the range
-        attendance_records = Attendance.objects.filter(
-            company=company, 
-            date__range=(from_date, to_date)
-        ).select_related('employee')
-        
-        leaves = EmpLeave.objects.filter(
-            company=company,
-            status='Approved',
-            from_date__lte=to_date,
-            to_date__gte=from_date
-        ).select_related('employee', 'leave_type')
-        
-        holidays = CalendarEvent.objects.filter(
-            company=company,
-            is_holiday=True,
-            date__range=(from_date, to_date)
-        )
-
-        # Map data for fast lookup: { (emp_id, date): object }
-        att_map = { (att.employee_id, att.date): att for att in attendance_records }
-        holiday_map = { h.date: h.name for h in holidays }
-
-        # Teams presence: punch times + working hours per employee/day (when company is Teams-managed)
-        teams_map = {}
-        try:
-            from employee import presence_engine as _pe
-            from employee.models import TeamsAttendanceConfig
-            if TeamsAttendanceConfig.objects.filter(company=company, enabled=True, dry_run=False).exists():
-                teams_map = _pe.bulk_day_summaries([e.id for e in employee_qs], from_date, min(to_date, timezone.localdate()))
-        except Exception:
-            teams_map = {}
-
-        # Generate the combined list
-        results = []
-        curr_date = from_date
-        while curr_date <= to_date:
-            curr_holiday = holiday_map.get(curr_date)
-            
-            for emp in employee_qs:
-                att = att_map.get((emp.id, curr_date))
-                
-                # Default synthetic row
-                row = {
-                    'id': att.id if att else None,
-                    'employee_id': emp.employee_id,
-                    'employee_name': f"{emp.first_name} {emp.last_name}",
-                    'date': str(curr_date),
-                    'check_in': att.check_in if att else None,
-                    'check_out': att.check_out if att else None,
-                    'total_work_duration': att.total_work_duration if att else '--',
-                    'total_break_time': att.total_break_time if att else '--',
-                    'overtime_duration': att.overtime_duration if att else '--',
-                    'is_present': att.is_present if att else False,
-                    'leave': att.leave_id if att else None,
-                    'status': '',
-                    'is_late': False
-                }
-
-                # Status logic
-                if att:
-                    if att.leave_id:
-                        row['status'] = 'leave'
-                    elif not att.is_present and not att.check_in:
-                        row['status'] = 'absent'
-                    else:
-                        row['status'] = 'present'
-                    # Call serializer helper or just use data
-                else:
-                    # Check for Leave
-                    matching_leave = next((l for l in leaves if l.employee_id == emp.id and l.from_date <= curr_date <= l.to_date), None)
-                    if matching_leave:
-                        row['status'] = 'leave'
-                        row['leave'] = matching_leave.id
-                    elif curr_holiday:
-                        row['status'] = 'holiday'
-                    else:
-                        row['status'] = 'absent'
-
-                t = teams_map.get((emp.id, curr_date))
-                if t:
-                    row['check_in'] = t['first']
-                    row['check_out'] = None if t['live'] else t['last']
-                    row['total_work_duration'] = t['worked']
-                    sh = emp.shift_assigned
-                    row['overtime_duration'] = max(t['worked'] - timedelta(hours=sh.full_day_hours()), timedelta()) if sh else timedelta()
-                    row['source'] = 'admin' if t.get('edited') else 'teams'
-                    if row['status'] in ('absent', 'holiday', ''):
-                        row['status'] = 'present'
-                else:
-                    row['source'] = 'manual' if att else None
-
-                # Filtering by calculated status
-                if status_filter != 'all' and status_filter != 'all statuses':
-                    if row['status'].lower() != status_filter:
-                        continue
-                
-                results.append(row)
-            
-            curr_date += timedelta(days=1)
-
-        # 3. Pagination
-        total_count = len(results)
-        page = self.paginate_queryset(results)
-        if page is not None:
-            # We need to manually serialize since these aren't all model instances
-            # But the 'results' are already dicts matching our needs
-            return self.get_paginated_response(page)
-
-        return Response(results)
+    def list(self, request, *args, **kwargs):
+        rows = self._rows(request)
+        wanted = request.query_params.get('status', 'all').lower()
+        if wanted == 'late':
+            rows = [r for r in rows if r['is_late']]
+        elif wanted not in ('', 'all', 'all statuses'):
+            rows = [r for r in rows if r['status'] == wanted]
+        key = request.query_params.get('ordering') or ''
+        col = {'employee': 'employee_name', 'date': 'date', 'status': 'status'}.get(key.lstrip('-'))
+        if col:
+            rows.sort(key=lambda r: r[col].lower(), reverse=key.startswith('-'))
+        return self.get_paginated_response(self.paginate_queryset(rows))
 
     @action(detail=False, methods=['get'])
     def summary(self, request):
-        """Provide aggregated statistics for the current filter/date range, including absent employees."""
-        # Use the same logic as list but just count
-        company = request.user.company
-        from_date_str = request.query_params.get('from_date')
-        to_date_str = request.query_params.get('to_date')
-        search = request.query_params.get('search', '').strip()
-
-        try:
-            today = timezone.localdate()
-            from_date = datetime.strptime(from_date_str, '%Y-%m-%d').date() if from_date_str else today
-            to_date = datetime.strptime(to_date_str, '%Y-%m-%d').date() if to_date_str else today
-        except (ValueError, TypeError):
-            from_date = to_date = today
-
-        employee_qs = Employee.objects.filter(company=company, is_active=True).exclude(user__role__in=['admin', 'master'])
-        if search:
-            employee_qs = employee_qs.filter(
-                Q(employee_id__icontains=search) | Q(first_name__icontains=search) | Q(last_name__icontains=search)
-            )
-            
-        emp_ids = employee_qs.values_list('id', flat=True)
-        num_emps = len(emp_ids)
-        num_days = (to_date - from_date).days + 1
-        total_slots = num_emps * num_days
-
-        # Counts
-        present_count = Attendance.objects.filter(
-            employee_id__in=emp_ids,
-            date__range=(from_date, to_date),
-            leave__isnull=True
-        ).filter(Q(is_present=True) | Q(check_in__isnull=False)).distinct().count()
-
-        leave_count = EmpLeave.objects.filter(
-            employee_id__in=emp_ids,
-            status='Approved',
-            from_date__lte=to_date,
-            to_date__gte=from_date
-        ).count()
-
-        # Simplified for responsiveness:
-        # Total = all active slots. Absent = Total - (Present + Leave)
-        # Note: In a real system, we'd iterate days for leaves.
-        absent_count = max(0, total_slots - present_count - leave_count)
-
-        return Response({
-            'total': total_slots,
-            'present': present_count,
-            'absent': absent_count,
-            'leave': leave_count,
-        })
+        """Totals for the chosen dates and search."""
+        from .day_status import summarize
+        return Response(summarize(self._rows(request)))
 
     def _is_employee_late(self, attendance):
         """Check if an employee was late for their shift"""
@@ -2366,7 +2251,8 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         check_in = timezone.localtime(check_in)
 
         # Construct shift start datetime in local timezone
-        shift_start_dt = datetime.combine(check_in.date(), shift.checkin)
+        from employee.presence_engine import new_rule
+        shift_start_dt = datetime.combine(attendance.date if new_rule(attendance.date) else check_in.date(), shift.checkin)
         shift_start_dt = timezone.make_aware(shift_start_dt, timezone.get_current_timezone())
 
         # Add grace period
@@ -2496,10 +2382,13 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 pout = timezone.localtime(record.check_out)
                 worked_seconds = (pout - pin).total_seconds()
 
-                breaks = record.breaks.all()
+                breaks = record.break_logs.all()
                 for b in breaks:
                     if b.start and b.end:
                         worked_seconds -= (b.end - b.start).total_seconds()
+                from employee.presence_engine import counted_seconds
+                if counted_seconds(record) is not None:
+                    worked_seconds = counted_seconds(record)
 
                 daily['worked_hours'] = max(round(worked_seconds / 3600, 2), 0.0)
 
@@ -2569,7 +2458,7 @@ class AttendanceLogView(APIView):
             return Response({'error': 'employee_id and date are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            emp = Employee.objects.get(employee_id=employee_id)
+            emp = Employee.objects.get(employee_id=employee_id, company=request.user.company)
         except Employee.DoesNotExist:
             return Response({'error': 'Employee not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2583,13 +2472,7 @@ class AttendanceLogView(APIView):
         teams_managed = _pe.teams_managed(emp)
         if teams_managed and request.data.get('reset'):
             WorkingHoursOverride.objects.filter(employee=emp, date=date_obj).delete()
-            _ts = _pe.day_summary(emp, date_obj)
-            _row = Attendance.objects.filter(employee=emp, date=date_obj).order_by('-check_in', 'id').first()
-            if _row and _ts['first']:
-                _row.check_in, _row.check_out = _ts['first'], (None if _ts['live'] else _ts['last'])
-                _row.total_work_duration = _ts['worked']
-                _row.is_present = True
-                _row.save(update_fields=['check_in', 'check_out', 'total_work_duration', 'is_present', 'updated_at'])
+            _pe.sync_attendance_rows(emp.company_id, date_obj, employee_ids=[emp.id])
             return Response({'message': 'Reset to Microsoft Teams data.', 'employee_id': emp.employee_id, 'date': date_str})
 
         # Prefer the record that has real check-in data (the "live" attendance row).
@@ -2616,24 +2499,30 @@ class AttendanceLogView(APIView):
         if att.check_in and not att.check_out:
             prefill['check_in'] = att.check_in.strftime('%H:%M')
 
+        # A time before the check-in belongs to the next morning (a shift that crosses midnight)
+        try:
+            as_time = lambda v: datetime.strptime(v[:5], '%H:%M').time() if v else None
+            known_in = localtime(att.check_in).time() if check_in is None and att.check_in and not status_val else None
+            in_at, out_at = _pe.place_times(emp, date_obj, as_time(check_in) or known_in, as_time(check_out))
+        except (TypeError, ValueError):
+            return Response({'error': 'Enter times as HH:MM.'}, status=status.HTTP_400_BAD_REQUEST)
+
         # Update fields if provided
         if status_val:
             if status_val.lower() == 'present':
                 att.is_present = True
                 if check_in:
-                    dt = datetime.combine(date_obj, datetime.strptime(check_in, '%H:%M').time())
-                    att.check_in = timezone.make_aware(dt)
+                    att.check_in = in_at
                 else:
                     att.check_in = None
                     
                 if check_out:
-                    dt = datetime.combine(date_obj, datetime.strptime(check_out, '%H:%M').time())
-                    att.check_out = timezone.make_aware(dt)
+                    att.check_out = out_at
                 else:
                     att.check_out = None
                 
                 # Recalculate duration if we have times
-                att.calculate_work_duration()
+                att.calculate_work_duration(limit=False)
             elif status_val.lower() == 'absent':
                 att.is_present = False
                 att.check_in = None
@@ -2645,19 +2534,17 @@ class AttendanceLogView(APIView):
             # Default behavior if status not provided: update what's sent
             if check_in is not None:
                 if check_in:
-                    dt = datetime.combine(date_obj, datetime.strptime(check_in, '%H:%M').time())
-                    att.check_in = timezone.make_aware(dt)
+                    att.check_in = in_at
                 else:
                     att.check_in = None
                     
             if check_out is not None:
                 if check_out:
-                    dt = datetime.combine(date_obj, datetime.strptime(check_out, '%H:%M').time())
-                    att.check_out = timezone.make_aware(dt)
+                    att.check_out = out_at
                 else:
                     att.check_out = None
             
-            att.calculate_work_duration()
+            att.calculate_work_duration(limit=False)
 
         if remarks is not None:
             att.remarks = remarks
@@ -2711,8 +2598,9 @@ class AttendanceLogView(APIView):
             'employee_id': emp.employee_id,
             'date': date_str,
             'is_present': att.is_present,
-            'check_in': att.check_in.strftime('%H:%M') if att.check_in else None,
-            'check_out': att.check_out.strftime('%H:%M') if att.check_out else None,
+            'check_in': localtime(att.check_in).strftime('%H:%M') if att.check_in else None,
+            'check_out': localtime(att.check_out).strftime('%H:%M') if att.check_out else None,
+            'check_out_next_day': _pe.is_next_day(att.check_out, date_obj),
             'remarks': att.remarks,
         }, status=status.HTTP_200_OK)
         
@@ -2753,12 +2641,8 @@ class AttendanceLogView(APIView):
 
         # Apply search filter on employees
         if search_query:
-            employees = employees.filter(
-                Q(first_name__icontains=search_query) |
-                Q(last_name__icontains=search_query) |
-                Q(employee_id__icontains=search_query) |
-                Q(email__icontains=search_query)
-            )
+            from .utils import person_search
+            employees = employees.filter(person_search(search_query, 'email'))
 
         # Apply department filter
         if department_filter:
@@ -2861,10 +2745,22 @@ class AttendanceLogView(APIView):
                     absent_days += 1
                 # Note: Holidays are not counted in any category as they're non-working days
 
+            def _with_teams_overtime(rec, d):
+                # Worked on a holiday / weekly off (Teams): show the times, count every hour as overtime
+                _t = teams_map.get((emp.id, d))
+                if _t and _t.get('first'):
+                    _h = round(_t['worked'].total_seconds() / 3600, 2)
+                    rec.update({"check_in": localtime(_t['first']).strftime('%H:%M') if _t['first'] else None,
+                                "check_out": None if _t['live'] or not _t['last'] else localtime(_t['last']).strftime('%H:%M'),
+                                "check_in_next_day": _pe.is_next_day(_t['first'], d),
+                                "check_out_next_day": _pe.is_next_day(None if _t['live'] else _t['last'], d),
+                                "worked_hours": _h, "overtime_hours": _h})
+                return rec
+
             # Add holidays to daily data
             for holiday_date, holiday_name in holidays_dict.items():
                 if start_date <= holiday_date <= end_date:
-                    daily_data.append({
+                    daily_data.append(_with_teams_overtime({
                         "date": str(holiday_date),
                         "status": "Holiday",
                         "check_in": None,
@@ -2882,7 +2778,7 @@ class AttendanceLogView(APIView):
                         "half_day": False,
                         "remarks": holiday_name,
                         "shift_type": None
-                    })
+                    }, holiday_date))
 
             # Fill missing days as Absent (only for elapsed working days, not future)
             all_dates = set(best_by_date.keys())   # deduplicated dates only
@@ -2967,6 +2863,7 @@ class AttendanceLogView(APIView):
                     "remarks": remark,
                     "shift_type": None
                 }
+                rec = _with_teams_overtime(rec, off_cursor)
                 if iso in by_date:
                     daily_data[by_date[iso]] = rec
                 else:
@@ -2993,9 +2890,9 @@ class AttendanceLogView(APIView):
             total_break_time = 0.0
             
             for daily_record in daily_data:
+                total_overtime_hours += daily_record["overtime_hours"]  # includes hours worked on holidays / off days
                 if daily_record["status"] not in ["Holiday"]:
                     total_expected_hours += daily_record["scheduled_hours"]
-                    total_overtime_hours += daily_record["overtime_hours"]
                     total_break_time += daily_record["break_time"]
             
             # Working hours efficiency (actual vs expected)
@@ -3126,8 +3023,8 @@ class AttendanceLogView(APIView):
                 if si <= ei:
                     return weekdays[si : ei + 1]
                 return weekdays[si:] + weekdays[: ei + 1]
-        # No department row: match prior behavior (Mon–Sat as working; Sunday off)
-        return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+        # No department row: same default as payroll and Teams attendance (Saturday and Sunday off)
+        return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
 
     def _off_day_remark(self, d, weekend_days_list, cfg=None):
         """Tooltip text for a non-working weekday (dept schedule)."""
@@ -3165,6 +3062,9 @@ class AttendanceLogView(APIView):
             shift_policy = ShiftPolicy.objects.filter(company=company).first()
         if shift_policy:
             shift_policy = shift_policy.at(attendance.date)
+        from employee import presence_engine as _pe
+        one_rule = _pe.new_rule(attendance.date)
+        shift_policy = (teams or {}).get('shift') or shift_policy
         
         # Calculate basic worked hours
         worked_hours = 0.0
@@ -3178,7 +3078,9 @@ class AttendanceLogView(APIView):
         if teams:
             worked_hours = round(teams['worked'].total_seconds() / 3600, 2)
             break_time = 0.0
-            if worked_hours > scheduled_hours:
+            if attendance.leave and not teams.get('edited'):
+                overtime_hours = worked_hours  # worked on a full-day leave: all overtime
+            elif worked_hours > scheduled_hours:
                 overtime_hours = round(worked_hours - scheduled_hours, 2)
         elif attendance.check_in and attendance.check_out:
             # Calculate total time between check-in and check-out
@@ -3203,6 +3105,8 @@ class AttendanceLogView(APIView):
             break_time = round(total_break_seconds / 3600, 2)
             worked_hours = round((total_seconds - total_break_seconds) / 3600, 2)
             worked_hours = max(0, worked_hours)  # Ensure non-negative
+            if _pe.counted_seconds(attendance) is not None:
+                worked_hours = round(_pe.counted_seconds(attendance) / 3600, 2)
             
             # Calculate overtime (hours worked beyond scheduled hours)
             if worked_hours > scheduled_hours:
@@ -3239,7 +3143,8 @@ class AttendanceLogView(APIView):
         late_minutes = 0
         if shift_policy and check_in_src:
             scheduled_checkin = datetime.combine(attendance.date, shift_policy.checkin)
-            actual_checkin = datetime.combine(attendance.date, localtime(check_in_src).time())
+            actual_checkin = (localtime(check_in_src).replace(tzinfo=None) if one_rule
+                              else datetime.combine(attendance.date, localtime(check_in_src).time()))
             grace_period = shift_policy.grace()
             
             if actual_checkin > (scheduled_checkin + grace_period):
@@ -3252,6 +3157,10 @@ class AttendanceLogView(APIView):
         if shift_policy and check_out_src:
             scheduled_checkout = datetime.combine(attendance.date, shift_policy.checkout)
             actual_checkout = datetime.combine(attendance.date, localtime(check_out_src).time())
+            if one_rule:
+                actual_checkout = localtime(check_out_src).replace(tzinfo=None)
+                if shift_policy.checkout <= shift_policy.checkin:
+                    scheduled_checkout += timedelta(days=1)
             
             if actual_checkout < scheduled_checkout:
                 early_departure = True
@@ -3269,6 +3178,8 @@ class AttendanceLogView(APIView):
             "status": status,
             "check_in": localtime(check_in_src).strftime("%H:%M") if check_in_src else None,
             "check_out": localtime(check_out_src).strftime("%H:%M") if check_out_src else None,
+            "check_in_next_day": _pe.is_next_day(check_in_src, attendance.date),
+            "check_out_next_day": _pe.is_next_day(check_out_src, attendance.date),
             "source": ("admin" if teams and teams.get("edited") else "teams") if teams else "manual",
             "worked_hours": worked_hours,
             "scheduled_hours": scheduled_hours,
@@ -3291,7 +3202,7 @@ class CompanyPoliciesViewSet(viewsets.ModelViewSet):
     serializer_class = PolicyConfigurationSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['name', 'description', 'version']
 
     def get_queryset(self):
@@ -3335,7 +3246,7 @@ class ApprovedLeaveLogView(generics.ListAPIView):
     serializer_class = LeaveLogSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = [
         "employee__first_name",
         "employee__last_name",
@@ -3369,7 +3280,7 @@ class RejectedLeaveLogView(generics.ListAPIView):
     serializer_class = LeaveLogSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = [
         "employee__first_name",
         "employee__last_name",
@@ -3406,7 +3317,8 @@ class PendingLeaveLogView(generics.ListAPIView):
     serializer_class = LeaveLogSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee_name': ('employee__first_name', 'employee__last_name'), 'leave_type': ('leave_type__leave_name',), 'from_date': ('from_date',), 'status': ('status',)}
     search_fields = [
         "employee__first_name",
         "employee__last_name",
@@ -3440,7 +3352,8 @@ class LeaveHistoryView(generics.ListAPIView):
     serializer_class = LeaveLogSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee_name': ('employee__first_name', 'employee__last_name'), 'leave_type': ('leave_type__leave_name',), 'from_date': ('from_date',), 'status': ('status',)}
     search_fields = [
         "employee__first_name",
         "employee__last_name",
@@ -3497,11 +3410,11 @@ class AdminApproveEmpLeaveView(APIView):
     def post(self, request, leave_id):
         company = request.user.company
         leave = get_object_or_404(EmpLeave, id=leave_id, company=company)
-        if leave.status != 'Approved':
+        if leave.status == 'Pending':
             leave.status = 'Approved'
             leave.save()
             return Response({'detail': 'Leave approved successfully.'})
-        return Response({'detail': 'This leave is already approved.'}, status=400)
+        return Response({'detail': f'This leave is already {leave.status.lower()}.'}, status=400)
 
 class AdminRejectEmpLeaveView(APIView):
     permission_classes = [IsAuthenticated, IsAdminUser]
@@ -3509,13 +3422,15 @@ class AdminRejectEmpLeaveView(APIView):
     def post(self, request, leave_id):
         company = request.user.company
         leave = get_object_or_404(EmpLeave, id=leave_id, company=company)
-        if leave.status != 'Rejected':
-            rejection_reason = request.data.get('reason', '')
+        if leave.status == 'Pending':
+            rejection_reason = str(request.data.get('reason') or '').strip()
+            if not rejection_reason:
+                return Response({'detail': 'Give a reason for rejecting this leave.'}, status=400)
             leave.status = 'Rejected'
             leave.rejection_reason = rejection_reason
             leave.save()
             return Response({'detail': 'Leave rejected successfully.'})
-        return Response({'detail': 'This leave is already rejected.'}, status=400)
+        return Response({'detail': f'This leave is already {leave.status.lower()}.'}, status=400)
    
 class UserLogListView(generics.ListAPIView):
     serializer_class = UserLogSerializer
@@ -3553,7 +3468,8 @@ class LetterTemplateViewSet(viewsets.ModelViewSet):
     serializer_class = LetterTemplateSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'title': ('title',), 'created_at': ('created_at',)}
     search_fields = ['title', 'content', 'email_content']
 
     def get_queryset(self):
@@ -3623,14 +3539,14 @@ class GenerateLetterContentAPIView(APIView):
                 return Response({'error': 'Employee not found'}, status=status.HTTP_404_NOT_FOUND)
         elif candidate_id:
             try:
-                obj = Recruitment.objects.get(id=candidate_id)
+                obj = Recruitment.objects.get(id=candidate_id, company=request.user.company)
                 obj_type = 'candidate'
                 recipient_email = obj.email
             except Recruitment.DoesNotExist:
                 return Response({'error': 'Candidate not found'}, status=status.HTTP_404_NOT_FOUND)
         elif relieved_employee_id:
             try:
-                obj = RelievedEmployee.objects.select_related('employee').get(id=relieved_employee_id)
+                obj = RelievedEmployee.objects.select_related('employee').get(id=relieved_employee_id, employee__company=request.user.company)
                 obj_type = 'relievedemployee'
                 recipient_email = obj.employee.email if obj.employee else None
             except RelievedEmployee.DoesNotExist:
@@ -3795,9 +3711,10 @@ class GenerateLetterContentAPIView(APIView):
 class GeneratedLetterViewSet(viewsets.ModelViewSet):
     queryset = GeneratedLetter.objects.all()
     serializer_class = GeneratedLetterSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = super().get_queryset().filter(template__company=self.request.user.company).order_by('-id')
         letter_type = self.request.query_params.get('type')
         template_id = self.request.query_params.get('template_id')
         candidate_id = self.request.query_params.get('candidate_id')
@@ -3814,11 +3731,16 @@ class GeneratedLetterViewSet(viewsets.ModelViewSet):
         return queryset
 
     def perform_create(self, serializer):
+        company, v = self.request.user.company, serializer.validated_data
+        relieved = v.get('relieved_employee')
+        for obj in (v.get('template'), v.get('employee'), v.get('candidate'), relieved and relieved.employee):
+            if obj and obj.company_id != company.id:
+                raise serializers.ValidationError({'detail': 'Letters can only use records from your own company.'})
         instance = serializer.save()
         uploaded_file = self.request.FILES.get('file')
         if uploaded_file:
             # Save the file and set file_path (adjust path as needed)
-            instance.file_path = f'letters/{uploaded_file.name}'
+            instance.file_path = f'letters/{os.path.basename(uploaded_file.name)}'
             instance.save()
 
 
@@ -3840,7 +3762,7 @@ class RefreshTokenView(APIView):
 
 
 class AssignShiftAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAdminUser]
 
     def post(self, request, *args, **kwargs):
         """
@@ -3851,13 +3773,13 @@ class AssignShiftAPIView(APIView):
         shift_id = request.data.get("shift_id")
 
         try:
-            employee = Employee.objects.get(id=employee_id)
-        except Employee.DoesNotExist:
+            employee = Employee.objects.get(id=employee_id, company=request.user.company)
+        except (Employee.DoesNotExist, ValueError, TypeError):
             return Response({"error": "Employee not found"}, status=status.HTTP_404_NOT_FOUND)
 
         try:
-            shift = ShiftPolicy.objects.get(id=shift_id)
-        except ShiftPolicy.DoesNotExist:
+            shift = ShiftPolicy.objects.get(id=shift_id, company=request.user.company)
+        except (ShiftPolicy.DoesNotExist, ValueError, TypeError):
             return Response({"error": "Shift not found"}, status=status.HTTP_404_NOT_FOUND)
 
         employee.shift_assigned = shift
@@ -3877,217 +3799,143 @@ class UserUpdateView(generics.UpdateAPIView):
     serializer_class = UserUpdateSerializer
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+    # Name sent by the page -> field on the employee record
+    EMPLOYEE_FIELDS = {**{k: k for k in ('first_name', 'last_name', 'mobile', 'aadhar_no', 'pan_no', 'guardian_name', 'guardian_mobile', 'gender', 'date_of_birth',
+                                         'bank_name', 'account_no', 'ifsc_code', 'payment_method', 'photo', 'aadhar_card', 'pan_card')},
+                       'address': 'permanent_address', 'location': 'temporary_address'}
 
     def get_object(self):
         return self.request.user
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         user = self.get_object()
-        # Use request.data which handles both JSON and Multipart
-        serializer = self.get_serializer(data=request.data, context={'request': request})
-        try:
-            serializer.is_valid(raise_exception=True)
-            data = serializer.validated_data
-            files = request.FILES
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
 
-            # Update User fields (Restrict sensitive fields for employees if needed, 
-            # but usually first_name/last_name are okay)
-            if 'username' in data:
-                new_username = data['username']
-                if UserRegister.objects.exclude(pk=user.pk).filter(username=new_username).exists():
-                    return Response({"detail": "Username already exists."}, status=status.HTTP_400_BAD_REQUEST)
-                user.username = new_username
-            
-            if 'first_name' in data:
-                user.first_name = data['first_name']
-            if 'last_name' in data:
-                user.last_name = data['last_name']
-            
-            # Update password if provided
-            if 'new_password' in data:
-                user.set_password(data['new_password'])
+        if 'new_password' in data:
+            if user.has_usable_password() and not user.check_password(request.data.get('current_password') or ''):
+                return Response({"detail": "Your current password is not correct."}, status=status.HTTP_400_BAD_REQUEST)
+            user.set_password(data['new_password'])
+        for name in ('username', 'first_name', 'last_name'):
+            if name in data:
+                setattr(user, name, data[name])
+        user.save()
 
-            user.save()
+        details = {field: data[name] for name, field in self.EMPLOYEE_FIELDS.items() if name in data}
+        employee = user.employee_profile
+        if not employee and set(details) - {'first_name', 'last_name'}:
+            # Contact details and the photo live on the employee record. A master belongs to no company, so there is nowhere to keep them.
+            if user.role == 'master' or not user.company:
+                return Response({"detail": "Contact details and a photo can only be saved for people who belong to a company."}, status=status.HTTP_400_BAD_REQUEST)
+            employee = Employee(user=user, company=user.company, email=user.email, first_name=user.first_name, last_name=user.last_name)
+        if employee and details:
+            for field, value in details.items():
+                setattr(employee, field, value if value != '' or field in ('first_name', 'last_name') else None)
+            employee.save()
+        return Response({"detail": "Profile updated successfully."})
 
-            # Update Employee Profile (Ensure it exists for Master/Admin too if they want a photo)
-            employee = user.employee_profile
-            if not employee:
-                # Create profile if missing (needed for photo/mobile/address storage)
-                company = user.company or Company.objects.first()
-                if company:
-                    employee = Employee.objects.create(
-                        user=user, 
-                        company=company,
-                        first_name=user.first_name,
-                        last_name=user.last_name
-                    )
+import logging
+import secrets
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import send_mail
 
-            if employee:
-                if 'first_name' in data:
-                    employee.first_name = data['first_name']
-                if 'last_name' in data:
-                    employee.last_name = data['last_name']
-                if 'mobile' in data:
-                    employee.mobile = data['mobile']
-                if 'address' in data:
-                    employee.permanent_address = data['address']
-                if 'location' in data:
-                    employee.temporary_address = data['location']
-                
-                # Handle missing details
-                if 'aadhar_no' in data:
-                    employee.aadhar_no = data['aadhar_no']
-                if 'pan_no' in data:
-                    employee.pan_no = data['pan_no']
-                if 'guardian_name' in data:
-                    employee.guardian_name = data['guardian_name']
-                if 'guardian_mobile' in data:
-                    employee.guardian_mobile = data['guardian_mobile']
-                if 'gender' in data:
-                    employee.gender = data['gender']
-                if 'date_of_birth' in data:
-                    employee.date_of_birth = data['date_of_birth']
-                if 'bank_name' in data:
-                    employee.bank_name = data['bank_name']
-                if 'account_no' in data:
-                    employee.account_no = data['account_no']
-                if 'ifsc_code' in data:
-                    employee.ifsc_code = data['ifsc_code']
-                if 'payment_method' in data:
-                    employee.payment_method = data['payment_method']
-                
-                # Handle Files
-                if 'photo' in files:
-                    employee.photo = files['photo']
-                if 'aadhar_card' in files:
-                    employee.aadhar_card = files['aadhar_card']
-                if 'pan_card' in files:
-                    employee.pan_card = files['pan_card']
-                
-                employee.save()
-
-            return Response({"detail": "Profile updated successfully."}, status=status.HTTP_200_OK)
-        except ValidationError as e:
-            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
-import random
-from django.contrib.auth.hashers import make_password
+logger = logging.getLogger(__name__)
 
 
 class SendOtpView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        email = request.data.get("email")
+        email = str(request.data.get("email") or "").strip().lower()
         if not email:
-            return Response({"error": "Email is required"})
+            return Response({"error": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
+        key = f"otp-send:{email}"
+        if login_guard.blocked(key, 5):
+            return login_guard.wait_response()
+        login_guard.count(key)
 
-        otp = str(random.randint(100000, 999999))
+        # The answer is the same for unknown addresses, so nobody can find out who has an account
+        if UserRegister.objects.filter(email__iexact=email, is_active=True).exists():
+            otp = str(secrets.randbelow(900000) + 100000)
+            EmailOTP.objects.filter(email__iexact=email).delete()
+            EmailOTP.objects.create(email=email, otp=otp)
+            login_guard.clear(f"otp-try:{email}")
+            try:
+                send_mail("Your code to reset your password",
+                          f"Hello,\n\nYour code to reset your password is {otp}. It works for 5 minutes. Don't share it with anyone.\n\n"
+                          "If you did not ask for this, you can ignore this email.\n\nTeam Innovyx Tech Labs", settings.EMAIL_HOST_USER, [email])
+            except Exception:
+                logger.exception("Password reset email failed")
+        return Response({"message": "If this address has an account, a code is on its way."})
 
-        otp_obj, created = EmailOTP.objects.get_or_create(email=email)
-        otp_obj.otp = otp
-        otp_obj.created_at = timezone.now()  
-        otp_obj.save()
 
-        subject = "Your OTP for Password Reset"
-        message = f"""
-        Hello,
-
-        You have requested to reset your password for your account.
-
-        Your One-Time Password (OTP) is: {otp}
-
-        This OTP is valid for the next 5 minutes. Please do not share this code with anyone for security reasons.
-
-        If you did not request this, please ignore this email or contact support immediately.
-
-        Thank you,  
-        Team Innovyx Tech Labs
-        """
-        from_email = settings.EMAIL_HOST_USER
-
-        try:
-            send_mail(subject, message, from_email, [email])
-            return Response({"message": "OTP sent successfully"})
-        except Exception as e:
-            return Response({"error": f"Failed to send email: {str(e)}"})
+def _check_otp(email, otp):
+    """The matching, unexpired code or None. Five wrong guesses cancel the code."""
+    key, found = f"otp-try:{email}", EmailOTP.objects.filter(email__iexact=email).first()
+    if not found or found.is_expired() or login_guard.blocked(key, 5):
+        return None
+    if secrets.compare_digest(found.otp.encode(), str(otp or "").strip().encode()):
+        return found
+    login_guard.count(key)
+    if login_guard.blocked(key, 5):
+        found.delete()
+    return None
 
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        email = request.data.get('email')
-        otp_input = request.data.get('otp')
+        if not _check_otp(str(request.data.get('email') or '').strip().lower(), request.data.get('otp')):
+            return Response({'error': 'This code is wrong or no longer valid. Ask for a new one.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'message': 'OTP verified successfully'})
 
-        try:
-            otp_obj = EmailOTP.objects.get(email=email)
-
-            if otp_obj.is_expired():
-                return Response({'error': 'OTP expired'})
-
-            if otp_obj.otp == otp_input:
-                otp_obj.verified = True  
-                otp_obj.save()
-                return Response({'message': 'OTP verified successfully'})
-            else:
-                return Response({'error': 'Invalid OTP'})
-
-        except EmailOTP.DoesNotExist:
-            return Response({'error': 'OTP not found'})
 
 class ResetPasswordView(APIView):
+    """Needs the emailed code itself, so a code someone else checked can't be used by a stranger."""
     permission_classes = [AllowAny]
 
     def post(self, request):
-        email = request.data.get("email")
-        new_password = request.data.get("new_password")
-        confirm_password = request.data.get("confirm_password")
-
-        if not all([email, new_password, confirm_password]):
-            return Response({"error": "All fields are required."})
-
-        if new_password != confirm_password:
-            return Response({"error": "Passwords do not match."})
-
+        email, new_password = str(request.data.get("email") or "").strip().lower(), request.data.get("new_password")
+        if not all([email, new_password, request.data.get("otp")]):
+            return Response({"error": "email, otp and new_password are required."}, status=status.HTTP_400_BAD_REQUEST)
+        if new_password != request.data.get("confirm_password"):
+            return Response({"error": "Passwords do not match."}, status=status.HTTP_400_BAD_REQUEST)
+        found = _check_otp(email, request.data["otp"])
+        user = UserRegister.objects.filter(email__iexact=email, is_active=True).first()
+        if not found or not user:
+            return Response({"error": "This code is wrong or no longer valid. Ask for a new one."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            otp_obj = EmailOTP.objects.get(email=email)
-            if not otp_obj.verified:
-                return Response({"error": "OTP not verified for this email."})
-        except EmailOTP.DoesNotExist:
-            return Response({"error": "OTP not found. Please verify OTP first."})
-
-        try:
-            user = UserRegister.objects.get(email=email)
-            user.password = make_password(new_password)
-            user.save()
-            otp_obj.verified = False
-            otp_obj.save()
-            return Response({"message": "Password reset successful."})
-        except UserRegister.DoesNotExist:
-            return Response({"error": "User not found."})
+            validate_password(new_password, user=user)
+        except DjangoValidationError as e:
+            return Response({"error": " ".join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        found.delete()
+        return Response({"message": "Password reset successful."})
 
 
 class EmployeeStatusViewSet(viewsets.ModelViewSet):
     serializer_class = EmployeeStatusSerializer
     permission_classes = [IsAuthenticated]
+    http_method_names = ['get', 'put', 'patch', 'head', 'options']  # people are added and removed in the Employee register
 
     def update(self, request, *args, **kwargs):
         from employee.presence_engine import teams_managed
         emp = self.get_object()
+        if request.user.role not in ('admin', 'master') and emp.user_id != request.user.pk:
+            return Response({"detail": "You can only change your own status."}, status=status.HTTP_403_FORBIDDEN)
         if teams_managed(emp):
             return Response({"detail": "Status is managed by Microsoft Teams."}, status=403)
         return super().update(request, *args, **kwargs)
 
     def get_queryset(self):
         user = self.request.user
-        # If employee, filter by their company only
-        if user.role == 'employee':
-            return Employee.objects.filter(company=user.company)
-        # Otherwise (admin, master), return all employees
-        return Employee.objects.all()
+        qs = Employee.objects.order_by('id')
+        return qs if user.role == 'master' else qs.filter(company=user.company)
     
 class EmployeeReporteesView(APIView):
     permission_classes = [IsAuthenticated]
@@ -4098,22 +3946,16 @@ class EmployeeReporteesView(APIView):
             return Response({"error": "employee_id is required"})
         
         try:
-            manager = Employee.objects.get(id=emp_id)
-        except Employee.DoesNotExist:
+            scope = Employee.objects.all() if request.user.role == 'master' else Employee.objects.filter(company=request.user.company)
+            manager = scope.get(id=emp_id)
+        except (Employee.DoesNotExist, ValueError, TypeError):
             return Response({"error": "Employee not found"})
         
         search = (request.query_params.get("search") or request.data.get("search") or "").strip()
         reportees = Employee.objects.filter(reporting_manager=manager)
         if search:
-            reportees = reportees.filter(
-                Q(first_name__icontains=search)
-                | Q(middle_name__icontains=search)
-                | Q(last_name__icontains=search)
-                | Q(employee_id__icontains=search)
-                | Q(department__department_name__icontains=search)
-                | Q(designation__designation_name__icontains=search)
-                | Q(status__icontains=search)
-            )
+            from .utils import person_search
+            reportees = reportees.filter(person_search(search, 'middle_name', 'department__department_name', 'designation__designation_name', 'status'))
         reportees = reportees.order_by("first_name", "last_name", "id")
 
         paginator = CustomPagination()
@@ -4142,8 +3984,9 @@ class OrganizationHierarchyView(APIView):
                 manager_map[mid] = []
             manager_map[mid].append(emp)
 
-        from employee.presence_engine import teams_availability_map, display_status
+        from employee.presence_engine import teams_availability_map, display_status, teams_presence_map, presence_fields
         _teams = teams_availability_map(e.id for e in employees)
+        _tp = teams_presence_map(e.id for e in employees)
 
         def build_node(emp):
             return {
@@ -4158,6 +4001,7 @@ class OrganizationHierarchyView(APIView):
                 'department': emp.department.department_name if emp.department else None,
                 'status': display_status(emp.status, _teams.get(emp.id)),
                 'teams_status': _teams.get(emp.id) or None,
+                **presence_fields(_tp, emp.id),
                 'children': [build_node(child) for child in manager_map.get(emp.id, [])]
             }
 
@@ -4180,7 +4024,7 @@ class PersonalReportingLineView(APIView):
         except Employee.DoesNotExist:
             return Response([])
 
-        from employee.presence_engine import teams_availability_map, display_status
+        from employee.presence_engine import teams_availability_map, display_status, teams_presence_map, presence_fields
         _teams = {}
 
         def build_node_simple(emp, depth=0, max_depth=2):
@@ -4202,6 +4046,7 @@ class PersonalReportingLineView(APIView):
                 'department': emp.department.department_name if emp.department else None,
                 'status': display_status(emp.status, teams_availability_map([emp.id]).get(emp.id)),
                 'teams_status': teams_availability_map([emp.id]).get(emp.id) or None,
+                **presence_fields(teams_presence_map([emp.id]), emp.id),
                 'children': []
             }
 
@@ -4364,9 +4209,10 @@ class OfficeSeatViewSet(viewsets.ModelViewSet):
 class SeatBookingViewSet(viewsets.ModelViewSet):
     queryset = SeatBooking.objects.all()
     serializer_class = SeatBookingSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, OwnRecordOrAdmin]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee': ('employee__first_name', 'employee__last_name'), 'seat_number': ('seat__seat_number',), 'location': ('seat__section__floor__name', 'seat__seat_number'), 'start_date': ('start_date',), 'booking_type': ('booking_type',), 'status': ('status',)}
     search_fields = ['employee__first_name', 'employee__last_name', 'employee__employee_id', 'seat__seat_number', 'booking_type']
     
     @property
@@ -4381,6 +4227,8 @@ class SeatBookingViewSet(viewsets.ModelViewSet):
         
         if is_history:
             queryset = SeatBooking.objects.all()
+            if self.request.user.role == 'employee':
+                queryset = queryset.filter(employee__user=self.request.user)
         else:
             queryset = SeatBooking.objects.filter(is_active=True)
         
@@ -4468,11 +4316,16 @@ class SeatBookingViewSet(viewsets.ModelViewSet):
         # Auto-approve daily bookings
         status = 'approved' if booking_type == 'daily' else 'pending'
 
-        serializer.save(employee=employee, end_date=end_date, status=status)
+        with transaction.atomic():
+            OfficeSeat.objects.select_for_update().get(pk=serializer.validated_data['seat'].pk)
+            serializer.validate(serializer.validated_data)
+            serializer.save(employee=employee, end_date=end_date, status=status)
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser | IsMaster])
     def approve(self, request, pk=None):
         booking = self.get_object()
+        if booking.status != 'pending':
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
         booking.status = 'approved'
         booking.save()
         return Response({'status': 'booking approved'})
@@ -4480,6 +4333,8 @@ class SeatBookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser | IsMaster])
     def reject(self, request, pk=None):
         booking = self.get_object()
+        if booking.status != 'pending':
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
         booking.status = 'rejected'
         booking.is_active = False # Rejection cancels the booking
         booking.save()
@@ -4495,7 +4350,9 @@ class SeatBookingViewSet(viewsets.ModelViewSet):
         is_owner = hasattr(user, 'employee') and booking.employee == user.employee
         
         if not (is_admin_or_master or is_owner):
-            return Response({'error': 'You do not have permission to cancel this booking.'}, status=status.HTTP_403_FORBIDDEN)
+            return Response({'detail': 'You do not have permission to cancel this booking.'}, status=status.HTTP_403_FORBIDDEN)
+        if booking.status not in ('pending', 'approved'):
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
             
         booking.status = 'cancelled'
         booking.is_active = False
@@ -4507,22 +4364,25 @@ class SeatBookingViewSet(viewsets.ModelViewSet):
 
 class ConferenceRoomViewSet(viewsets.ModelViewSet):
     serializer_class = ConferenceRoomSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ReadOnlyOrAdmin]
 
     def get_queryset(self):
         user = self.request.user
-        if user.role == 'master':
-            return ConferenceRoom.objects.all().order_by('name')
-        return ConferenceRoom.objects.filter(company=user.company).order_by('name')
+        qs = ConferenceRoom.objects.order_by('name')
+        if user.role != 'master':
+            qs = qs.filter(company=user.company)
+        floor = self.request.query_params.get('floor')
+        return qs.filter(floor_id=floor) if floor and floor.isdigit() else qs
 
     def perform_create(self, serializer):
         serializer.save(company=self.request.user.company)
 
 class ConferenceRoomBookingViewSet(viewsets.ModelViewSet):
     serializer_class = ConferenceRoomBookingSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, OwnRecordOrAdmin]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee': ('employee__first_name', 'employee__last_name'), 'room': ('room__name',), 'schedule': ('date', 'start_time')}
     search_fields = ['employee__first_name', 'employee__last_name', 'employee__employee_id', 'room__name', 'purpose']
 
     def get_queryset(self):
@@ -4569,25 +4429,13 @@ class ConferenceRoomBookingViewSet(viewsets.ModelViewSet):
         end_time = serializer.validated_data['end_time']
         date = serializer.validated_data['date']
 
-        # Conflict check - Room
-        if ConferenceRoomBooking.objects.filter(
-            room=room,
-            date=date,
-            status__in=['pending', 'approved'],
-            start_time__lt=end_time,
-            end_time__gt=start_time
-        ).exists():
-            raise serializers.ValidationError({"detail": "Room is already booked for this time."})
-
-        # Conflict check - Employee (One person cannot book multiple rooms at same time)
-        if ConferenceRoomBooking.objects.filter(
-            employee=employee,
-            date=date,
-            status__in=['pending', 'approved'],
-            start_time__lt=end_time,
-            end_time__gt=start_time
-        ).exists():
-            raise serializers.ValidationError({"detail": "You already have another room booked during this overlapping time period."})
+        now = timezone.localtime()
+        if room.company_id != user.company_id or not room.is_active:
+            raise serializers.ValidationError({"detail": "Choose a room from the map."})
+        if end_time <= start_time:
+            raise serializers.ValidationError({"detail": "End time must be after start time."})
+        if date < now.date() or (date == now.date() and end_time <= now.time()):
+            raise serializers.ValidationError({"detail": "Choose a time that has not passed yet."})
 
         # Duration check for approval
         config, created = ConferenceRoomConfig.objects.get_or_create(company=user.company)
@@ -4596,17 +4444,22 @@ class ConferenceRoomBookingViewSet(viewsets.ModelViewSet):
         # Calculate duration in minutes
         duration = (datetime.combine(date, end_time) - datetime.combine(date, start_time)).total_seconds() / 60
         
-        # If duration is negative or zero
-        if duration <= 0:
-            raise serializers.ValidationError({"detail": "End time must be after start time."})
-
         status = 'approved' if duration <= limit else 'pending'
         
-        serializer.save(employee=employee, status=status)
+        clash = Q(date=date, status__in=['pending', 'approved'], start_time__lt=end_time, end_time__gt=start_time)
+        with transaction.atomic():
+            ConferenceRoom.objects.select_for_update().get(pk=room.pk)
+            if ConferenceRoomBooking.objects.filter(clash, room=room).exists():
+                raise serializers.ValidationError({"detail": "Room is already booked for this time."})
+            if ConferenceRoomBooking.objects.filter(clash, employee=employee).exists():
+                raise serializers.ValidationError({"detail": "You already have another room booked during this overlapping time period."})
+            serializer.save(employee=employee, status=status)
 
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser | IsMaster])
     def approve(self, request, pk=None):
         booking = self.get_object()
+        if booking.status != 'pending':
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
         booking.status = 'approved'
         booking.save()
         return Response({'status': 'booking approved'})
@@ -4614,6 +4467,8 @@ class ConferenceRoomBookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[IsAdminUser | IsMaster])
     def reject(self, request, pk=None):
         booking = self.get_object()
+        if booking.status != 'pending':
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
         booking.status = 'rejected'
         booking.save()
         return Response({'status': 'booking rejected'})
@@ -4628,7 +4483,9 @@ class ConferenceRoomBookingViewSet(viewsets.ModelViewSet):
         is_owner = hasattr(user, 'employee') and booking.employee == user.employee
         
         if not (is_admin_or_master or is_owner):
-            return Response({'error': 'You do not have permission to cancel this booking.'}, status=status.HTTP_403_FORBIDDEN)
+            return Response({'detail': 'You do not have permission to cancel this booking.'}, status=status.HTTP_403_FORBIDDEN)
+        if booking.status not in ('pending', 'approved'):
+            return Response({'detail': f'This booking is already {booking.status}.'}, status=400)
             
         booking.status = 'cancelled'
         booking.save()
@@ -4727,6 +4584,8 @@ def _process_sso_user_login(*, email: str, first_name: str = "", last_name: str 
     if not email:
         return Response({"detail": "Valid email address is required for SSO."}, status=status.HTTP_400_BAD_REQUEST)
 
+    RelievedEmployee.apply_due()  # last working day may have passed since the last background run
+
     # --- Activation check (Early check via Email) ---
     emp = Employee.objects.filter(email__iexact=email).first()
     if emp and not emp.is_active:
@@ -4743,17 +4602,20 @@ def _process_sso_user_login(*, email: str, first_name: str = "", last_name: str 
     else:
         default_role = "employee"
 
-    # Find or Create User
-    user, created = UserRegister.objects.get_or_create(
-        email=email,
-        defaults={
-            "username": email,
-            "first_name": first_name or "",
-            "last_name": last_name or "",
-            "role": default_role,
-            "is_active": True
-        }
-    )
+    # Find or Create User. Accounts typed in by hand can hold capitals, so the match ignores case.
+    user = UserRegister.objects.filter(email__iexact=email).order_by("-is_active", "id").first()
+    created = user is None
+    if created:
+        user, created = UserRegister.objects.get_or_create(
+            email=email,
+            defaults={
+                "username": email,
+                "first_name": first_name or "",
+                "last_name": last_name or "",
+                "role": default_role,
+                "is_active": True
+            }
+        )
     if created:
         user.set_unusable_password()
         user.save()
@@ -4816,6 +4678,7 @@ def _process_sso_user_login(*, email: str, first_name: str = "", last_name: str 
         set_manual_status(user.employee, 'online')
 
     # Return tokens
+    UserRegister.objects.filter(pk=user.pk).update(last_login=timezone.now())
     refresh = RefreshToken.for_user(user)
     payload = {
         "access": str(refresh.access_token),
@@ -4849,6 +4712,8 @@ class GoogleLoginAPIView(APIView):
                 clock_skew_in_seconds=10
             )
 
+            if not idinfo.get("email_verified"):
+                return Response({"detail": "Google has not confirmed this email address."}, status=status.HTTP_401_UNAUTHORIZED)
             email = (idinfo.get("email") or "").strip().lower()
             first_name = idinfo.get("given_name", "")
             last_name = idinfo.get("family_name", "")
@@ -4919,7 +4784,7 @@ class MicrosoftLoginAPIView(APIView):
         cls._jwks_cache = {"at": time.time(), "tenant": tenant, "certs": certs}
         return certs
 
-    def _login_with_id_token(self, token, ms_refresh_token=None):
+    def _login_with_id_token(self, token, ms_refresh_token=None, ms_access_token=None):
         from google.auth import jwt as gjwt
 
         client_id = getattr(settings, 'MICROSOFT_CLIENT_ID', '')
@@ -4947,16 +4812,19 @@ class MicrosoftLoginAPIView(APIView):
         if not first_name and claims.get("name"):
             first_name, _, last_name = claims["name"].partition(" ")
         resp = _process_sso_user_login(email=email, first_name=first_name, last_name=last_name)
-        if resp.status_code == 200 and ms_refresh_token:
-            save_ms_refresh_token(resp.data.get("id"), ms_refresh_token, public_client=True)
-            sync_ms_profile_photo(resp.data.get("id"))
+        if resp.status_code == 200:
+            if ms_refresh_token:
+                save_ms_refresh_token(resp.data.get("id"), ms_refresh_token, public_client=True)
+            # Photo: the app's own access token if sent, else the stored refresh token, else the HRMS app token
+            sync_ms_profile_photo_later(resp.data.get("id"), ms_access_token)
         return resp
 
     def post(self, request):
         code = request.data.get("code")
         mobile_id_token = request.data.get("id_token")
         if not code and mobile_id_token:
-            return self._login_with_id_token(mobile_id_token, request.data.get("ms_refresh_token"))
+            return self._login_with_id_token(mobile_id_token, request.data.get("ms_refresh_token"),
+                                             request.data.get("ms_access_token"))
         if not code:
             return Response({"detail": "Authorization code is required."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -4988,7 +4856,8 @@ class MicrosoftLoginAPIView(APIView):
 
         if token_resp.status_code != 200 or "access_token" not in token_data:
             err_msg = token_data.get("error_description") or token_data.get("error") or "Token exchange failed"
-            return Response({"detail": f"Microsoft authentication error: {err_msg}"}, status=status.HTTP_400_BAD_REQUEST)
+            logger.warning("Microsoft sign-in failed: %s", err_msg)
+            return Response({"detail": "Microsoft did not accept this sign-in. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
 
         access_token = token_data.get("access_token")
         id_token_raw = token_data.get("id_token")
@@ -5058,12 +4927,12 @@ class MicrosoftLoginAPIView(APIView):
         resp = _process_sso_user_login(email=email, first_name=first_name, last_name=last_name, extra_data=extra_data)
         if resp.status_code == 200:
             save_ms_refresh_token(resp.data.get("id"), token_data.get("refresh_token"), scope=token_data.get("scope", ""))
-            sync_ms_profile_photo(resp.data.get("id"), access_token)
+            sync_ms_profile_photo_later(resp.data.get("id"), access_token)
         return resp
 
 
 class MicrosoftCalendarTokenAPIView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         action = request.data.get("action", "exchange")
@@ -5121,9 +4990,9 @@ class MicrosoftCalendarTokenAPIView(APIView):
 
 class LoanCategoryViewSet(viewsets.ModelViewSet):
     serializer_class = LoanCategorySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ReadOnlyOrAdmin]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['name', 'description']
 
     def get_queryset(self):
@@ -5143,7 +5012,7 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
     search_fields = ['category__name', 'status', 'employee__first_name', 'employee__last_name', 'employee__employee__employee_id', 'employee__username']
 
     def destroy(self, request, *args, **kwargs):
@@ -5206,94 +5075,64 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
             qs = qs.filter(status=status_filter.upper())
         return qs
 
+    def _terms(self, category, amount, months=None, ignore=None):
+        """(problem, interest rate) for a loan the signed-in employee asks for. The same rules apply to checking and to saving."""
+        user, employee = self.request.user, self.request.user.employee_profile
+        if not employee:
+            return "Only employees can apply for a loan.", 0
+        if not category or category.company_id != user.company_id or not category.is_active:
+            return "This loan type is not available.", 0
+        if LoanApplication.objects.filter(employee=user, status__in=['PENDING', 'MANAGER_APPROVED', 'APPROVED']).exclude(pk=ignore).exists():
+            return "You already have an active or pending loan. Please clear your current loan before applying for a new one.", 0
+        if not employee.date_of_joining:
+            return "Date of joining not set. Please contact HR.", 0
+        today, joined = timezone.localdate(), employee.date_of_joining
+        tenure = max(0, (today.year - joined.year) * 12 + today.month - joined.month - (today.day < joined.day))
+        if tenure < category.min_tenure_months:
+            return f"Minimum company tenure required: {category.min_tenure_months} months. Your tenure: {tenure} months.", 0
+        if category.allowed_levels.exists() and not category.allowed_levels.filter(id=employee.level_id).exists():
+            return f"Your level ({employee.level.level_name if employee.level else 'not set'}) is not eligible for this loan type.", 0
+        if not amount.is_finite() or amount <= 0:
+            return "Enter an amount above 0.", 0
+        if amount > category.max_loan_limit:
+            return f"Requested amount exceeds the maximum limit of ₹{category.max_loan_limit} for this loan.", 0
+        if months is not None and not 1 <= months <= category.max_repayment_months:
+            return f"Choose a repayment period from 1 to {category.max_repayment_months} months.", 0
+        slab = category.interest_slabs.filter(min_amount__lte=amount, max_amount__gte=amount).first() or category.interest_slabs.order_by('-max_amount').first()
+        return None, slab.interest_rate if slab else 0
+
     @action(detail=False, methods=['post'])
     def check_eligibility(self, request):
-        employee = request.user.employee_profile
-        category_id = request.data.get('category_id')
-        amount = float(request.data.get('amount', 0))
-        
         try:
-            category = LoanCategory.objects.get(id=category_id, company=request.user.company)
-        except LoanCategory.DoesNotExist:
-            return Response({"eligible": False, "reason": "Invalid loan category"}, status=400)
+            amount = Decimal(str(request.data.get('amount') or 0))
+        except ArithmeticError:
+            return Response({"eligible": False, "reason": "Enter the amount as a number."}, status=400)
+        category_id = request.data.get('category_id')
+        category = LoanCategory.objects.filter(id=category_id).first() if str(category_id).isdigit() else None
+        reason, rate = self._terms(category, amount)
+        if reason:
+            return Response({"eligible": False, "reason": reason})
+        return Response({"eligible": True, "interest_rate": float(rate), "max_repayment_months": category.max_repayment_months})
 
-        # 0. Active Loan Check
-        active_loan = LoanApplication.objects.filter(
-            employee=request.user, 
-            status__in=['PENDING', 'MANAGER_APPROVED', 'APPROVED']
-        ).exists()
-        if active_loan:
-            return Response({
-                "eligible": False, 
-                "reason": "You already have an active or pending loan. Please clear your current loan before applying for a new one."
-            })
-
-        # 1. Tenure Check
-        if employee.date_of_joining:
-            from datetime import date
-            tenure_months = (date.today() - employee.date_of_joining).days // 30
-            if tenure_months < category.min_tenure_months:
-                return Response({
-                    "eligible": False, 
-                    "reason": f"Minimum company tenure required: {category.min_tenure_months} months. Your tenure: {tenure_months} months."
-                })
-        else:
-            return Response({"eligible": False, "reason": "Date of joining not set. Please contact HR."})
-
-        # 2. Level Check
-        if not category.allowed_levels.filter(id=employee.level_id).exists():
-            return Response({"eligible": False, "reason": f"Your level ({employee.level.level_name}) is not eligible for this loan type."})
-
-        # 3. Max Amount Check
-        if amount > float(category.max_loan_limit):
-            return Response({"eligible": False, "reason": f"Requested amount exceeds the maximum limit of ₹{category.max_loan_limit} for this loan."})
-
-        # 4. Interest Slab
-        slab = category.interest_slabs.filter(min_amount__lte=amount, max_amount__gte=amount).first()
-        if not slab:
-            # Fallback to highest slab if amount exceeds all slabs but is within max limit
-            slab = category.interest_slabs.order_by('-max_amount').first()
-        
-        rate = float(slab.interest_rate) if slab else 0
-
-        return Response({
-            "eligible": True,
-            "interest_rate": rate,
-            "max_repayment_months": category.max_repayment_months
-        })
+    def _save_terms(self, serializer, **extra):
+        get = lambda k: serializer.validated_data.get(k, getattr(serializer.instance, k, None))
+        amount, months = get('requested_amount'), get('repayment_months')
+        with transaction.atomic():
+            UserRegister.objects.select_for_update().get(pk=self.request.user.pk)  # two quick clicks must not make two loans
+            reason, rate = self._terms(get('category'), amount, months, ignore=getattr(serializer.instance, 'pk', None))
+            if reason:
+                raise serializers.ValidationError({"detail": reason})
+            interest = amount * Decimal(rate) * months / 12 / 100
+            serializer.save(interest_rate=rate, emi_amount=round((amount + interest) / months, 2), **extra)
 
     def perform_create(self, serializer):
-        # Final safety check for active loans
-        active_loan = LoanApplication.objects.filter(
-            employee=self.request.user, 
-            status__in=['PENDING', 'MANAGER_APPROVED', 'APPROVED']
-        ).exists()
-        if active_loan:
-            from rest_framework.exceptions import ValidationError
-            raise ValidationError("You already have an active loan. Please clear it before applying for a new one.")
+        self._save_terms(serializer, employee=self.request.user)
 
-        # Additional validation on save
-        employee = self.request.user.employee_profile
-        category = serializer.validated_data['category']
-        amount = serializer.validated_data['requested_amount']
-        months = serializer.validated_data['repayment_months']
-        
-        # Calculate EMI and Rate
-        slab = category.interest_slabs.filter(min_amount__lte=amount, max_amount__gte=amount).first()
-        if not slab:
-            slab = category.interest_slabs.order_by('-max_amount').first()
-        
-        rate = slab.interest_rate if slab else 0
-        
-        # Simple EMI calculation: (Principal + Total Interest) / Months
-        total_interest = (float(amount) * float(rate) * (months / 12)) / 100
-        emi = (float(amount) + total_interest) / months
-        
-        serializer.save(
-            employee=self.request.user,
-            interest_rate=rate,
-            emi_amount=emi
-        )
+    def perform_update(self, serializer):
+        if serializer.instance.employee_id == self.request.user.pk:
+            self._save_terms(serializer)
+        else:
+            serializer.save()
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
@@ -5307,24 +5146,43 @@ class LoanApplicationViewSet(viewsets.ModelViewSet):
     def clear(self, request, pk=None):
         return Response({"detail": "Loan closures now happen in the Payroll system."}, status=status.HTTP_410_GONE)
 
+    def _locked(self):
+        """Employees can change or withdraw only their own request, and only while it is waiting for a decision."""
+        obj, user = self.get_object(), self.request.user
+        if user.role in ('admin', 'master'):
+            return None
+        if obj.employee_id != user.pk:
+            return Response({'detail': 'You can only change your own requests.'}, status=status.HTTP_403_FORBIDDEN)
+        if obj.status.lower() != 'pending':
+            return Response({'detail': 'This request has already been decided and can no longer be changed.'}, status=status.HTTP_400_BAD_REQUEST)
+        return None
+
+    def update(self, request, *args, **kwargs):
+        return self._locked() or super().update(request, *args, **kwargs)
+
+
 class LoanInterestSlabViewSet(viewsets.ModelViewSet):
     serializer_class = LoanInterestSlabSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ReadOnlyOrAdmin]
 
     def get_queryset(self):
+        qs = LoanInterestSlab.objects.all()
+        if self.request.user.role != 'master':
+            qs = qs.filter(category__company=self.request.user.company)
         category_id = self.request.query_params.get('category_id')
-        if category_id:
-            return LoanInterestSlab.objects.filter(category_id=category_id)
-        return LoanInterestSlab.objects.all()
+        return qs.filter(category_id=category_id) if category_id and category_id.isdigit() else qs
 
 class WFHRequestViewSet(viewsets.ModelViewSet):
     serializer_class = WFHRequestSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee': ('employee__first_name', 'employee__last_name'), 'employee_name': ('employee__first_name', 'employee__last_name'), 'status': ('status',), 'created_at': ('created_at',)}
     search_fields = ['employee__user__first_name', 'employee__user__last_name', 'employee__employee_id', 'reason', 'status', 'request_type']
 
     def get_queryset(self):
+        if self.request.method == 'GET':
+            WFHRequest.apply_due()
         user = self.request.user
         mine = self.request.query_params.get('mine') == 'true'
         status_filter = self.request.query_params.get('status')
@@ -5378,30 +5236,21 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
 
         if wfh_request.status != 'pending':
             return Response({"detail": "Only pending requests can be approved."}, status=status.HTTP_400_BAD_REQUEST)
+        if wfh_request.to_date and wfh_request.to_date < timezone.localdate():
+            return Response({"detail": "The requested dates have already passed. Reject this request instead."}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
             wfh_request.status = 'approved'
             wfh_request.save()
 
-            employee = wfh_request.employee
-            old_loc = employee.work_location
-            new_loc = 'office' if wfh_request.request_type == 'wfo' else 'home'
+            by, employee = getattr(request.user, 'employee_profile', None), wfh_request.employee
+            if wfh_request.from_date and wfh_request.from_date > timezone.localdate():
+                WorkLocationLog.objects.create(employee=employee, from_location=employee.work_location, to_location=employee.work_location, changed_by=by,
+                                               reason=f"Approved for later (#{wfh_request.pk}): {wfh_request.reason}")
+            else:
+                wfh_request.move(wfh_request.place, 'Approved period started', by)
 
-            employee.work_location = new_loc
-            employee.save()
-
-            req_type_str = "Work From Office" if wfh_request.request_type == 'wfo' else "Work From Home"
-
-            # Create log
-            WorkLocationLog.objects.create(
-                employee=employee,
-                from_location=old_loc,
-                to_location=new_loc,
-                changed_by=getattr(request.user, 'employee_profile', None),
-                reason=f"{req_type_str} Request Approved: {wfh_request.reason}"
-            )
-
-        return Response({"status": "approved", "work_location": new_loc})
+        return Response({"status": "approved", "work_location": employee.work_location})
 
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
@@ -5412,17 +5261,39 @@ class WFHRequestViewSet(viewsets.ModelViewSet):
         if request.user.role not in ['admin', 'master'] and request.user.employee_profile != wfh_request.reporting_manager:
             return Response({"detail": "You do not have permission to reject this request."}, status=status.HTTP_403_FORBIDDEN)
 
+        if wfh_request.status != 'pending':
+            return Response({"detail": "Only pending requests can be rejected."}, status=status.HTTP_400_BAD_REQUEST)
+
         wfh_request.status = 'rejected'
         wfh_request.rejection_reason = rejection_reason
         wfh_request.save()
 
         return Response({"status": "rejected"})
 
+    def _locked(self):
+        """Employees can change or withdraw only their own request, and only while it is waiting for a decision."""
+        obj, user = self.get_object(), self.request.user
+        if user.role in ('admin', 'master'):
+            return None
+        if obj.employee.user_id != user.pk:
+            return Response({'detail': 'You can only change your own requests.'}, status=status.HTTP_403_FORBIDDEN)
+        if obj.status.lower() != 'pending':
+            return Response({'detail': 'This request has already been decided and can no longer be changed.'}, status=status.HTTP_400_BAD_REQUEST)
+        return None
+
+    def update(self, request, *args, **kwargs):
+        return self._locked() or super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        return self._locked() or super().destroy(request, *args, **kwargs)
+
+
 class WorkLocationLogViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = WorkLocationLogSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CustomPagination
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, SortFilter]
+    sort_map = {'employee': ('employee__first_name', 'employee__last_name'), 'employee_name': ('employee__first_name', 'employee__last_name'), 'date': ('date',)}
     search_fields = ['employee__user__first_name', 'employee__user__last_name', 'employee__employee_id', 'from_location', 'to_location', 'reason', 'changed_by__user__first_name', 'changed_by__user__last_name']
 
     def get_queryset(self):
@@ -5503,36 +5374,22 @@ class DemoLoginAPIView(APIView):
 
 
 class SystemSettingsAPIView(APIView):
-    """Get or update system settings (admin only)."""
-    permission_classes = [IsAuthenticated]
+    """Demo sign-in settings. They apply to every company, so only the master can see or change them."""
+    permission_classes = [IsAuthenticated, IsMaster]
 
     def get(self, request, pk=None):
         """Get current system settings."""
-        # Check if user is admin
-        if request.user.role != 'admin':
-            return Response(
-                {"detail": "Only admin users can access system settings."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
         settings = SystemSettings.get_settings()
         return Response({
             "id": settings.id,
             "demo_mode_enabled": settings.demo_mode_enabled,
             "demo_username": settings.demo_username,
-            "demo_password": settings.demo_password,
+            "demo_password_set": bool(settings.demo_password),
             "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
         })
 
     def post(self, request, pk=None):
         """Create or update system settings."""
-        # Check if user is admin
-        if request.user.role != 'admin':
-            return Response(
-                {"detail": "Only admin users can modify system settings."},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
         settings = SystemSettings.get_settings()
 
         # Update fields if provided
@@ -5540,7 +5397,7 @@ class SystemSettingsAPIView(APIView):
             settings.demo_mode_enabled = request.data['demo_mode_enabled']
         if 'demo_username' in request.data:
             settings.demo_username = request.data['demo_username']
-        if 'demo_password' in request.data:
+        if request.data.get('demo_password'):
             settings.demo_password = request.data['demo_password']
 
         settings.save()
@@ -5549,7 +5406,7 @@ class SystemSettingsAPIView(APIView):
             "id": settings.id,
             "demo_mode_enabled": settings.demo_mode_enabled,
             "demo_username": settings.demo_username,
-            "demo_password": settings.demo_password,
+            "demo_password_set": bool(settings.demo_password),
             "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
         })
 

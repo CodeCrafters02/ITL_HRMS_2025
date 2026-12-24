@@ -94,6 +94,47 @@ def _graph_token(user, calendar=False):
     return body["access_token"]
 
 
+def _photo_ok(resp):
+    content_type = resp.headers.get("Content-Type", "") if resp is not None else ""
+    return (resp is not None and resp.status_code == 200 and content_type.startswith("image/")
+            and 0 < len(resp.content) <= MAX_PROFILE_PHOTO_BYTES)
+
+
+def _fetch_ms_photo(user_id, emp, access_token=None):
+    """The user's Microsoft 365 photo response, or None (no photo / not readable).
+
+    Tries the user's own token first (given, or from the stored refresh token), then the HRMS app's own
+    directory token (/users/<email>/photo), so a failed or missing delegated token does not lose the photo.
+    Photos can be several MB, so allow time for the download."""
+    from .models import UserRegister
+    tokens = []
+    if access_token:
+        tokens.append(("me", access_token))
+    else:
+        try:
+            tokens.append(("me", _graph_token(UserRegister.objects.get(pk=user_id))))
+        except Exception as exc:
+            logger.info("No delegated Microsoft token for photo of user %s: %s", user_id, exc)
+    try:
+        from .microsoft_directory import get_entra_app_token
+        email = emp.email or UserRegister.objects.filter(pk=user_id).values_list("email", flat=True).first()
+        if email:
+            tokens.append((f"users/{quote(email)}", get_entra_app_token()))
+    except Exception as exc:
+        logger.info("No app token for Microsoft photo of user %s: %s", user_id, exc)
+    for who, token in tokens:
+        try:
+            resp = requests.get(f"{GRAPH}/{who}/photo/$value", headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        except requests.RequestException as exc:
+            logger.info("Microsoft photo request failed (%s): %s", who, exc)
+            continue
+        if _photo_ok(resp):
+            return resp
+        if resp.status_code == 404:
+            return None  # the account has no photo in Microsoft 365
+    return None
+
+
 def sync_ms_profile_photo(user_id, access_token=None):
     """Set the employee's profile photo to their current Microsoft 365 photo on every SSO sign-in.
 
@@ -105,16 +146,13 @@ def sync_ms_profile_photo(user_id, access_token=None):
     from .models import Employee, UserRegister
 
     try:
-        emp = Employee.objects.filter(user_id=user_id).only("id", "photo").first() if user_id else None
+        emp = Employee.objects.filter(user_id=user_id).only("id", "photo", "email").first() if user_id else None
         if not emp:
             return False
-        if not access_token:
-            access_token = _graph_token(UserRegister.objects.get(pk=user_id))
-        resp = requests.get(f"{GRAPH}/me/photo/$value", headers={"Authorization": f"Bearer {access_token}"}, timeout=6)
-        content_type = resp.headers.get("Content-Type", "")
-        # 404 = the account has no photo in Microsoft 365
-        if resp.status_code != 200 or not content_type.startswith("image/") or not 0 < len(resp.content) <= MAX_PROFILE_PHOTO_BYTES:
+        resp = _fetch_ms_photo(user_id, emp, access_token)
+        if resp is None:
             return False
+        content_type = resp.headers.get("Content-Type", "")
 
         field = Employee._meta.get_field("photo")
         old_name = emp.photo.name if emp.photo else ""
@@ -134,6 +172,23 @@ def sync_ms_profile_photo(user_id, access_token=None):
     except Exception:
         logger.warning("Could not sync Microsoft profile photo for user %s", user_id, exc_info=True)
         return False
+
+
+def sync_ms_profile_photo_later(user_id, access_token=None):
+    """Run sync_ms_profile_photo in the background so sign-in does not wait for a multi-MB download."""
+    import threading
+    from django.db import close_old_connections
+
+    if not user_id:
+        return
+
+    def run():
+        try:
+            sync_ms_profile_photo(user_id, access_token)
+        finally:
+            close_old_connections()
+
+    transaction.on_commit(lambda: threading.Thread(target=run, name=f"ms-photo-{user_id}", daemon=True).start())
 
 
 def _graph_get(user, path, params=None):

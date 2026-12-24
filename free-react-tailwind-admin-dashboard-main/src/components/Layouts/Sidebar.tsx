@@ -41,9 +41,9 @@ import IconDesktop from '../Icon/IconDesktop';
 import IconHome from '../Icon/IconHome';
 import IconArrowBackward from '../Icon/IconArrowBackward';
 import SideNav from '../Common/SideNav';
-import { buildAdminNav, getAdminNavMode, adminScopeLabel } from './adminNav';
-import { buildEmployeeNav, getEmployeeNavMode, employeeScopeLabel } from './employeeNav';
-import { buildMasterNav, masterScopeLabel } from './masterNav';
+import { buildAdminNav, getAdminNavMode } from './adminNav';
+import { buildEmployeeNav, getEmployeeNavMode } from './employeeNav';
+import { buildMasterNav } from './masterNav';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 
@@ -145,12 +145,13 @@ const Sidebar = () => {
 
         const loadEmployeeCounts = async () => {
             try {
-                const [myTasksRes, managerTasksRes, leaveRes, loanRes, reimburseRes, assetRes] = await Promise.all([
+                const [myTasksRes, managerTasksRes, leaveRes, ownLeaveRes, loanRes, reimburseRes, assetRes] = await Promise.all([
                     fetch(`${API_BASE_URL}/employee/my-tasks/?page=1&page_size=1`, { headers }),
                     fetch(`${API_BASE_URL}/employee/tasks/?page=1&page_size=200`, { headers }),
-                    fetch(`${API_BASE_URL}/employee/emp-leaves/`, { headers }),
-                    fetch(`${API_BASE_URL}/app/loan-applications/?page=1&page_size=200`, { headers }),
-                    fetch(`${API_BASE_URL}/app/reimbursement-requests/?status=pending&page=1&page_size=1`, { headers }),
+                    fetch(`${API_BASE_URL}/employee/emp-leaves/?status=Pending&page=1&page_size=100`, { headers }),
+                    fetch(`${API_BASE_URL}/employee/employee-leave-create/?page=1&page_size=100`, { headers }),
+                    fetch(`${API_BASE_URL}/app/loan-applications/?mine=true&page=1&page_size=200`, { headers }),
+                    fetch(`${API_BASE_URL}/app/reimbursement-requests/?mine=true&status=pending&page=1&page_size=1`, { headers }),
                     fetch(`${API_BASE_URL}/app/asset-requests/?page=1&page_size=200`, { headers }),
                 ]);
 
@@ -176,7 +177,8 @@ const Sidebar = () => {
                 const leaveApprovals = pendingLeaves.length;
                 const leaveApprovalIds = pendingLeaves.map((l: any) => Number(l?.id)).filter((id: number) => Number.isFinite(id));
                 setPendingLeaveApprovalIds(leaveApprovalIds);
-                const leaveApplicationUpdates = leavesList.filter((l: any) => {
+                const ownLeaves = ownLeaveRes.ok ? await ownLeaveRes.json().catch(() => ({})) : {};
+                const leaveApplicationUpdates = (Array.isArray(ownLeaves) ? ownLeaves : ownLeaves?.results || []).filter((l: any) => {
                     const status = String(l?.status || '').toLowerCase();
                     return status === 'approved' || status === 'rejected';
                 }).length;
@@ -271,7 +273,7 @@ const Sidebar = () => {
                                     <div className="flex items-center gap-1.5 leading-none">
                                         <span className="text-lg font-black tracking-tight text-slate-900 dark:text-white">People Suite</span>
                                     </div>
-                                    <span className="text-[10px] text-slate-400 font-medium tracking-wide mt-0.5">Enterprise Portal</span>
+                                    <span className="text-xs text-slate-500 font-medium mt-0.5">Enterprise Portal</span>
                                 </div>
                             </NavLink>
 
@@ -305,15 +307,7 @@ const Sidebar = () => {
                                                   reimbursementFolder: unreadReimbursementFolderCount,
                                               })
                                     }
-                                    header={
-                                        <div className="flex items-center justify-between rounded-xl border border-brand/15 bg-gradient-to-r from-brand/[0.07] to-transparent px-3 py-2 dark:border-brand-400/15 dark:from-brand-500/10">
-                                            <div className="flex min-w-0 items-center gap-2">
-                                                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-brand dark:bg-brand-400" />
-                                                <span className="truncate text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">{userRole === 'master' ? masterScopeLabel(t) : userRole === 'admin' ? adminScopeLabel(adminNavMode, t) : employeeScopeLabel(employeeNavMode, t)}</span>
-                                            </div>
-                                            <span className="rounded-md border border-brand/20 bg-brand/10 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-brand dark:text-brand-300">{userRole === 'master' ? 'Master' : userRole === 'admin' ? 'Admin' : 'Employee'}</span>
-                                        </div>
-                                    }
+                                    roomy
                                     searchable={userRole === 'admin' ? adminNavMode !== 'hub' : userRole !== 'master'}
                                 />
                             </div>
@@ -324,14 +318,14 @@ const Sidebar = () => {
                         {/* Compact Admin User Info */}
                         <div className="mb-2 px-2.5 py-2 flex items-center justify-between rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 shadow-2xs">
                             <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-primary to-brand-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs ring-2 ring-primary/20">
+                                <div className={`w-8 h-8 rounded-xl ${userRole === 'master' ? 'bg-brand' : 'bg-gradient-to-tr from-primary to-brand-600'} text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs ring-2 ring-primary/20`}>
                                     {(localStorage.getItem('username') || 'A')[0].toUpperCase()}
                                 </div>
                                 <div className="min-w-0 truncate">
                                     <p className="text-xs font-bold text-slate-800 dark:text-white truncate">
                                         {localStorage.getItem('username') || 'Administrator'}
                                     </p>
-                                    <p className="text-[10px] text-slate-400 truncate uppercase font-semibold">
+                                    <p className="text-xs text-slate-500 truncate capitalize">
                                         {userRole || 'Admin'}
                                     </p>
                                 </div>
@@ -342,10 +336,10 @@ const Sidebar = () => {
                         <button
                             type="button"
                             onClick={async () => (await confirmSignOut()) && navigate('/auth/boxed-signin')}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl p-2 font-semibold text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-all border border-transparent hover:border-rose-200 dark:hover:border-rose-900/40"
+                            className="flex w-full items-center justify-center gap-2 rounded-xl p-2 font-semibold text-[13px] text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-all border border-transparent hover:border-rose-200 dark:hover:border-rose-900/40"
                         >
                             <IconLogout className="h-4 w-4 shrink-0 rotate-90" />
-                            <span>{t('Sign Out')}</span>
+                            <span>{t('Sign out')}</span>
                         </button>
                     </div>
                 </div>

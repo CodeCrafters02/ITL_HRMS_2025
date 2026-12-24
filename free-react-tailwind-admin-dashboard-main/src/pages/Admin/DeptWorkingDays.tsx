@@ -1,538 +1,253 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconPlus from '../../components/Icon/IconPlus';
-import IconX from '../../components/Icon/IconX';
-import IconPencil from '../../components/Icon/IconPencil';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
-import DataTable, { Column } from '../../components/Common/DataTable';
-
-import PageHeader from '../../components/Common/PageHeader';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import IconCalendar from '../../components/Icon/IconCalendar';
-import Modal from '../../components/Common/Modal';
-import Button, { IconButton } from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/app/department-working-days/`;
-const API_DEPTS = `${API_BASE_URL}/app/departments/?page_size=1000`;
-const API_SHIFTS = `${API_BASE_URL}/app/shift-policies/`;
-
-const todayISO = () => new Date().toLocaleDateString('en-CA');
-const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+import IconPlus from '../../components/Icon/IconPlus';
+import { formatTime, localISO, nextDay } from '../../utils/dates';
+import { AdminPage, apiRequest, Button, Column, confirmDanger, EditDelete, fetchOptions, formatDate, FormField, FormGrid, FormModal, Notice, notifyError, notifySuccess, ServerTable, useCrud, usePage, useServerTable } from '../../components/Master';
+import { Choice } from './LeaveCount';
 
 type Department = { id: number; department_name: string };
 type Shift = { id: number; shift_type: string; checkin: string; checkout: string };
+type Rule = { weekday: string; weeks: number[] };
+type Config = { id: number; department: Department | number; shifts: (Shift | number)[]; working_days_count: number; working_days?: string[]; off_day_rules?: Rule[]; effective_from?: string | null; week_start_day?: string; week_end_day?: string };
+type Form = { department: string; shift: string; days: string[]; rules: Rule[]; from: string };
 
-type OffRule = { weekday: string; weeks: number[] };
-const WEEK_OPTS: [number, string][] = [[1, '1st'], [2, '2nd'], [3, '3rd'], [4, '4th'], [5, '5th'], [-1, 'Last']];
-
-type WorkingDay = {
-    id: number;
-    department: Department | number;
-    shifts: Shift[] | number[];
-    working_days_count: number;
-    working_days?: string[];
-    weekend_days?: string[];
-    off_day_rules?: OffRule[];
-    effective_from?: string | null;
-    week_start_day?: string;
-    week_end_day?: string;
-};
+const ENDPOINT = '/app/department-working-days/';
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const WEEKS: [number, string][] = [
+    [1, '1st'],
+    [2, '2nd'],
+    [3, '3rd'],
+    [4, '4th'],
+    [5, '5th'],
+    [-1, 'Last'],
+];
+const idOf = (v: { id: number } | number) => (typeof v === 'object' ? v?.id : v);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const ruleText = (r: Rule) => `${r.weeks.map((w) => WEEKS.find(([n]) => n === w)?.[1]).join(', ')} ${cap(r.weekday)}`;
 
 const AdminDeptWorkingDays = () => {
-    const dispatch = useDispatch();
-    const [items, setItems] = useState<WorkingDay[]>([]);
-    const [configuredDepts, setConfiguredDepts] = useState<Set<number> | null>(null);
+    usePage('Working days');
+    const table = useServerTable<Config>({ endpoint: ENDPOINT });
     const [departments, setDepartments] = useState<Department[]>([]);
     const [shifts, setShifts] = useState<Shift[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [search, setSearch] = useState('');
-    const [modalOpen, setModalOpen] = useState(false);
-    const [form, setForm] = useState<any>({
-        id: null,
-        department_id: '',
-        shift_id: '',
-        working_days_count: 5,
-        working_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-        off_day_rules: [] as OffRule[],
-        effective_from: todayISO(),
+    const [configs, setConfigs] = useState<Config[] | null>(null);
+    const [applying, setApplying] = useState(false);
+
+    const loadConfigs = useCallback(() => {
+        apiRequest(ENDPOINT, { params: { page_size: 1000 } })
+            .then((d) => setConfigs(d.results || d))
+            .catch(() => setConfigs(null));
+    }, []);
+    useEffect(() => {
+        loadConfigs();
+        fetchOptions<Department>('/app/departments/').then(setDepartments);
+        fetchOptions<Shift>('/app/shift-policies/').then(setShifts);
+    }, [loadConfigs]);
+    const saved = () => {
+        table.reload();
+        loadConfigs();
+    };
+
+    const crud = useCrud<Config, Form>({
+        endpoint: ENDPOINT,
+        blank: { department: '', shift: '', days: DAYS.slice(0, 5), rules: [], from: localISO() },
+        toForm: (c) => ({ department: String(idOf(c.department) || ''), shift: c.shifts?.length ? String(idOf(c.shifts[0])) : '', days: c.working_days || [], rules: c.off_day_rules || [], from: [localISO(), nextDay(c.effective_from)].sort()[c.effective_from ? 1 : 0] }),
+        noun: 'working days',
+        onSaved: saved,
     });
-
-    useEffect(() => {
-        dispatch(setPageTitle('Dept Working Days'));
-    }, [dispatch]);
-
-    const headers = (): Record<string, string> => {
-        const token = localStorage.getItem('access_token');
-        const h: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) h.Authorization = `Bearer ${token}`;
-        return h;
+    const { form, set, editing } = crud;
+    const departmentName = (c: Config) => (typeof c.department === 'object' ? c.department?.department_name : departments.find((d) => d.id === c.department)?.department_name) || '';
+    const shiftText = (s: Shift | number) => {
+        const shift = typeof s === 'object' ? s : shifts.find((x) => x.id === s);
+        return shift ? `${shift.shift_type}, ${formatTime(shift.checkin)} to ${formatTime(shift.checkout)}` : '';
     };
-
-    const fetchAll = async () => {
-        setLoading(true);
-        try {
-            fetch(`${API_URL}?page_size=1000`, { headers: headers() })
-                .then((x) => x.json())
-                .then((d) => {
-                    const list: WorkingDay[] = Array.isArray(d) ? d : d?.results || [];
-                    setConfiguredDepts(new Set(list.map((c) => (typeof c.department === 'object' ? c.department?.id : c.department)).filter(Boolean) as number[]));
-                })
-                .catch(() => {});
-            const url = new URL(API_URL);
-            url.searchParams.append('page', String(page));
-            url.searchParams.append('page_size', String(pageSize));
-            if (search.trim()) url.searchParams.append('search', search.trim());
-
-            const [wdRes, depRes, shRes] = await Promise.all([
-                fetch(url.toString(), { headers: headers() }),
-                fetch(API_DEPTS, { headers: headers() }),
-                fetch(API_SHIFTS, { headers: headers() }),
-            ]);
-            const wdData = await wdRes.json();
-            const depData = await depRes.json();
-            const shData = await shRes.json();
-            if (!wdRes.ok) throw new Error(wdData?.detail || 'Failed to load working days');
-            if (wdData.results) {
-                setItems(wdData.results);
-                setTotalCount(wdData.count ?? 0);
-            } else {
-                const arr = Array.isArray(wdData) ? wdData : [];
-                setItems(arr);
-                setTotalCount(arr.length);
-            }
-            setDepartments(Array.isArray(depData) ? depData : depData?.results || []);
-            setShifts(Array.isArray(shData) ? shData : shData?.results || []);
-        } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to load', 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchAll();
-        }, 300);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, pageSize, search]);
-
-    const deptName = (d: any) => (typeof d === 'object' ? d?.department_name : departments.find((x) => x.id === d)?.department_name) || '-';
-    const shiftLabel = (s: any) => {
-        const sh = typeof s === 'object' ? s : shifts.find((x) => x.id === s);
-        if (!sh) return '-';
-        return `${sh.shift_type} (${sh.checkin} - ${sh.checkout})`;
-    };
-
-    const openAdd = () => {
-        setForm({ 
-            id: null, 
-            department_id: '', 
-            shift_id: '', 
-            working_days_count: 5, 
-            working_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-            off_day_rules: [],
-            effective_from: todayISO(),
-        });
-        setModalOpen(true);
-    };
-
-    const openEdit = (it: WorkingDay) => {
-        const department_id = typeof it.department === 'object' ? it.department.id : it.department;
-        const firstShift = Array.isArray(it.shifts) && it.shifts.length ? (typeof it.shifts[0] === 'object' ? (it.shifts[0] as any).id : (it.shifts[0] as any)) : '';
-        setForm({
-            id: it.id,
-            department_id: String(department_id || ''),
-            shift_id: String(firstShift || ''),
-            working_days_count: it.working_days_count || 5,
-            working_days: Array.isArray(it.working_days) && it.working_days.length > 0 ? it.working_days : [],
-            off_day_rules: Array.isArray(it.off_day_rules) ? it.off_day_rules : [],
-            effective_from: todayISO(),
-            current_effective_from: it.effective_from || null,
-        });
-        setModalOpen(true);
-    };
-
-    const [previewOffset, setPreviewOffset] = useState(0);
-    const preview = useMemo(() => {
-        const base = new Date();
-        const y = new Date(base.getFullYear(), base.getMonth() + previewOffset, 1);
-        const year = y.getFullYear();
-        const month = y.getMonth();
-        const total = new Date(year, month + 1, 0).getDate();
-        const working: string[] = (form.working_days || []).map((d: string) => d.toLowerCase());
-        const rules: OffRule[] = form.off_day_rules || [];
-        const cells = Array.from({ length: total }, (_, i) => {
-            const day = i + 1;
-            const name = DAYS_OF_WEEK[(new Date(year, month, day).getDay() + 6) % 7].toLowerCase();
-            const nth = Math.floor((day - 1) / 7) + 1;
-            const ruleOff = rules.some((x) => x.weekday === name && (!x.weeks.length || x.weeks.includes(nth) || (x.weeks.includes(-1) && day + 7 > total)));
-            return { day, off: !working.includes(name) || ruleOff, ruleOff };
-        });
-        return { label: y.toLocaleString('default', { month: 'long', year: 'numeric' }), lead: (y.getDay() + 6) % 7, cells, workingCount: cells.filter((c) => !c.off).length };
-    }, [previewOffset, form.working_days, form.off_day_rules]);
-
-    const setRule = (i: number, patch: Partial<OffRule>) =>
-        setForm({ ...form, off_day_rules: form.off_day_rules.map((x: OffRule, j: number) => (j === i ? { ...x, ...patch } : x)) });
-
-    const toggleDay = (day: string) => {
-        let newWorkingDays = [...(form.working_days || [])];
-        if (newWorkingDays.includes(day)) {
-            newWorkingDays = newWorkingDays.filter(d => d !== day);
-        } else {
-            if (newWorkingDays.length >= form.working_days_count) {
-                Swal.fire('Limit Reached', `You can only select up to ${form.working_days_count} working days.`, 'warning');
-                return;
-            }
-            newWorkingDays.push(day);
-        }
-        setForm({ ...form, working_days: newWorkingDays });
-    };
+    const missing = configs ? departments.filter((d) => !configs.some((c) => idOf(c.department) === d.id)) : [];
+    const setRule = (i: number, patch: Partial<Rule>) => set('rules', form.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
     const save = async () => {
+        if (!form.days.length) return notifyError('Choose at least one working day.', 'No working days');
+        const body = { working_days_count: form.days.length, working_days: form.days, weekend_days: DAYS.filter((d) => !form.days.includes(d)), off_day_rules: form.rules.filter((r) => r.weeks.length), effective_from: form.from };
+        if (form.department !== 'all') {
+            // Only the first shift is shown here, so a record with several keeps them unless it was changed
+            const before = editing?.shifts?.map(idOf) || [];
+            return crud.save({ ...body, department: Number(form.department), shifts: String(before[0] ?? '') === form.shift ? before : form.shift ? [Number(form.shift)] : [] });
+        }
+        if (!(await confirmDanger('Replace the working days of every department?', `All ${departments.length} departments will use these days from ${formatDate(form.from)}.`, 'Replace for all'))) return;
+        setApplying(true);
         try {
-            const selectedWorkingDays = form.working_days || [];
-            if (selectedWorkingDays.length !== Number(form.working_days_count)) {
-                Swal.fire('Validation Error', `Please select exactly ${form.working_days_count} working days. You have selected ${selectedWorkingDays.length} so far.`, 'warning');
-                return;
-            }
-
-            const weekendDays = DAYS_OF_WEEK.filter(d => !selectedWorkingDays.includes(d));
-
-            const payload: any = {
-                department: form.department_id === 'all' ? 0 : Number(form.department_id),
-                working_days_count: Number(form.working_days_count || 0),
-                working_days: selectedWorkingDays,
-                weekend_days: weekendDays,
-                effective_from: form.effective_from || undefined,
-                off_day_rules: (form.off_day_rules || []).filter((x: OffRule) => x.weeks.length > 0),
-                shifts: form.shift_id ? [Number(form.shift_id)] : [],
-            };
-            
-            const isAll = form.department_id === 'all';
-            if (!payload.department && !isAll) {
-                Swal.fire('Required', 'Department is required.', 'warning');
-                return;
-            }
-
-            if (isAll) {
-                const ok = await Swal.fire({ title: 'Apply to all departments?', text: 'Existing configs of every department will be overwritten with these working days and off-day rules.', showCancelButton: true, confirmButtonText: 'Apply' });
-                if (!ok.isConfirmed) return;
-                const existingRes = await fetch(`${API_URL}?page_size=1000`, { headers: headers() });
-                const existingData = await existingRes.json();
-                const existing: WorkingDay[] = Array.isArray(existingData) ? existingData : existingData?.results || [];
-                const deptOf = (i: WorkingDay) => (typeof i.department === 'object' ? i.department.id : i.department);
-                const calls = departments.flatMap((d) => {
-                    const mine = existing.filter((e) => deptOf(e) === d.id);
-                    if (!mine.length) return [fetch(API_URL, { method: 'POST', headers: headers(), body: JSON.stringify({ ...payload, department: d.id }) })];
-                    return mine.map((e) => fetch(`${API_URL}${e.id}/`, {
-                        method: 'PUT',
-                        headers: headers(),
-                        body: JSON.stringify({ ...payload, department: d.id, shifts: (e.shifts as any[]).map((x) => (typeof x === 'object' ? x.id : x)) }),
-                    }));
-                });
-                const results = await Promise.all(calls);
-                const failed = results.filter((x) => !x.ok).length;
-                setModalOpen(false);
-                await fetchAll();
-                if (failed) Swal.fire('Partially applied', `${failed} of ${results.length} configs failed to save.`, 'warning');
-                else Swal.fire('Done', `Applied to ${departments.length} department(s).`, 'success');
-                return;
-            }
-            
-            const isEdit = !!form.id;
-            const resp = await fetch(isEdit ? `${API_URL}${form.id}/` : API_URL, {
-                method: isEdit ? 'PUT' : 'POST',
-                headers: headers(),
-                body: JSON.stringify(payload),
-            });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || 'Failed to save');
-            setModalOpen(false);
-            await fetchAll();
+            const existing: Config[] = await apiRequest(ENDPOINT, { params: { page_size: 1000 } }).then((d) => d.results || d);
+            const results = await Promise.all(
+                departments.map(async (d) => {
+                    const mine = existing.filter((c) => idOf(c.department) === d.id);
+                    const calls = mine.length
+                        ? mine.map((c) => apiRequest(`${ENDPOINT}${c.id}/`, { method: 'PATCH', body: { ...body, department: d.id, shifts: (c.shifts || []).map(idOf) } }))
+                        : [apiRequest(ENDPOINT, { method: 'POST', body: { ...body, department: d.id, shifts: form.shift ? [Number(form.shift)] : [] } })];
+                    return Promise.all(calls).then(
+                        () => '',
+                        (e) => `${d.department_name}: ${e.message}`,
+                    );
+                }),
+            );
+            const failed = results.filter(Boolean);
+            saved();
+            if (failed.length) return notifyError(failed.join('\n'), `${failed.length} of ${departments.length} departments were not changed`);
+            crud.close();
+            notifySuccess('Working days updated for every department');
         } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to save', 'error');
+            notifyError(e.message, 'Working days were not saved');
+        } finally {
+            setApplying(false);
         }
     };
 
-    const del = async (it: WorkingDay) => {
-        const ok = await Swal.fire({ title: 'Delete config?', showCancelButton: true, confirmButtonText: 'Delete' });
-        if (!ok.isConfirmed) return;
-        try {
-            const resp = await fetch(`${API_URL}${it.id}/`, { method: 'DELETE', headers: headers() });
-            if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                throw new Error(data?.detail || 'Failed to delete');
-            }
-            await fetchAll();
-        } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to delete', 'error');
-        }
-    };
-
-    const rows = useMemo(() => items, [items]);
-
-    const columns: Column<WorkingDay>[] = [
+    const add = (
+        <Button onClick={crud.add}>
+            <IconPlus /> Add working days
+        </Button>
+    );
+    const columns: Column<Config>[] = [
+        { key: 'department', header: 'Department', render: (c) => <span className="font-semibold text-slate-900">{departmentName(c)}</span> },
+        { key: 'shift', header: 'Shift', render: (c) => (c.shifts?.length ? c.shifts.map(shiftText).filter(Boolean).join('; ') : 'All shifts') },
         {
-            key: 'id',
-            label: '#',
-            width: '60px',
-            align: 'center',
-            render: (_val, _row, idx) => <span className="font-semibold text-gray-500">{(idx ?? 0) + 1}</span>,
+            key: 'days',
+            header: 'Working days',
+            render: (c) => (c.working_days?.length ? <Week days={c.working_days} /> : [c.week_start_day, c.week_end_day].filter(Boolean).join(' to ') || 'Not set'),
         },
-        {
-            key: 'department',
-            label: 'Department',
-            sortable: true,
-            render: (_val, row) => <span className="font-semibold text-gray-800 dark:text-white-light">{deptName(row.department)}</span>,
-        },
-        {
-            key: 'shifts',
-            label: 'Shift',
-            render: (_val, row) => (
-                <span className="badge bg-info/10 text-info font-medium">
-                    {Array.isArray(row.shifts) && row.shifts.length ? shiftLabel((row.shifts as any)[0]) : '-'}
-                </span>
-            ),
-        },
-        {
-            key: 'working_days_count',
-            label: 'Count',
-            sortable: true,
-            align: 'center',
-            width: '100px',
-            render: (_val, row) => <span className="badge bg-primary/10 text-primary font-bold px-3 py-1 rounded-full">{row.working_days_count} days</span>,
-        },
-        {
-            key: 'working_days',
-            label: 'Active Working Days',
-            render: (_val, row) => (
-                <span className="text-gray-600 dark:text-gray-300 font-medium">
-                    {Array.isArray(row.working_days) && row.working_days.length > 0 
-                        ? row.working_days.map(d => d.substring(0,3)).join(', ') 
-                        : `${row.week_start_day || ''} to ${row.week_end_day || ''}`}
-                </span>
-            ),
-        },
-        {
-            key: 'actions',
-            label: 'Actions',
-            align: 'center',
-            width: '120px',
-            render: (_val, row) => (
-                <div className="flex items-center justify-center gap-2">
-                    <IconButton tone="primary"
-                        type="button"
-                        
-                        onClick={() => openEdit(row)}
-                        title="Edit"
-                    >
-                        <IconPencil className="w-4 h-4" />
-                    </IconButton>
-                    <IconButton tone="danger"
-                        type="button"
-                        
-                        onClick={() => del(row)}
-                        title="Delete"
-                    >
-                        <IconTrashLines className="w-4 h-4" />
-                    </IconButton>
-                </div>
-            ),
-        },
+        { key: 'rules', header: 'Extra days off', hideBelow: 'lg', render: (c) => (c.off_day_rules?.length ? c.off_day_rules.map(ruleText).join('; ') : 'None') },
+        { key: 'from', header: 'In use since', hideBelow: 'xl', render: (c) => formatDate(c.effective_from) || 'Always' },
+        { key: 'actions', header: 'Actions', align: 'right', render: (c) => <EditDelete name={`working days of ${departmentName(c)}`} onEdit={() => crud.edit(c)} onDelete={() => crud.remove(c, `working days of ${departmentName(c)}`, 'The department goes back to Saturday and Sunday off.')} /> },
     ];
 
     return (
-        <div className="space-y-6">
-            {/* Gradient Banner Header */}
-            <PageHeader
-                icon={<IconCalendar />}
-                title="Dept Working Days"
-                subtitle="Configure department-wise working days and default shift."
-                variant="indigo"
-            />
-
-            {configuredDepts && departments.some((d) => !configuredDepts.has(d.id)) && (
-                <div className="rounded border border-warning bg-warning-light text-warning p-3 text-sm">
-                    <strong>Working days not defined</strong> for: {departments.filter((d) => !configuredDepts.has(d.id)).map((d) => d.department_name).join(', ')}. Default (Sat &amp; Sun off) applies to them.
+        <AdminPage description="Which days each department works. Attendance and leave follow these days." actions={add}>
+            {missing.length > 0 && <Notice title="Some departments have no working days set">{missing.map((d) => d.department_name).join(', ')}. They have Saturday and Sunday off until you add their days.</Notice>}
+            <ServerTable table={table} columns={columns} rowKey={(c) => c.id} noun="departments" title="Working days" searchPlaceholder="Department or shift" emptyIcon={<IconCalendar />} emptyTitle="No working days set" emptyDescription="Until you add them, every department has Saturday and Sunday off." emptyAction={add} />
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={editing ? 'Edit working days' : 'Add working days'} saving={crud.saving || applying} submitLabel={editing ? 'Save changes' : 'Add working days'} onSubmit={save}>
+                <div className="space-y-6">
+                    <FormGrid>
+                        <FormField label="Department" htmlFor="department" required>
+                            <select id="department" className="form-select" required value={form.department} onChange={(e) => set('department', e.target.value)}>
+                                <option value="">Choose a department</option>
+                                {!editing && <option value="all">All departments</option>}
+                                {departments.map((d) => (
+                                    <option key={d.id} value={d.id}>
+                                        {d.department_name}
+                                    </option>
+                                ))}
+                            </select>
+                        </FormField>
+                        <FormField label="Shift" htmlFor="shift">
+                            <select id="shift" className="form-select" value={form.shift} onChange={(e) => set('shift', e.target.value)}>
+                                <option value="">All shifts</option>
+                                {shifts.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {shiftText(s)}
+                                    </option>
+                                ))}
+                            </select>
+                        </FormField>
+                        <FormField label="Applies from" htmlFor="from" required wide hint={`Earlier attendance and payroll stay as they are.${editing?.effective_from ? ` The current days started on ${formatDate(editing.effective_from)}.` : ''}`}>
+                            <input id="from" type="date" className="form-input" required min={editing?.effective_from ? nextDay(editing.effective_from) : undefined} value={form.from} onChange={(e) => set('from', e.target.value)} />
+                        </FormField>
+                    </FormGrid>
+                    <fieldset>
+                        <legend className="mb-2 text-[13px] font-semibold text-slate-700">Working days ({form.days.length} a week)</legend>
+                        <div className="flex flex-wrap gap-2">
+                            {DAYS.map((d) => (
+                                <Choice key={d} label={d.slice(0, 3)} checked={form.days.includes(d)} onChange={(on) => set('days', DAYS.filter((x) => (x === d ? on : form.days.includes(x))))} />
+                            ))}
+                        </div>
+                    </fieldset>
+                    <fieldset>
+                        <legend className="mb-1 text-[13px] font-semibold text-slate-700">Extra days off</legend>
+                        <p className="mb-3 text-[13px] text-slate-500">For a working day that is off in some weeks, such as the 2nd and 4th Saturday.</p>
+                        <div className="space-y-3">
+                            {form.rules.map((rule, i) => (
+                                <div key={i} className="flex flex-wrap items-center gap-2 rounded-2xl bg-slate-50 p-3">
+                                    <select aria-label="Day" className="form-select w-full sm:w-40" value={rule.weekday} onChange={(e) => setRule(i, { weekday: e.target.value })}>
+                                        {DAYS.map((d) => (
+                                            <option key={d} value={d.toLowerCase()}>
+                                                {d}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {WEEKS.map(([n, label]) => (
+                                        <Choice key={n} label={label} checked={rule.weeks.includes(n)} onChange={(on) => setRule(i, { weeks: on ? [...rule.weeks, n] : rule.weeks.filter((w) => w !== n) })} />
+                                    ))}
+                                    <Button size="sm" variant="ghost" className="ml-auto" onClick={() => set('rules', form.rules.filter((_, j) => j !== i))}>
+                                        Remove
+                                    </Button>
+                                </div>
+                            ))}
+                            <Button size="sm" variant="outline" onClick={() => set('rules', [...form.rules, { weekday: 'saturday', weeks: [2, 4] }])}>
+                                <IconPlus /> Add extra days off
+                            </Button>
+                        </div>
+                    </fieldset>
+                    <MonthPreview days={form.days} rules={form.rules} />
                 </div>
-            )}
+            </FormModal>
+        </AdminPage>
+    );
+};
 
-            <DataTable
-                columns={columns}
-                data={rows}
-                loading={loading}
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={(p) => setPage(p)}
-                onPageSizeChange={(sz) => {
-                    setPageSize(sz);
-                    setPage(1);
-                }}
-                searchValue={search}
-                onSearchChange={(val) => {
-                    setSearch(val);
-                    setPage(1);
-                }}
-                onRefresh={fetchAll}
-                searchPlaceholder="Search working day configurations..."
-                actionButton={
-                    <Button type="button"  onClick={openAdd}>
-                        <IconPlus className="w-4 h-4" /> Add
+const Week = ({ days }: { days: string[] }) => (
+    <span className="flex gap-1" role="img" aria-label={days.join(', ')}>
+        {DAYS.map((d) => (
+            <span key={d} aria-hidden="true" className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold ${days.includes(d) ? 'bg-brand/10 text-brand' : 'bg-slate-100 text-slate-500'}`}>
+                {d.charAt(0)}
+            </span>
+        ))}
+    </span>
+);
+
+const MonthPreview = ({ days, rules }: { days: string[]; rules: Rule[] }) => {
+    const [offset, setOffset] = useState(0);
+    const month = useMemo(() => {
+        const now = new Date();
+        const first = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+        const total = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+        const lead = (first.getDay() + 6) % 7;
+        const cells = Array.from({ length: total }, (_, i) => {
+            const day = i + 1;
+            const name = DAYS[(lead + i) % 7];
+            const extra = rules.some((r) => r.weekday === name.toLowerCase() && (r.weeks.includes(Math.floor(i / 7) + 1) || (r.weeks.includes(-1) && day + 7 > total)));
+            return { day, off: !days.includes(name) || extra };
+        });
+        return { label: first.toLocaleString('en-IN', { month: 'long', year: 'numeric' }), lead, cells, working: cells.filter((c) => !c.off).length };
+    }, [offset, days, rules]);
+    return (
+        <section aria-label="Preview" className="rounded-2xl border border-slate-200 p-4">
+            <div className="flex items-center justify-between gap-3">
+                <div>
+                    <p className="font-bold text-slate-900">{month.label}</p>
+                    <p className="text-[13px] text-slate-500">
+                        {month.working} working days, {month.cells.length - month.working} days off
+                    </p>
+                </div>
+                <div className="flex gap-2">
+                    <Button size="sm" variant="secondary" disabled={offset <= 0} onClick={() => setOffset(offset - 1)}>
+                        Previous
                     </Button>
-                }
-            />
-
-            <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={<>{form.id ? 'Edit' : 'Add'} Dept Working Days</>} size="xl">
-                <div className="space-y-4">
-                                                        <div>
-                                                            <label className="font-semibold">Department</label>
-                                                            <select className="form-select" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
-                                                                <option value="">Select department</option>
-                                                                <option value="all">All Departments</option>
-                                                                {departments.map((d) => (
-                                                                    <option key={d.id} value={d.id}>
-                                                                        {d.department_name}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
-                                                        </div>
-                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                            <div>
-                                                                <label className="font-semibold">Shift (optional)</label>
-                                                                <select className="form-select" value={form.shift_id} onChange={(e) => setForm({ ...form, shift_id: e.target.value })}>
-                                                                    <option value="">All / None</option>
-                                                                    {shifts.map((s) => (
-                                                                        <option key={s.id} value={s.id}>
-                                                                            {shiftLabel(s)}
-                                                                        </option>
-                                                                    ))}
-                                                                </select>
-                                                            </div>
-                                                            <div>
-                                                                <label className="font-semibold">Working Days Count</label>
-                                                                <input className="form-input" type="number" min={1} max={7} value={form.working_days_count} onChange={(e) => {
-                                                                    const count = Number(e.target.value);
-                                                                    let currentDays = [...(form.working_days || [])];
-                                                                    // Truncate if we lower the count
-                                                                    if (currentDays.length > count) {
-                                                                        currentDays = currentDays.slice(0, count);
-                                                                    }
-                                                                    setForm({ ...form, working_days_count: count, working_days: currentDays });
-                                                                }} />
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mt-4">
-                                                            <label className="font-semibold">Select Specific Working Days</label>
-                                                            <div className="flex flex-wrap gap-2 mt-2">
-                                                                {DAYS_OF_WEEK.map(day => {
-                                                                    const isSelected = (form.working_days || []).includes(day);
-                                                                    return (
-                                                                        <button 
-                                                                        key={day} 
-                                                                        type="button" 
-                                                                        onClick={() => toggleDay(day)}
-                                                                        className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline-primary'}`}
-                                                                        >
-                                                                            {day.substring(0,3)}
-                                                                        </button>
-                                                                    )
-                                                                })}
-                                                            </div>
-                                                            <div className="text-xs text-white-dark mt-2">
-                                                                Selected <strong>{(form.working_days || []).length} / {form.working_days_count}</strong> days. Unselected days will automatically be evaluated as weekends.
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mt-4">
-                                                            <label className="font-semibold">Effective From</label>
-                                                            <input className="form-input" type="date" value={form.effective_from || ''} min={form.current_effective_from ? new Date(new Date(form.current_effective_from).getTime() + 86400000).toISOString().slice(0, 10) : undefined} onChange={(e) => setForm({ ...form, effective_from: e.target.value })} />
-                                                            <div className="text-xs text-white-dark mt-1">
-                                                                Changes apply from this date onward (defaults to today). Earlier dates keep the previous working days, so past attendance and payroll don't change.
-                                                                {form.current_effective_from ? ` Current version started on ${form.current_effective_from}.` : ''}
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mt-4">
-                                                            <label className="font-semibold">Recurring Off Days (e.g. 2nd & 4th Saturday)</label>
-                                                            {(form.off_day_rules || []).map((rule: OffRule, i: number) => (
-                                                                <div key={i} className="flex flex-wrap items-center gap-2 mt-2">
-                                                                    <select className="form-select w-auto" value={rule.weekday} onChange={(e) => setRule(i, { weekday: e.target.value })}>
-                                                                        {DAYS_OF_WEEK.map((d) => (
-                                                                            <option key={d} value={d.toLowerCase()}>{d}</option>
-                                                                        ))}
-                                                                    </select>
-                                                                    {WEEK_OPTS.map(([n, label]) => (
-                                                                        <button
-                                                                            key={n}
-                                                                            type="button"
-                                                                            className={`btn btn-sm ${rule.weeks.includes(n) ? 'btn-primary' : 'btn-outline-primary'}`}
-                                                                            onClick={() => setRule(i, { weeks: rule.weeks.includes(n) ? rule.weeks.filter((w) => w !== n) : [...rule.weeks, n] })}
-                                                                        >
-                                                                            {label}
-                                                                        </button>
-                                                                    ))}
-                                                                    <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => setForm({ ...form, off_day_rules: form.off_day_rules.filter((_: OffRule, j: number) => j !== i) })}>
-                                                                        Remove
-                                                                    </button>
-                                                                </div>
-                                                            ))}
-                                                            <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={() => setForm({ ...form, off_day_rules: [...(form.off_day_rules || []), { weekday: 'saturday', weeks: [2] }] })}>
-                                                                + Add rule
-                                                            </button>
-                                                            <div className="text-xs text-white-dark mt-2">Applies on top of the working days above; those dates are treated as holidays.</div>
-                                                        </div>
-
-                                                        <div className="mt-4">
-                                                            <div className="flex items-center justify-between">
-                                                                <label className="font-semibold">Preview – {preview.label}</label>
-                                                                <div className="flex gap-2">
-                                                                    <button type="button" className="btn btn-sm btn-outline-primary" disabled={previewOffset <= 0} onClick={() => setPreviewOffset(previewOffset - 1)}>&lt;</button>
-                                                                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setPreviewOffset(previewOffset + 1)}>&gt;</button>
-                                                                </div>
-                                                            </div>
-                                                            <div className="grid grid-cols-7 gap-1 mt-2 text-center text-xs">
-                                                                {DAYS_OF_WEEK.map((d) => (
-                                                                    <div key={d} className="font-semibold text-white-dark">{d.substring(0, 3)}</div>
-                                                                ))}
-                                                                {Array.from({ length: preview.lead }, (_, i) => (
-                                                                    <div key={`b${i}`} />
-                                                                ))}
-                                                                {preview.cells.map((c) => (
-                                                                    <div
-                                                                        key={c.day}
-                                                                        title={c.ruleOff ? 'Off (recurring rule)' : c.off ? 'Weekly off' : 'Working day'}
-                                                                        className={`rounded py-1 ${c.ruleOff ? 'bg-warning text-white' : c.off ? 'bg-danger-light text-danger' : 'bg-success-light text-success'}`}
-                                                                    >
-                                                                        {c.day}
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-                                                            <div className="text-xs text-white-dark mt-2">
-                                                                <strong>{preview.workingCount}</strong> working / {preview.cells.length - preview.workingCount} off days. Green = working, red = weekly off, orange = recurring off rule.
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="flex justify-end gap-3 pt-4">
-                                                            <Button variant="outline-danger" type="button"  onClick={() => setModalOpen(false)}>
-                                                                Cancel
-                                                            </Button>
-                                                            <Button type="button"  onClick={save}>
-                                                                Save
-                                                            </Button>
-                                                        </div>
-
+                    <Button size="sm" variant="secondary" onClick={() => setOffset(offset + 1)}>
+                        Next
+                    </Button>
                 </div>
-            </Modal>
-        </div>
+            </div>
+            <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[13px]">
+                {DAYS.map((d) => (
+                    <span key={d} className="pb-1 text-xs font-semibold text-slate-500">
+                        {d.slice(0, 3)}
+                    </span>
+                ))}
+                {month.cells.map((c, i) => (
+                    <span key={c.day} style={i ? undefined : { gridColumnStart: month.lead + 1 }} className={`rounded-lg py-1.5 font-semibold ${c.off ? 'bg-slate-100 text-slate-500 line-through' : 'bg-brand/10 text-brand'}`}>
+                        {c.day}
+                    </span>
+                ))}
+            </div>
+        </section>
     );
 };
 
 export default AdminDeptWorkingDays;
-

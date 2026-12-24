@@ -146,7 +146,7 @@ class AssetService {
           final error = jsonDecode(response.body);
           return ApiResponse(
             success: false,
-            message: (error is Map) ? (error['detail'] ?? 'Failed to load asset requests') : 'Failed to load asset requests',
+            message: ApiConfig.errorOf(error) ?? 'Failed to load asset requests',
           );
         } catch (_) {
           return ApiResponse(
@@ -209,7 +209,7 @@ class AssetService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load assets',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load assets',
         );
       }
     } catch (e) {
@@ -280,7 +280,7 @@ class AssetService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load supply items',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load supply items',
         );
       }
     } catch (e) {
@@ -346,7 +346,7 @@ class AssetService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to submit request',
+          message: ApiConfig.errorOf(error) ?? 'Failed to submit request',
         );
       }
     } catch (e) {
@@ -397,7 +397,7 @@ class AssetService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to submit request',
+          message: ApiConfig.errorOf(error) ?? 'Failed to submit request',
         );
       }
     } catch (e) {
@@ -417,14 +417,13 @@ class AssetService {
       }
 
       final response = await _makeAuthenticatedRequest(
-        () async => await http.patch(
+        () async => await http.delete(
           Uri.parse('${ApiConfig.assetRequestsUrl}$requestId/'),
           headers: await _getAuthHeaders(),
-          body: jsonEncode({'status': 'cancelled'}),
         ),
       );
 
-      if (response.statusCode == 200) {
+      if (response.statusCode == 200 || response.statusCode == 204) {
         return ApiResponse(
           success: true,
           message: 'Request cancelled successfully',
@@ -439,7 +438,7 @@ class AssetService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to cancel request',
+          message: ApiConfig.errorOf(error) ?? 'Failed to cancel request',
         );
       }
     } catch (e) {

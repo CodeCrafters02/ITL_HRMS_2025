@@ -1,225 +1,61 @@
-import { Fragment, useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
-import IconPlus from '../../../components/Icon/IconPlus';
-import IconPencil from '../../../components/Icon/IconPencil';
-import IconTrashLines from '../../../components/Icon/IconTrashLines';
-import IconX from '../../../components/Icon/IconX';
+import { Button, EmptyState, FilePicker, FormField, FormGrid, FormModal, notifyError, SectionCard, useCrud } from '../../../components/Master';
+import IconPencilPaper from '../../../components/Icon/IconPencilPaper';
+import { LoadError, Loading, useFetch } from '../../../components/Performance';
 
-import Modal from '../../../components/Common/Modal';
-import Button from '../../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/employee/certificate-signatures/`;
-
-type SignatureType = {
-    id: number;
-    signature_image_url?: string | null;
-    signatory_name: string;
-    signatory_title: string;
-};
+type Signature = { id: number; signature_image_url: string | null; signatory_name: string; signatory_title: string };
+const URL = '/employee/certificate-signatures/';
 
 const CertificateSignature = () => {
-    const dispatch = useDispatch();
-    const [signature, setSignature] = useState<SignatureType | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-
-    const [modalOpen, setModalOpen] = useState(false);
-    const [formData, setFormData] = useState({ signatory_name: '', signatory_title: '' });
-    const [signatureFile, setSignatureFile] = useState<File | null>(null);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Certificate Signature'));
-        fetchSignature();
-    }, [dispatch]);
-
-    const getHeaders = (multipart = false) => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {};
-        if (!multipart) headers['Content-Type'] = 'application/json';
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
+    const { data, loading, error, reload } = useFetch<Signature[]>(URL, []);
+    const crud = useCrud<Signature, { name: string; title: string; file: File | null }>({ endpoint: URL, blank: { name: '', title: '', file: null }, toForm: (s) => ({ name: s.signatory_name || '', title: s.signatory_title || '', file: null }), noun: 'signature', onSaved: reload });
+    const row = data[0];
+    const save = () => {
+        if (!crud.editing && !crud.form.file) return notifyError('Choose a picture of the signature.', 'No picture chosen');
+        const d = new FormData();
+        d.append('signatory_name', crud.form.name.trim());
+        d.append('signatory_title', crud.form.title.trim());
+        if (crud.form.file) d.append('signature_image', crud.form.file);
+        return crud.save(d);
     };
-
-    const fetchSignature = async () => {
-        setLoading(true);
-        try {
-            const response = await authFetch(API_URL, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                const list = data.results || data || [];
-                setSignature(list.length > 0 ? list[0] : null);
-            }
-        } catch (error) {
-            console.error('Error fetching certificate signature:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const openAddModal = () => {
-        setFormData({ signatory_name: '', signatory_title: '' });
-        setSignatureFile(null);
-        setModalOpen(true);
-    };
-
-    const openEditModal = () => {
-        if (!signature) return;
-        setFormData({ signatory_name: signature.signatory_name || '', signatory_title: signature.signatory_title || '' });
-        setSignatureFile(null);
-        setModalOpen(true);
-    };
-
-    const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setSaving(true);
-
-        const body = new FormData();
-        body.append('signatory_name', formData.signatory_name);
-        body.append('signatory_title', formData.signatory_title);
-        if (signatureFile) body.append('signature_image', signatureFile);
-
-        try {
-            const url = signature ? `${API_URL}${signature.id}/` : API_URL;
-            const method = signature ? 'PATCH' : 'POST';
-
-            const response = await authFetch(url, {
-                method,
-                headers: getHeaders(true),
-                body,
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: signature ? 'Updated!' : 'Added!',
-                    text: signature ? 'Signature updated successfully.' : 'Signature added successfully.',
-                    icon: 'success',
-                    timer: 1500,
-                    showConfirmButton: false,
-                    customClass: { popup: 'sweet-alerts' },
-                });
-                setModalOpen(false);
-                fetchSignature();
-            } else {
-                const err = await response.json().catch(() => null);
-                Swal.fire('Error!', err ? Object.values(err).flat().join(' ') : 'Failed to save signature.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Server connection failed.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleDelete = async () => {
-        if (!signature) return;
-        const result = await Swal.fire({
-            title: 'Delete Signature?',
-            text: 'Certificates generated after this will show a plain "Authorized Signatory" line until a new signature is uploaded.',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-            customClass: { popup: 'sweet-alerts' },
-        });
-        if (!result.isConfirmed) return;
-
-        try {
-            const response = await authFetch(`${API_URL}${signature.id}/`, { method: 'DELETE', headers: getHeaders() });
-            if (response.ok || response.status === 204) {
-                Swal.fire('Deleted!', 'Signature has been removed.', 'success');
-                setSignature(null);
-            } else {
-                Swal.fire('Error!', 'Failed to delete signature.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Connection failure.', 'error');
-        }
-    };
-
     return (
-        <div>
-            <div className="mb-5">
-                <h4 className="font-extrabold text-sm uppercase text-gray-400 tracking-wider">Authorized Signatory</h4>
-                <p className="text-xs text-gray-500 mt-1 max-w-2xl">
-                    Upload a digital signature to embed in the "Authorized Signatory" line of auto-generated course-completion certificates.
-                    Only one signature can be active at a time — edit or delete the existing one to replace it.
-                </p>
-            </div>
-
-            {loading ? (
-                <div className="panel text-center py-10">
-                    <span className="animate-pulse text-gray-400">Loading signature...</span>
-                </div>
-            ) : !signature ? (
-                <div className="panel text-center py-14 border border-dashed border-[#e0e6ed] dark:border-[#1b2e4b] rounded-xl">
-                    <span className="text-4xl block mb-3">✍️</span>
-                    <p className="text-gray-500 mb-4">No signature uploaded yet.</p>
-                    <Button className="mx-auto" type="button"  onClick={openAddModal}>
-                        <IconPlus /> Add Signature
-                    </Button>
+        <SectionCard title="Certificate signature" description="Printed on every new course certificate. Older certificates keep theirs.">
+            {error ? (
+                <LoadError message={error} onRetry={reload} />
+            ) : loading && !row ? (
+                <Loading rows={1} />
+            ) : row ? (
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+                    <span className="flex h-28 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white p-3 sm:w-64">{row.signature_image_url && <img src={row.signature_image_url} alt={`Signature of ${row.signatory_name}`} className="max-h-full max-w-full object-contain" />}</span>
+                    <div>
+                        <p className="font-bold text-slate-900">{row.signatory_name || 'No name'}</p>
+                        <p className="text-sm text-slate-600">{row.signatory_title}</p>
+                        <div className="mt-4 flex gap-2">
+                            <Button size="sm" variant="outline" onClick={() => crud.edit(row)}>
+                                Change signature
+                            </Button>
+                            <Button size="sm" variant="outline-danger" onClick={() => crud.remove(row, 'the signature', 'New certificates show a plain signature line until you add another.')}>
+                                Delete
+                            </Button>
+                        </div>
+                    </div>
                 </div>
             ) : (
-                <div className="panel border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-xl p-6 max-w-md">
-                    <div className="bg-gray-50 dark:bg-[#0e1726]/20 border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-lg p-4 flex items-center justify-center min-h-[120px] mb-4">
-                        {signature.signature_image_url ? (
-                            <img src={signature.signature_image_url} alt="Signature" className="max-h-[100px] max-w-full object-contain" />
-                        ) : (
-                            <span className="text-gray-400 text-xs italic">No image</span>
-                        )}
-                    </div>
-                    <div className="text-center mb-4">
-                        <div className="font-bold text-gray-800 dark:text-white-light">{signature.signatory_name || 'Authorized Signatory'}</div>
-                        {signature.signatory_title && <div className="text-xs text-gray-500">{signature.signatory_title}</div>}
-                    </div>
-                    <div className="flex gap-2 justify-center border-t border-[#f1f2f3] dark:border-[#191e3a] pt-4">
-                        <Button variant="outline" size="sm" type="button"  onClick={openEditModal}>
-                            <IconPencil className="w-4 h-4" /> Edit
-                        </Button>
-                        <Button variant="outline-danger" size="sm" type="button"  onClick={handleDelete}>
-                            <IconTrashLines className="w-4 h-4" /> Delete
-                        </Button>
-                    </div>
-                </div>
+                <EmptyState icon={<IconPencilPaper />} title="No signature yet" description="Certificates show a plain signature line until you add one." action={<Button onClick={crud.add}>Add signature</Button>} />
             )}
-
-            {/* Add/Edit Modal */}
-            <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={signature ? 'Edit Signature' : 'Add Signature'} size="lg">
-                <form onSubmit={handleSave} className="space-y-4">
-                    <div>
-                        <label className="font-semibold mb-1 block">Signature Image {!signature && <span className="text-danger">*</span>}</label>
-                        <input type="file" accept="image/*" required={!signature} className="form-input rounded-lg text-xs" onChange={(e) => setSignatureFile(e.target.files ? e.target.files[0] : null)} />
-                        {signature && (
-                            <>
-                                {signature.signature_image_url && (
-                                    <div className="mt-2 p-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800 flex items-center gap-3">
-                                        <span className="text-[11px] font-semibold text-gray-500 uppercase">Current:</span>
-                                        <img src={signature.signature_image_url} alt="Current Signature" className="max-h-[50px] max-w-[150px] object-contain border border-dashed border-gray-300 dark:border-gray-600 p-1 bg-white" />
-                                    </div>
-                                )}
-                                <p className="text-[11px] text-gray-400 mt-1">Leave empty to keep the current image.</p>
-                            </>
-                        )}
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Signatory Name</label>
-                        <input className="form-input rounded-lg" placeholder="e.g. Rajesh Kumar" value={formData.signatory_name} onChange={(e) => setFormData({ ...formData, signatory_name: e.target.value })} />
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Signatory Title</label>
-                        <input className="form-input rounded-lg" placeholder="e.g. Director of Training" value={formData.signatory_title} onChange={(e) => setFormData({ ...formData, signatory_title: e.target.value })} />
-                    </div>
-                    <div className="flex justify-end gap-3 pt-4 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                        <Button variant="outline-danger" type="button"  onClick={() => setModalOpen(false)}>Cancel</Button>
-                        <Button className="!px-5" type="submit"  disabled={saving}>
-                            {saving ? 'Saving...' : signature ? 'Save Changes' : 'Add Signature'}
-                        </Button>
-                    </div>
-                </form>
-
-            </Modal>
-        </div>
+            <FormModal open={crud.open} onClose={crud.close} title={crud.editing ? 'Change signature' : 'Add signature'} saving={crud.saving} submitLabel="Save signature" onSubmit={save}>
+                <div className="space-y-5">
+                    <FormGrid>
+                        <FormField label="Name" htmlFor="sig_name" required>
+                            <input id="sig_name" required maxLength={150} className="form-input" value={crud.form.name} onChange={(e) => crud.set('name', e.target.value)} />
+                        </FormField>
+                        <FormField label="Job title" htmlFor="sig_title">
+                            <input id="sig_title" maxLength={150} className="form-input" value={crud.form.title} onChange={(e) => crud.set('title', e.target.value)} />
+                        </FormField>
+                    </FormGrid>
+                    <FilePicker id="sig_file" accept="image/png,image/jpeg" file={crud.form.file} onPick={(f) => crud.set('file', f)} hint="PNG with a clear background looks best" currentImage={crud.editing?.signature_image_url} />
+                </div>
+            </FormModal>
+        </SectionCard>
     );
 };
 

@@ -1,16 +1,27 @@
+import { newState, takeState } from '../../utils/signIn';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import Swal from 'sweetalert2';
 import { authFetch } from '../../utils/authFetch';
 import IconMicrosoft from '../Icon/IconMicrosoft';
-import IconVideo from '../Icon/IconVideo';
+import {
+    AdminPage, Button, DetailGrid, FilePicker, FormField, FormGrid, MASTER_CARD, MasterModal, ModalBody, ModalFooter, Notice, SearchInput, ToggleRow,
+    apiRequest, confirmDanger, formatDate, masterButton, notifyError, notifySuccess,
+} from '../Master';
+import IconCalendar from '../Icon/IconCalendar';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 const MS_GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
+
+/** Today in the user's own time zone (toISOString gives yesterday before 5:30 am in India) */
+const localToday = () => new Date().toLocaleDateString('en-CA');
+const inMinutes = (time: string) => { const [h, m] = time.split(':').map(Number); return h * 60 + m; };
+const safeUrl = (url?: string) => (url && /^https:\/\//i.test(url) ? url : '');
+
+type OpenEvent = { source: 'company' | 'microsoft'; title: string; when: string; description: string; location: string; teamsLink: string; webLink: string; msEventId?: string; companyEventId?: number };
 
 function calendarTimeZone(): string {
     try {
@@ -79,7 +90,7 @@ async function fetchMicrosoftEvents(accessToken: string, startIso: string, endIs
     });
 
     if (res.status === 401) {
-        const e = new Error('Session expired — please connect Microsoft Outlook Calendar again.');
+        const e = new Error('Your Outlook connection has expired. Connect it again to see your events.');
         (e as any).code = 401;
         throw e;
     }
@@ -105,7 +116,7 @@ async function insertMicrosoftEvent(accessToken: string, body: Record<string, un
     });
 
     if (res.status === 401) {
-        const e = new Error('Session expired — please connect Microsoft Outlook Calendar again.');
+        const e = new Error('Your Outlook connection has expired. Connect it again to see your events.');
         (e as any).code = 401;
         throw e;
     }
@@ -127,7 +138,7 @@ async function deleteMicrosoftEvent(accessToken: string, eventId: string): Promi
     });
 
     if (res.status === 401) {
-        const e = new Error('Session expired — please connect Microsoft Outlook Calendar again.');
+        const e = new Error('Your Outlook connection has expired. Connect it again to see your events.');
         (e as any).code = 401;
         throw e;
     }
@@ -149,7 +160,7 @@ async function patchMicrosoftEvent(accessToken: string, eventId: string, body: R
     });
 
     if (res.status === 401) {
-        const e = new Error('Session expired — please connect Microsoft Outlook Calendar again.');
+        const e = new Error('Your Outlook connection has expired. Connect it again to see your events.');
         (e as any).code = 401;
         throw e;
     }
@@ -325,8 +336,12 @@ export type CompanyCalendarProps = {
 export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarProps) => {
     const embedded = variant === 'widget';
     const userRole = localStorage.getItem('user_role') || '';
-    const isAdmin = userRole === 'admin' || userRole === 'master';
-    const userEmail = localStorage.getItem('user_email') || '';
+    const isAdmin = userRole === 'admin';
+    const [addingCompany, setAddingCompany] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
+    const [opened, setOpened] = useState<OpenEvent | null>(null);
+    const [deleting, setDeleting] = useState(false);
+    const [guestSearch, setGuestSearch] = useState('');
 
     const [visibleRange, setVisibleRange] = useState(defaultVisibleRange);
     const [companyEvents, setCompanyEvents] = useState<CompanyCalEvent[]>([]);
@@ -341,7 +356,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     // Add Event Modal (Outlook)
     const [addOpen, setAddOpen] = useState(false);
     const [eventTitle, setEventTitle] = useState('');
-    const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [eventDate, setEventDate] = useState(() => localToday());
     const [eventStart, setEventStart] = useState('10:00');
     const [eventEnd, setEventEnd] = useState('11:00');
     const [eventAllDay, setEventAllDay] = useState(false);
@@ -356,7 +371,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
 
     // Admin Add Company Holiday/Event Form
     const [coName, setCoName] = useState('');
-    const [coDate, setCoDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [coDate, setCoDate] = useState(() => localToday());
     const [coDesc, setCoDesc] = useState('');
     const [coIsHoliday, setCoIsHoliday] = useState(true);
     const [coSaving, setCoSaving] = useState(false);
@@ -380,7 +395,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 if (!cancelled) setCompanyEvents(list);
             } catch (e: any) {
                 if (!cancelled && !embedded) {
-                    Swal.fire('Error', e?.message || 'Company calendar failed to load', 'error');
+                    notifyError(e?.message || 'Refresh the page to try again.', 'Could not load the company calendar');
                 }
             } finally {
                 if (!cancelled) setLoadingCompany(false);
@@ -423,7 +438,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         const rt = localStorage.getItem('ms_refresh_token');
         if (!rt) return null;
         try {
-            const res = await fetch(`${API_BASE_URL}/app/microsoft-calendar-token/`, {
+            const res = await authFetch(`${API_BASE_URL}/app/microsoft-calendar-token/`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'refresh', refresh_token: rt }),
@@ -547,7 +562,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         try {
             setMsError(null);
             const redirectUri = window.location.origin + '/auth/callback/microsoft';
-            const state = 'ms_popup';
+            const state = newState();
             const scopes = 'openid profile email User.Read Calendars.ReadWrite offline_access';
 
             const res = await fetch(
@@ -555,13 +570,13 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
             );
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                Swal.fire('Error', err.detail || 'Failed to initialize Microsoft login.', 'error');
+                notifyError(err.detail || 'Try again in a moment.', 'Could not open Microsoft sign-in');
                 return;
             }
 
             const data = await res.json();
             if (!data.auth_url) {
-                Swal.fire('Error', 'Microsoft authorization URL was not provided.', 'error');
+                notifyError('Try again in a moment.', 'Could not open Microsoft sign-in');
                 return;
             }
 
@@ -580,18 +595,13 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
             );
 
             if (!popup) {
-                Swal.fire('Popup Blocked', 'Please allow popups to connect Microsoft Outlook Calendar.', 'warning');
+                notifyError('Allow pop-ups for this site, then connect Outlook again.', 'Your browser blocked the sign-in window');
                 return;
             }
 
             const exchangeCode = async (code: string) => {
                 try {
-                    Swal.fire({
-                        title: 'Connecting to Outlook…',
-                        allowOutsideClick: false,
-                        didOpen: () => Swal.showLoading(),
-                    });
-                    const tokenRes = await fetch(`${API_BASE_URL}/app/microsoft-calendar-token/`, {
+                    const tokenRes = await authFetch(`${API_BASE_URL}/app/microsoft-calendar-token/`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -608,17 +618,9 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                     setStoredMsToken(tokenData.access_token, tokenData.refresh_token);
                     setMsToken(tokenData.access_token);
                     setRefreshTick((t) => t + 1);
-                    Swal.close();
-                    Swal.fire({
-                        icon: 'success',
-                        title: 'Outlook Calendar Connected',
-                        text: 'Your Microsoft Outlook Calendar events are now synced.',
-                        timer: 2000,
-                        showConfirmButton: false,
-                    });
+                    notifySuccess('Outlook calendar connected.');
                 } catch (err: any) {
-                    Swal.close();
-                    Swal.fire('Connection Error', err?.message || 'Could not connect Outlook Calendar.', 'error');
+                    notifyError(err?.message || 'Try again in a moment.', 'Could not connect Outlook');
                 }
             };
 
@@ -629,7 +631,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 channel = new BroadcastChannel('ms_auth_channel');
                 channel.onmessage = (event) => {
                     if (handled) return;
-                    if (event.data?.code) {
+                    if (event.data?.code && takeState(event.data.state)) {
                         handled = true;
                         cleanup();
                         exchangeCode(event.data.code);
@@ -641,7 +643,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 if (handled || e.key !== 'ms_auth_result' || !e.newValue) return;
                 try {
                     const parsed = JSON.parse(e.newValue);
-                    if (parsed?.code) {
+                    if (parsed?.code && takeState(parsed.state)) {
                         handled = true;
                         cleanup();
                         exchangeCode(parsed.code);
@@ -652,7 +654,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
 
             const handleMsg = (e: MessageEvent) => {
                 if (handled || e.origin !== window.location.origin) return;
-                if (e.data?.type === 'MS_AUTH_CODE' && e.data?.code) {
+                if (e.data?.type === 'MS_AUTH_CODE' && e.data?.code && takeState(e.data.state)) {
                     handled = true;
                     cleanup();
                     exchangeCode(e.data.code);
@@ -679,7 +681,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 localStorage.removeItem('ms_auth_result');
             };
         } catch (err: any) {
-            Swal.fire('Error', err?.message || 'Failed to start Microsoft authorization.', 'error');
+            notifyError(err?.message || 'Try again in a moment.', 'Could not open Microsoft sign-in');
         }
     };
 
@@ -687,20 +689,14 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         clearStoredMsToken();
         setMsToken(null);
         setMsFcEvents([]);
-        Swal.fire({
-            icon: 'info',
-            title: 'Disconnected',
-            text: 'Microsoft Outlook Calendar has been disconnected.',
-            timer: 1600,
-            showConfirmButton: false,
-        });
+        notifySuccess('Outlook calendar disconnected.');
     };
 
     // ─────────────────────────────────────────────────────────────
     // Add Outlook Event Modal Handlers
     // ─────────────────────────────────────────────────────────────
     const openAddModal = (dateStr?: string) => {
-        const d = dateStr || new Date().toISOString().slice(0, 10);
+        const d = dateStr || localToday();
         setEventDate(d);
         setEventTitle('');
         setEventStart('10:00');
@@ -711,6 +707,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         setEventWithTeams(true);
         setExternalEmails('');
         setSelectedGuestIds([]);
+        setGuestSearch('');
         setAddOpen(true);
     };
 
@@ -718,11 +715,16 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         e.preventDefault();
         const title = eventTitle.trim();
         if (!title) {
-            Swal.fire('Title required', 'Please enter an event title.', 'warning');
+            notifyError('Enter a title for the event.', 'Title is missing');
             return;
         }
         if (!msToken) {
-            Swal.fire('Outlook not connected', 'Please connect Microsoft Outlook Calendar first.', 'warning');
+            notifyError('Connect your Outlook calendar first.', 'Outlook is not connected');
+            return;
+        }
+
+        if (!eventAllDay && inMinutes(eventEnd) <= inMinutes(eventStart)) {
+            notifyError('Choose an end time after the start time.', 'Check the times');
             return;
         }
 
@@ -735,7 +737,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 const em = (u?.email || '').trim().toLowerCase();
                 if (em) emailSet.add(em);
             }
-            for (const em of extractEmailAddressesFromText(`${externalEmails}\n${eventDesc}`)) {
+            for (const em of extractEmailAddressesFromText(externalEmails)) {
                 emailSet.add(em);
             }
             const attendeesList = Array.from(emailSet).map((email) => ({
@@ -758,8 +760,8 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
             const body: Record<string, unknown> = {
                 subject: title,
                 body: {
-                    contentType: 'HTML',
-                    content: eventDesc.trim() || title,
+                    contentType: 'Text',
+                    content: eventDesc.trim(),
                 },
                 start: { dateTime: startDt, timeZone: tz },
                 end: { dateTime: endDt, timeZone: tz },
@@ -773,15 +775,14 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
                 body.onlineMeetingProvider = 'teamsForBusiness';
             }
 
-            let created: MsOutlookEvent;
             try {
-                created = await insertMicrosoftEvent(msToken, body);
+                await insertMicrosoftEvent(msToken, body);
             } catch (err: any) {
                 // If Teams meeting failed (tenant lacks Teams license), retry without onlineMeeting
                 if (body.isOnlineMeeting) {
                     delete body.isOnlineMeeting;
                     delete body.onlineMeetingProvider;
-                    created = await insertMicrosoftEvent(msToken, body);
+                    await insertMicrosoftEvent(msToken, body);
                 } else {
                     throw err;
                 }
@@ -790,18 +791,9 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
             setAddOpen(false);
             setRefreshTick((t) => t + 1);
 
-            const teamsUrl = created.onlineMeeting?.joinUrl;
-            const teamsHtml = teamsUrl
-                ? `<p class="mt-3"><a class="btn btn-sm btn-primary inline-flex items-center gap-2" href="${teamsUrl}" target="_blank" rel="noopener noreferrer"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z"/></svg>Join Teams Meeting</a></p>`
-                : '';
-
-            Swal.fire({
-                icon: 'success',
-                title: 'Event Created',
-                html: `<p>Saved to your Microsoft Outlook Calendar.</p>${teamsHtml}`,
-            });
+            notifySuccess(body.isOnlineMeeting || !eventWithTeams || eventAllDay ? 'Event added to Outlook.' : 'Event added to Outlook without a Teams link. Teams meetings are not available on this account.');
         } catch (err: any) {
-            Swal.fire('Could not create event', err?.message || 'Unknown error', 'error');
+            notifyError(err?.message || 'Try again in a moment.', 'Could not add the event');
         } finally {
             setSaveBusy(false);
         }
@@ -810,38 +802,24 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     // ─────────────────────────────────────────────────────────────
     // Admin Add Company Event / Holiday
     // ─────────────────────────────────────────────────────────────
+    const openCompanyForm = (date = localToday()) => {
+        setCoName('');
+        setCoDesc('');
+        setCoDate(date);
+        setCoIsHoliday(true);
+        setAddingCompany(true);
+    };
+
     const submitCompanyCalendarEntry = async (e: FormEvent) => {
         e.preventDefault();
-        const name = coName.trim();
-        if (!name) {
-            Swal.fire('Title required', 'Please enter a name for the company event/holiday.', 'warning');
-            return;
-        }
         setCoSaving(true);
         try {
-            const res = await authFetch(`${API_BASE_URL}/app/calendar-events/`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name,
-                    date: coDate,
-                    description: coDesc.trim(),
-                    is_holiday: coIsHoliday,
-                }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                throw new Error(data?.detail || 'Could not save company event');
-            }
-            const row = data as CompanyCalEvent;
+            const row = await apiRequest<CompanyCalEvent>('/app/calendar-events/', { method: 'POST', body: { name: coName.trim(), date: coDate, description: coDesc.trim(), is_holiday: coIsHoliday } });
             setCompanyEvents((prev) => [...prev, row].sort((a, b) => a.date.localeCompare(b.date)));
-            setCoName('');
-            setCoDesc('');
-            setCoDate(new Date().toISOString().slice(0, 10));
-            setCoIsHoliday(true);
-            Swal.fire({ icon: 'success', title: 'Added to company calendar', timer: 1400, showConfirmButton: false });
+            setAddingCompany(false);
+            notifySuccess(coIsHoliday ? 'Holiday added.' : 'Event added.');
         } catch (err: any) {
-            Swal.fire('Could not save', err?.message || 'Unknown error', 'error');
+            notifyError(err?.message, 'Could not add it to the calendar');
         } finally {
             setCoSaving(false);
         }
@@ -851,7 +829,7 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     // Admin Excel Holiday Import
     // ─────────────────────────────────────────────────────────────
     const ddmmyyyyToIso = (s: string) => {
-        const m = String(s || '').trim().match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+        const m = String(s || '').trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
         if (!m) return null;
         const dd = m[1].padStart(2, '0');
         const mm = m[2].padStart(2, '0');
@@ -876,10 +854,10 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
         const buf = await file.arrayBuffer();
         const wb = XLSX.read(buf, { type: 'array' });
         const sheetName = wb.SheetNames?.[0];
-        if (!sheetName) return [];
+        if (!sheetName) return { rows: [], unread: [] };
         const ws = wb.Sheets[sheetName];
         const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' }) as any[][];
-        if (!Array.isArray(matrix) || matrix.length === 0) return [];
+        if (!Array.isArray(matrix) || matrix.length === 0) return { rows: [], unread: [] };
 
         let headerRow = 0;
         let dateIdx = 0;
@@ -898,50 +876,44 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
             }
         }
 
+        const unread: string[] = [];
         const rows: { date: string; name: string; description: string; is_holiday: boolean }[] = [];
         for (let r = headerRow + 1; r < matrix.length; r++) {
             const row = matrix[r] || [];
             const dateIso = excelCellToIso(row[dateIdx]);
             const name = String(row[eventIdx] || '').trim();
-            if (!dateIso || !name) continue;
+            if (!name) continue;
+            if (!dateIso) {
+                unread.push(name);
+                continue;
+            }
             rows.push({ date: dateIso, name, description: '', is_holiday: true });
         }
-        return rows;
+        return { rows, unread };
     };
 
-    const importHolidaysFromExcel = async () => {
-        if (!isAdmin || !importFile) return;
+    const importHolidaysFromExcel = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!importFile) return;
         setImportBusy(true);
         try {
-            const rows = await extractHolidayRowsFromWorkbook(importFile);
-            if (rows.length === 0) {
-                Swal.fire('No rows found', 'Could not parse Date/Event rows. Ensure format has Date and Event columns.', 'warning');
+            const { rows, unread } = await extractHolidayRowsFromWorkbook(importFile);
+            if (!rows.length) {
+                notifyError('The first sheet needs a Date column and a Holiday column, with dates like 26-01-2027.', 'No holidays found in this file');
                 return;
             }
-            const res = await authFetch(`${API_BASE_URL}/app/calendar-events/bulk_import_holidays/`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ holidays: rows }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data?.detail || 'Import failed');
-
-            setCompanyEvents((prev) => {
-                const merged = [...prev];
-                for (const it of data?.results || []) {
-                    const existing = merged.find((x: any) => x.id === it.id);
-                    if (!existing) merged.push(it);
-                }
-                return merged.sort((a: any, b: any) => String(a.date || '').localeCompare(String(b.date || '')));
-            });
+            const data = await apiRequest('/app/calendar-events/bulk-import/', { method: 'POST', body: { rows } });
+            const added: CompanyCalEvent[] = data.results || [];
+            const ids = new Set(added.map((x) => x.id));
+            setCompanyEvents((prev) => [...prev.filter((x) => !ids.has(x.id)), ...added].sort((a, b) => a.date.localeCompare(b.date)));
             setImportFile(null);
-            Swal.fire({
-                icon: 'success',
-                title: 'Imported',
-                text: `Created ${data.created || 0}, updated ${data.updated || 0}, skipped ${data.skipped || 0}.`,
-            });
+            setImportOpen(false);
+            const counts = [[data.created, 'added'], [data.updated, 'updated'], [data.skipped, 'already on the calendar']].filter(([n]) => n).map(([n, what]) => `${n} ${what}`).join(', ');
+            const missed = unread.length + data.invalid;
+            if (missed) notifyError(`${counts ? `${counts}. ` : ''}${missed} could not be read${unread.length ? `: ${unread.slice(0, 5).join(', ')}` : ''}. Check the dates and import the file again. Holidays already added are not repeated.`, 'Some holidays were not added');
+            else notifySuccess(data.created || data.updated ? `Holidays imported: ${counts}.` : 'Nothing new. Every holiday in this file is already on the calendar.');
         } catch (err: any) {
-            Swal.fire('Import failed', err?.message || 'Unknown error', 'error');
+            notifyError(err?.message, 'Could not import the holidays');
         } finally {
             setImportBusy(false);
         }
@@ -950,66 +922,48 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     // ─────────────────────────────────────────────────────────────
     // Event Click / Delete Handlers
     // ─────────────────────────────────────────────────────────────
-    const onEventClick = useCallback(
-        async (clickInfo: any) => {
-            const ev = clickInfo.event;
-            const ext = ev.extendedProps || {};
-            const src = ext.source as 'company' | 'microsoft';
-            const title = ev.title || 'Event';
-            const desc = ext.description as string;
-            const teamsLink = ext.teamsMeetingLink as string;
-            const webLink = ext.webLink as string;
-            const msEventId = ext.msEventId as string;
-            const companyEventId = ext.companyEventId as number | undefined;
+    const onEventClick = useCallback(({ event, jsEvent }: any) => {
+        jsEvent?.preventDefault();
+        const x = event.extendedProps || {};
+        const time = (d: Date) => d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+        const day = event.start ? formatDate(event.start.toLocaleDateString('en-CA')) : '';
+        setOpened({
+            source: x.source,
+            title: event.title || 'Event',
+            when: event.allDay || !event.start ? `${day}, all day` : `${day}, ${time(event.start)}${event.end ? ` to ${time(event.end)}` : ''}`,
+            description: x.description || '',
+            location: x.location || '',
+            teamsLink: safeUrl(x.teamsMeetingLink),
+            webLink: safeUrl(x.webLink),
+            msEventId: x.msEventId,
+            companyEventId: x.companyEventId,
+        });
+    }, []);
 
-            const canDeleteMs = Boolean(src === 'microsoft' && msToken && msEventId);
-            const canDeleteCompany = Boolean(src === 'company' && isAdmin && companyEventId != null);
-            const canDelete = canDeleteMs || canDeleteCompany;
+    const canDelete = Boolean(opened && (opened.source === 'microsoft' ? msToken && opened.msEventId : isAdmin && opened.companyEventId != null));
 
-            let htmlContent = `<div class="text-left text-sm space-y-2 mt-2">`;
-            if (desc) htmlContent += `<p class="text-gray-700 dark:text-gray-300">${desc}</p>`;
-            if (ext.location) htmlContent += `<p class="text-xs text-gray-500">📍 ${ext.location}</p>`;
-            if (teamsLink) {
-                htmlContent += `<p class="pt-2"><a href="${teamsLink}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary inline-flex items-center gap-2">Join Microsoft Teams</a></p>`;
+    const deleteOpened = async () => {
+        if (!opened) return;
+        const target = opened;
+        const fromOutlook = target.source === 'microsoft';
+        setOpened(null);
+        if (!(await confirmDanger(`Delete ${target.title}?`, fromOutlook ? 'It will be removed from your Outlook calendar.' : 'It will be removed from the calendar for everyone in your company.'))) return;
+        setDeleting(true);
+        try {
+            if (fromOutlook) {
+                await deleteMicrosoftEvent(msToken!, target.msEventId!);
+                setRefreshTick((t) => t + 1);
+            } else {
+                await apiRequest(`/app/calendar-events/${target.companyEventId}/`, { method: 'DELETE' });
+                setCompanyEvents((prev) => prev.filter((e) => e.id !== target.companyEventId));
             }
-            if (webLink) {
-                htmlContent += `<p class="pt-1"><a href="${webLink}" target="_blank" rel="noopener noreferrer" class="text-xs text-brand-600 dark:text-brand-400 hover:underline">View in Outlook on the web →</a></p>`;
-            }
-            htmlContent += `</div>`;
-
-            const confirm = await Swal.fire({
-                title,
-                html: htmlContent,
-                icon: 'info',
-                showCancelButton: canDelete,
-                confirmButtonText: canDelete ? 'Delete Event' : 'Close',
-                confirmButtonColor: canDelete ? '#e7515a' : '#4361ee',
-                cancelButtonText: 'Cancel',
-            });
-
-            if (!confirm.isConfirmed || !canDelete) return;
-
-            Swal.fire({ title: 'Deleting…', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-            try {
-                if (src === 'microsoft' && msEventId && msToken) {
-                    await deleteMicrosoftEvent(msToken, msEventId);
-                    setRefreshTick((t) => t + 1);
-                } else if (companyEventId != null) {
-                    const res = await authFetch(`${API_BASE_URL}/app/calendar-events/${companyEventId}/`, {
-                        method: 'DELETE',
-                    });
-                    if (!res.ok) throw new Error('Could not delete company event');
-                    setCompanyEvents((prev) => prev.filter((e) => e.id !== companyEventId));
-                }
-                Swal.close();
-                Swal.fire({ icon: 'success', title: 'Removed', timer: 1400, showConfirmButton: false });
-            } catch (err: any) {
-                Swal.close();
-                Swal.fire('Could not delete', err?.message || 'Unknown error', 'error');
-            }
-        },
-        [msToken, isAdmin]
-    );
+            notifySuccess('Event deleted.');
+        } catch (err: any) {
+            notifyError(err?.message, 'Could not delete the event');
+        } finally {
+            setDeleting(false);
+        }
+    };
 
     // ─────────────────────────────────────────────────────────────
     // Combine Events for Display
@@ -1048,165 +1002,68 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     // ─────────────────────────────────────────────────────────────
     // Calendar Panel Header & Legend
     // ─────────────────────────────────────────────────────────────
-    const panelInner = (
+    const guests = useMemo(() => {
+        const q = guestSearch.trim().toLowerCase();
+        return companyGuests.filter((g) => !q || `${g.first_name || ''} ${g.last_name || ''} ${g.email}`.toLowerCase().includes(q));
+    }, [companyGuests, guestSearch]);
+    const toggleGuest = (id: number) => setSelectedGuestIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+    const calendar = (
         <>
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-4">
-                <div className="flex flex-wrap items-center gap-4 text-sm">
-                    <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-[#e7515a]" />
-                        <span>Company holiday</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-[#00ab55]" />
-                        <span>Company event</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-sm bg-[#2196f3]" />
-                        <span>Your Outlook Calendar</span>
-                    </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                    {userEmail && (
-                        <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[220px]" title={userEmail}>
-                            Signed in as <strong className="text-gray-700 dark:text-gray-300">{userEmail}</strong>
-                        </span>
-                    )}
-
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <ul className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-slate-600">
+                    {[['Company holiday', 'bg-rose-600'], ['Company event', 'bg-emerald-700'], ['Your Outlook calendar', 'bg-brand']].map(([label, dot]) => (
+                        <li key={label} className="flex items-center gap-2">
+                            <span className={`h-2.5 w-2.5 rounded-[3px] ${dot}`} />
+                            {label}
+                        </li>
+                    ))}
+                </ul>
+                <div className="flex flex-wrap items-center gap-2.5">
                     {msToken ? (
                         <>
-                            <button type="button" className="btn btn-primary btn-sm flex items-center gap-1.5" onClick={() => openAddModal()}>
-                                <IconMicrosoft size={16} />
-                                <span>Add Outlook event</span>
-                            </button>
-                            <button type="button" className="btn btn-outline-danger btn-sm" onClick={handleDisconnectMicrosoft}>
+                            <Button variant="secondary" onClick={handleDisconnectMicrosoft}>
                                 Disconnect Outlook
-                            </button>
+                            </Button>
+                            <Button variant="outline" onClick={() => openAddModal()}>
+                                <IconMicrosoft size={16} />
+                                Add Outlook event
+                            </Button>
                         </>
                     ) : (
-                        <button
-                            type="button"
-                            className="btn btn-outline-primary btn-sm flex items-center gap-2"
-                            onClick={handleConnectMicrosoft}
-                        >
+                        <Button variant="secondary" onClick={handleConnectMicrosoft}>
                             <IconMicrosoft size={16} />
-                            <span>Connect Outlook Calendar</span>
-                        </button>
+                            Connect Outlook calendar
+                        </Button>
                     )}
                 </div>
             </div>
 
-            {!msToken && (
-                <div className="mb-4 rounded-lg bg-brand-500/10 border border-brand-500/30 px-4 py-3 text-sm text-brand-900 dark:text-brand-200/90 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <IconMicrosoft size={28} />
-                        <div>
-                            <p className="font-semibold">Connect your Microsoft Outlook Calendar</p>
-                            <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
-                                View your schedule, schedule Teams meetings, and keep company holidays in sync with your Outlook calendar.
-                            </p>
-                        </div>
-                    </div>
-                    <button type="button" className="btn btn-sm btn-primary shrink-0" onClick={handleConnectMicrosoft}>
-                        Connect Now
-                    </button>
-                </div>
-            )}
-
             {msError && (
-                <div className="mb-4 rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-2 text-sm text-red-700 dark:text-red-300">
-                    {msError}
+                <div className="mb-4">
+                    <Notice title="Outlook events are not showing" tone="danger">
+                        {msError}
+                    </Notice>
                 </div>
             )}
 
-            {/* Admin Controls */}
-            {isAdmin && !embedded && (
-                <div className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.06] dark:bg-primary/10 px-4 py-3 sm:px-5">
-                    <h3 className="text-sm font-bold text-gray-800 dark:text-white mb-1">Company Calendar Management (Admin)</h3>
-                    <p className="text-xs text-gray-600 dark:text-gray-400 mb-3">
-                        Add official company holidays (red) or organizational events (green). Company holidays automatically sync to employee Outlook calendars.
-                    </p>
-                    <form onSubmit={submitCompanyCalendarEntry} className="space-y-3">
-                        <div className="flex flex-col sm:flex-row flex-wrap gap-3 items-end">
-                            <div className="flex-1 min-w-[160px]">
-                                <label className="block text-xs font-medium mb-1 text-gray-700 dark:text-gray-300">Event Title</label>
-                                <input
-                                    className="form-input py-1.5 text-sm"
-                                    value={coName}
-                                    onChange={(e) => setCoName(e.target.value)}
-                                    placeholder="e.g. Diwali, Independence Day, Annual Townhall"
-                                    required
-                                />
-                            </div>
-                            <div className="w-full sm:w-40">
-                                <label className="block text-xs font-medium mb-1 text-gray-700 dark:text-gray-300">Date</label>
-                                <input
-                                    type="date"
-                                    className="form-input py-1.5 text-sm"
-                                    value={coDate}
-                                    onChange={(e) => setCoDate(e.target.value)}
-                                    required
-                                />
-                            </div>
-                            <div className="flex items-center gap-2 pb-2">
-                                <input
-                                    type="checkbox"
-                                    id="coHolidayCheck"
-                                    className="form-checkbox text-primary"
-                                    checked={coIsHoliday}
-                                    onChange={(e) => setCoIsHoliday(e.target.checked)}
-                                />
-                                <label htmlFor="coHolidayCheck" className="text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
-                                    Official Holiday (Day off)
-                                </label>
-                            </div>
-                            <button type="submit" disabled={coSaving} className="btn btn-primary btn-sm">
-                                {coSaving ? 'Saving…' : 'Add Event'}
-                            </button>
-                        </div>
-                    </form>
-
-                    {/* Bulk Excel Upload */}
-                    <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3">
-                        <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">Bulk Import Holidays (Excel):</span>
-                        <input
-                            type="file"
-                            accept=".xlsx,.xls"
-                            className="text-xs file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:bg-primary file:text-white"
-                            onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-                        />
-                        <button
-                            type="button"
-                            disabled={!importFile || importBusy}
-                            onClick={importHolidaysFromExcel}
-                            className="btn btn-outline-primary btn-sm py-1 text-xs"
-                        >
-                            {importBusy ? 'Importing…' : 'Upload Sheet'}
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* Calendar View */}
-            <div className="calendar-wrapper">
+            <div className="calendar-wrapper" aria-busy={loadingCompany || loadingMs || deleting}>
                 <FullCalendar
                     plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
                     initialView="dayGridMonth"
-                    headerToolbar={{
-                        left: 'prev,next today',
-                        center: 'title',
-                        right: embedded ? 'dayGridMonth,timeGridDay' : 'dayGridMonth,timeGridWeek,timeGridDay',
-                    }}
-                    height={embedded ? 480 : undefined}
-                    editable={false}
-                    selectable={true}
-                    selectMirror={true}
-                    dayMaxEvents={true}
-                    weekends={true}
+                    headerToolbar={{ left: 'prev,next today', center: 'title', right: embedded ? 'dayGridMonth,timeGridDay' : 'dayGridMonth,timeGridWeek,timeGridDay' }}
+                    buttonText={{ today: 'Today', month: 'Month', week: 'Week', day: 'Day' }}
+                    height={embedded ? 480 : 'auto'}
+                    selectable={Boolean(msToken || isAdmin)}
+                    selectMirror
+                    longPressDelay={250}
+                    dayMaxEvents
                     events={combinedEvents}
                     datesSet={(arg) => setVisibleRange({ start: arg.start, end: arg.end })}
                     select={(info) => {
-                        if (msToken) openAddModal(info.startStr.slice(0, 10));
+                        const day = info.startStr.slice(0, 10);
+                        if (msToken) openAddModal(day);
+                        else if (isAdmin) openCompanyForm(day);
                     }}
                     eventClick={onEventClick}
                 />
@@ -1215,189 +1072,176 @@ export const CompanyMicrosoftCalendar = ({ variant = 'page' }: CompanyCalendarPr
     );
 
     return (
-        <div className={embedded ? '' : 'p-6'}>
-            <div className={embedded ? 'p-0 shadow-none border-0 bg-transparent' : 'panel'}>{panelInner}</div>
-
-            {/* Modal: Add Microsoft Outlook Event */}
-            {addOpen && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-4">
-                    {/* Never taller than the screen: the header and buttons stay put, the fields scroll */}
-                    <div className="relative flex max-h-full w-full max-w-lg flex-col rounded-xl bg-white shadow-2xl dark:bg-[#121e32]">
-                        <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-4 dark:border-gray-700 sm:px-6">
-                            <div className="flex items-center gap-2">
-                                <IconMicrosoft size={22} />
-                                <h3 className="text-lg font-bold text-gray-800 dark:text-white">Add Outlook Event</h3>
-                            </div>
-                            <button
-                                type="button"
-                                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                                onClick={() => setAddOpen(false)}
-                            >
-                                ✕
-                            </button>
-                        </div>
-
-                        <form onSubmit={submitOutlookEvent} className="flex min-h-0 flex-1 flex-col">
-                            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                                    Event Title *
-                                </label>
-                                <input
-                                    className="form-input text-sm"
-                                    value={eventTitle}
-                                    onChange={(e) => setEventTitle(e.target.value)}
-                                    placeholder="e.g. Sprint Planning, Client Sync"
-                                    required
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Date</label>
-                                    <input
-                                        type="date"
-                                        className="form-input text-sm"
-                                        value={eventDate}
-                                        onChange={(e) => setEventDate(e.target.value)}
-                                        required
-                                    />
-                                </div>
-                                <div className="flex items-center gap-2 sm:pt-6">
-                                    <input
-                                        type="checkbox"
-                                        id="allDayCheck"
-                                        className="form-checkbox text-primary"
-                                        checked={eventAllDay}
-                                        onChange={(e) => setEventAllDay(e.target.checked)}
-                                    />
-                                    <label htmlFor="allDayCheck" className="text-xs font-medium text-gray-700 dark:text-gray-300 cursor-pointer">
-                                        All day event
-                                    </label>
-                                </div>
-                            </div>
-
-                            {!eventAllDay && (
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Start Time</label>
-                                        <input
-                                            type="time"
-                                            className="form-input text-sm"
-                                            value={eventStart}
-                                            onChange={(e) => setEventStart(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">End Time</label>
-                                        <input
-                                            type="time"
-                                            className="form-input text-sm"
-                                            value={eventEnd}
-                                            onChange={(e) => setEventEnd(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Location</label>
-                                <input
-                                    className="form-input text-sm"
-                                    value={eventLocation}
-                                    onChange={(e) => setEventLocation(e.target.value)}
-                                    placeholder="e.g. Conference Room 1 / Online"
-                                />
-                            </div>
-
-                            {!eventAllDay && (
-                                <div className="rounded-lg bg-brand-50 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-900/50 p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <IconVideo className="w-5 h-5 text-brand-600 dark:text-brand-400" />
-                                        <div>
-                                            <p className="text-xs font-bold text-gray-800 dark:text-white">Microsoft Teams Meeting</p>
-                                            <p className="text-[11px] text-gray-500 dark:text-gray-400">Generate an online Teams meeting link</p>
-                                        </div>
-                                    </div>
-                                    <input
-                                        type="checkbox"
-                                        className="form-checkbox text-brand-600 h-5 w-5"
-                                        checked={eventWithTeams}
-                                        onChange={(e) => setEventWithTeams(e.target.checked)}
-                                    />
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                                    Company Colleagues (Attendees)
-                                </label>
-                                {loadingGuests ? (
-                                    <p className="text-xs text-gray-400">Loading directory…</p>
-                                ) : (
-                                    <select
-                                        multiple
-                                        className="form-multiselect text-xs h-24"
-                                        value={selectedGuestIds.map(String)}
-                                        onChange={(e) => {
-                                            const ids = Array.from(e.target.selectedOptions, (o) => Number(o.value));
-                                            setSelectedGuestIds(ids);
-                                        }}
-                                    >
-                                        {companyGuests.map((g) => (
-                                            <option key={g.id} value={g.id}>
-                                                {g.first_name || ''} {g.last_name || ''} ({g.email})
-                                            </option>
-                                        ))}
-                                    </select>
-                                )}
-                                <p className="text-[11px] text-gray-400 mt-1">Hold Ctrl (Cmd) to select multiple colleagues.</p>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">External Guests</label>
-                                <input
-                                    className="form-input text-sm"
-                                    value={externalEmails}
-                                    onChange={(e) => setExternalEmails(e.target.value)}
-                                    placeholder="client@partner.com, consultant@corp.com"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Description / Agenda</label>
-                                <textarea
-                                    className="form-textarea text-sm"
-                                    rows={3}
-                                    value={eventDesc}
-                                    onChange={(e) => setEventDesc(e.target.value)}
-                                    placeholder="Meeting agenda or notes..."
-                                />
-                            </div>
-
-                            </div>
-
-                            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-200 px-5 py-3 dark:border-gray-700 sm:px-6">
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-danger btn-sm"
-                                    onClick={() => setAddOpen(false)}
-                                    disabled={saveBusy}
-                                >
-                                    Cancel
-                                </button>
-                                <button type="submit" className="btn btn-primary btn-sm flex items-center gap-1.5" disabled={saveBusy}>
-                                    <IconMicrosoft size={16} />
-                                    <span>{saveBusy ? 'Saving to Outlook…' : 'Save to Outlook'}</span>
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+        <>
+            {embedded ? (
+                calendar
+            ) : (
+                <AdminPage
+                    description="Company holidays and events, with your own Outlook calendar."
+                    actions={
+                        isAdmin && (
+                            <>
+                                <Button variant="secondary" onClick={() => setImportOpen(true)}>
+                                    Import holidays
+                                </Button>
+                                <Button onClick={() => openCompanyForm()}>Add holiday or event</Button>
+                            </>
+                        )
+                    }
+                >
+                    <section className={`${MASTER_CARD} p-4 sm:p-6`}>{calendar}</section>
+                </AdminPage>
             )}
-        </div>
+
+            <MasterModal open={!!opened} onClose={() => setOpened(null)} title={opened?.title || ''} icon={<IconCalendar />} size="md" dismissible>
+                <ModalBody>
+                    {opened && (
+                        <>
+                            <DetailGrid
+                                items={[
+                                    ['When', opened.when],
+                                    ['Calendar', opened.source === 'microsoft' ? 'Your Outlook calendar' : 'Company calendar'],
+                                    ...(opened.location ? ([['Location', opened.location]] as [string, string][]) : []),
+                                ]}
+                            />
+                            {opened.description && <p className="mt-5 whitespace-pre-line break-words text-sm leading-relaxed text-slate-700">{opened.description}</p>}
+                        </>
+                    )}
+                </ModalBody>
+                <ModalFooter
+                    start={
+                        canDelete && (
+                            <Button variant="danger" onClick={deleteOpened}>
+                                Delete event
+                            </Button>
+                        )
+                    }
+                >
+                    {opened?.webLink && (
+                        <a href={opened.webLink} target="_blank" rel="noopener noreferrer" className={masterButton('secondary')}>
+                            Open in Outlook
+                        </a>
+                    )}
+                    {opened?.teamsLink ? (
+                        <a href={opened.teamsLink} target="_blank" rel="noopener noreferrer" className={masterButton('primary')}>
+                            Join Teams meeting
+                        </a>
+                    ) : (
+                        <Button variant="secondary" onClick={() => setOpened(null)}>
+                            Close
+                        </Button>
+                    )}
+                </ModalFooter>
+            </MasterModal>
+
+            <MasterModal open={addingCompany} onClose={() => setAddingCompany(false)} title="Add to the company calendar" description="Everyone in your company will see it." icon={<IconCalendar />} size="md">
+                <form onSubmit={submitCompanyCalendarEntry}>
+                    <ModalBody>
+                        <FormGrid>
+                            <FormField label="Name" htmlFor="co-name" required wide>
+                                <input id="co-name" className="form-input" value={coName} maxLength={100} onChange={(e) => setCoName(e.target.value)} required pattern=".*\S.*" title="Enter a name" />
+                            </FormField>
+                            <FormField label="Date" htmlFor="co-date" required wide>
+                                <input id="co-date" type="date" className="form-input" value={coDate} onChange={(e) => setCoDate(e.target.value)} required />
+                            </FormField>
+                            <FormField label="Description" htmlFor="co-desc" wide>
+                                <textarea id="co-desc" className="form-textarea" rows={3} value={coDesc} onChange={(e) => setCoDesc(e.target.value)} />
+                            </FormField>
+                            <div className="sm:col-span-2">
+                                <ToggleRow title="This is a day off" text="Holidays are not counted as absence." checked={coIsHoliday} onChange={setCoIsHoliday} />
+                            </div>
+                        </FormGrid>
+                    </ModalBody>
+                    <ModalFooter>
+                        <Button variant="secondary" onClick={() => setAddingCompany(false)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" loading={coSaving}>
+                            {coIsHoliday ? 'Add holiday' : 'Add event'}
+                        </Button>
+                    </ModalFooter>
+                </form>
+            </MasterModal>
+
+            <MasterModal open={importOpen} onClose={() => setImportOpen(false)} title="Import holidays" description="Add a whole year of holidays from an Excel file." icon={<IconCalendar />} size="md">
+                <form onSubmit={importHolidaysFromExcel}>
+                    <ModalBody>
+                        <p className="mb-4 text-sm text-slate-600">The first sheet needs a Date column and a Holiday column. Write dates like 26-01-2027.</p>
+                        <FilePicker id="holiday-file" accept=".xlsx,.xls" file={importFile} onPick={setImportFile} hint="Excel file" />
+                    </ModalBody>
+                    <ModalFooter>
+                        <Button variant="secondary" onClick={() => setImportOpen(false)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" loading={importBusy} disabled={!importFile}>
+                            Import holidays
+                        </Button>
+                    </ModalFooter>
+                </form>
+            </MasterModal>
+
+            <MasterModal open={addOpen} onClose={() => setAddOpen(false)} title="Add Outlook event" description="It is saved in your own Outlook calendar, and guests get an invitation." icon={<IconCalendar />}>
+                <form onSubmit={submitOutlookEvent}>
+                    <ModalBody>
+                        <FormGrid>
+                            <FormField label="Title" htmlFor="ev-title" required wide>
+                                <input id="ev-title" className="form-input" value={eventTitle} onChange={(e) => setEventTitle(e.target.value)} required />
+                            </FormField>
+                            <FormField label="Date" htmlFor="ev-date" required wide={eventAllDay}>
+                                <input id="ev-date" type="date" className="form-input" value={eventDate} onChange={(e) => setEventDate(e.target.value)} required />
+                            </FormField>
+                            {!eventAllDay && (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <FormField label="Starts" htmlFor="ev-start" required>
+                                        <input id="ev-start" type="time" className="form-input" value={eventStart} onChange={(e) => setEventStart(e.target.value)} required />
+                                    </FormField>
+                                    <FormField label="Ends" htmlFor="ev-end" required>
+                                        <input id="ev-end" type="time" className="form-input" value={eventEnd} onChange={(e) => setEventEnd(e.target.value)} required />
+                                    </FormField>
+                                </div>
+                            )}
+                            <ToggleRow title="All day" text="No start or end time." checked={eventAllDay} onChange={setEventAllDay} />
+                            <ToggleRow title="Teams meeting" text="Adds a link to join online." checked={eventWithTeams && !eventAllDay} disabled={eventAllDay} onChange={setEventWithTeams} />
+                            <FormField label="Location" htmlFor="ev-place" wide>
+                                <input id="ev-place" className="form-input" value={eventLocation} onChange={(e) => setEventLocation(e.target.value)} />
+                            </FormField>
+                            <div className="sm:col-span-2" role="group" aria-label="Colleagues">
+                                <p className="mb-1.5 text-[13px] font-semibold text-slate-700">Colleagues{selectedGuestIds.length > 0 && ` (${selectedGuestIds.length} chosen)`}</p>
+                                <SearchInput value={guestSearch} onChange={setGuestSearch} placeholder="Name or email" />
+                                <ul className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-slate-200">
+                                    {guests.map((g) => (
+                                        <li key={g.id}>
+                                            <label className="mb-0 flex min-h-[44px] cursor-pointer items-center gap-3 px-3.5 py-1.5 hover:bg-slate-50">
+                                                <input type="checkbox" className="form-checkbox" checked={selectedGuestIds.includes(g.id)} onChange={() => toggleGuest(g.id)} />
+                                                <span className="min-w-0">
+                                                    <span className="block truncate text-sm font-semibold text-slate-800">{`${g.first_name || ''} ${g.last_name || ''}`.trim() || g.email}</span>
+                                                    <span className="block truncate text-xs font-normal text-slate-500">{g.email}</span>
+                                                </span>
+                                            </label>
+                                        </li>
+                                    ))}
+                                    {!guests.length && <li className="px-3.5 py-4 text-center text-[13px] text-slate-500">{loadingGuests ? 'Loading colleagues…' : 'No colleague matches this search.'}</li>}
+                                </ul>
+                            </div>
+                            <FormField label="Other guests" htmlFor="ev-ext" hint="Separate email addresses with commas." wide>
+                                <input id="ev-ext" className="form-input" value={externalEmails} onChange={(e) => setExternalEmails(e.target.value)} />
+                            </FormField>
+                            <FormField label="Description" htmlFor="ev-desc" wide>
+                                <textarea id="ev-desc" className="form-textarea" rows={3} value={eventDesc} onChange={(e) => setEventDesc(e.target.value)} />
+                            </FormField>
+                        </FormGrid>
+                    </ModalBody>
+                    <ModalFooter>
+                        <Button variant="secondary" onClick={() => setAddOpen(false)} disabled={saveBusy}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" loading={saveBusy}>
+                            Add event
+                        </Button>
+                    </ModalFooter>
+                </form>
+            </MasterModal>
+        </>
     );
 };
 

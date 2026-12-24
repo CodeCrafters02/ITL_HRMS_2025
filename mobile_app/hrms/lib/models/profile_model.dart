@@ -135,7 +135,8 @@ class EmployeeProfile {
 
 class HierarchyEmployee {
   String get statusBucket => teamsStatusBucket(teamsStatus, status);
-  String get statusLabel => teamsStatusLabel(teamsStatus, status);
+  String get statusLabel => teamsDisplayLabel(teamsStatus, status, presence);
+  final TeamsPresenceInfo presence;
 
   final int? id;
   final String name;
@@ -150,6 +151,7 @@ class HierarchyEmployee {
     this.id,
     this.status,
     this.teamsStatus,
+    this.presence = const TeamsPresenceInfo(),
     required this.name,
     required this.level,
     required this.designation,
@@ -167,6 +169,7 @@ class HierarchyEmployee {
       photo: json['photo']?.toString(),
       status: json['status']?.toString(),
       teamsStatus: json['teams_status']?.toString(),
+      presence: TeamsPresenceInfo.fromJson(json),
       reportees: json['reportees'] != null
           ? (json['reportees'] as List)
               .map((item) => HierarchyEmployee.fromJson(item))
@@ -239,6 +242,7 @@ class OrganizationNode {
   final String? photo;
   final String? status;
   final String? teamsStatus;
+  final TeamsPresenceInfo presence;
   final String? employeeId;
   final String? department;
   final String? email;
@@ -252,6 +256,7 @@ class OrganizationNode {
     this.photo,
     this.status,
     this.teamsStatus,
+    this.presence = const TeamsPresenceInfo(),
     this.employeeId,
     this.department,
     this.email,
@@ -267,6 +272,7 @@ class OrganizationNode {
       photo: json['photo']?.toString(),
       status: json['status']?.toString(),
       teamsStatus: json['teams_status']?.toString(),
+      presence: TeamsPresenceInfo.fromJson(json),
       employeeId: json['employee_id']?.toString(),
       department: json['department']?.toString(),
       email: json['email']?.toString(),
@@ -284,7 +290,35 @@ class OrganizationNode {
   bool get isAway => _bucket == 'away';
   bool get isDnd => _bucket == 'dnd';
   bool get isOffline => _bucket == 'offline';
-  String get statusLabel => teamsStatusLabel(teamsStatus, status);
+  String get statusLabel => teamsDisplayLabel(teamsStatus, status, presence);
+}
+
+/// Teams label and Out of office info sent by the backend (top-level fields or nested under `teams_presence`).
+class TeamsPresenceInfo {
+  final String? label;
+  final String? key;
+  final bool outOfOffice;
+  final String oooMessage;
+
+  const TeamsPresenceInfo({this.label, this.key, this.outOfOffice = false, this.oooMessage = ''});
+
+  factory TeamsPresenceInfo.fromJson(Map<String, dynamic> json) {
+    final nested = json['teams_presence'];
+    final src = nested is Map ? Map<String, dynamic>.from(nested) : json;
+    final label = src['teams_label']?.toString();
+    return TeamsPresenceInfo(
+      label: (label == null || label.isEmpty) ? null : label,
+      key: src['teams_key']?.toString(),
+      outOfOffice: src['out_of_office'] == true,
+      oooMessage: src['ooo_message']?.toString() ?? '',
+    );
+  }
+}
+
+/// "In a meeting", "Busy", "Do not disturb"... plus " · Out of office" when it is set.
+String teamsDisplayLabel(String? teams, String? fallback, TeamsPresenceInfo p) {
+  final base = p.label ?? teamsStatusLabel(teams, fallback);
+  return p.outOfOffice && base != 'Out of office' ? '$base · Out of office' : base;
 }
 
 String teamsStatusLabel(String? teams, String? fallback) {
@@ -309,6 +343,8 @@ String teamsStatusLabel(String? teams, String? fallback) {
       return 'Online';
     case 'away':
       return 'Away';
+    case 'busy':
+      return 'Busy';
     case 'dnd':
       return 'Do Not Disturb';
     default:
@@ -332,6 +368,7 @@ String teamsStatusBucket(String? teams, String? fallback) {
     case 'Offline':
       return 'offline';
   }
+  if (fallback == 'busy') return 'dnd'; // busy and do-not-disturb share the red colour
   return fallback ?? 'offline';
 }
 

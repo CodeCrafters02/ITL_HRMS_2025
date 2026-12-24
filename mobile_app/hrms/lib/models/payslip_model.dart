@@ -63,7 +63,7 @@ class Payslip {
       'November',
       'December'
     ];
-    return months[month];
+    return month >= 1 && month <= 12 ? months[month] : 'Month $month';
   }
 
   /// Get short month name
@@ -83,7 +83,7 @@ class Payslip {
       'Nov',
       'Dec'
     ];
-    return months[month];
+    return month >= 1 && month <= 12 ? months[month] : '$month';
   }
 
   /// Get formatted period string

@@ -1,224 +1,69 @@
-import { useEffect, useState, Fragment } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
+import { useState } from 'react';
 import IconPencil from '../../components/Icon/IconPencil';
-import IconX from '../../components/Icon/IconX';
+import IconTrashLines from '../../components/Icon/IconTrashLines';
 import IconUserPlus from '../../components/Icon/IconUserPlus';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import PageHeader from '../../components/Common/PageHeader';
+import { AdminPage, apiRequest, Badge, Column, formatDate, FormField, FormModal, IconButton, Identity, notifyError, notifySuccess, ServerTable, Tone, useCrud, usePage, useServerTable } from '../../components/Master';
 
-import Modal from '../../components/Common/Modal';
-import Button, { IconButton } from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/app/recruitment/`;
-
-type RecruitmentRecord = {
-    id: number;
-    reference_id?: string;
-    name: string;
-    email: string;
-    job_title: string;
-    salary?: string | number | null;
-    status: 'waiting' | 'selected' | 'rejected';
-    application_date?: string | null;
-    interview_date?: string | null;
-    appointment_date?: string | null;
-    guardian_name?: string | null;
-};
+type Status = 'waiting' | 'selected' | 'rejected';
+type Candidate = { id: number; reference_id?: string; name: string; email: string; job_title: string; status: Status; interview_date?: string | null };
+const ENDPOINT = '/app/recruitment/';
+const STATUS: Record<Status, [string, Tone]> = { waiting: ['Waiting', 'warning'], selected: ['Selected', 'success'], rejected: ['Rejected', 'danger'] };
 
 const AdminRecruitment = () => {
-    const dispatch = useDispatch();
-    const [rows, setRows] = useState<RecruitmentRecord[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [search, setSearch] = useState('');
+    usePage('Recruitment');
+    const table = useServerTable<Candidate>({ endpoint: ENDPOINT });
+    const { remove } = useCrud<Candidate, object>({ endpoint: ENDPOINT, blank: {}, toForm: () => ({}), noun: 'candidate', onSaved: table.reload });
+    const [editing, setEditing] = useState<Candidate | null>(null);
+    const [status, setStatus] = useState<Status>('waiting');
+    const [saving, setSaving] = useState(false);
 
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    const [isEditOpen, setIsEditOpen] = useState(false);
-    const [editId, setEditId] = useState<number | null>(null);
-    const [editStatus, setEditStatus] = useState<'waiting' | 'selected' | 'rejected'>('waiting');
-
-    useEffect(() => {
-        dispatch(setPageTitle('Recruitment'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchRecruitments();
-        }, 400);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search, page, pageSize]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        return headers;
-    };
-
-    const fetchRecruitments = async () => {
-        setLoading(true);
+    const save = async () => {
+        if (!editing) return;
+        setSaving(true);
         try {
-            const url = new URL(API_URL);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('page_size', pageSize.toString());
-            if (search.trim()) url.searchParams.append('search', search.trim());
-
-            const res = await fetch(url.toString(), { headers: getHeaders() });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.results) {
-                    setRows(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(Math.max(1, Math.ceil(data.count / pageSize)));
-                } else {
-                    setRows(data);
-                    setTotalCount(Array.isArray(data) ? data.length : 0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (e) {
-            console.error('Error fetching recruitment', e);
+            await apiRequest(`${ENDPOINT}${editing.id}/`, { method: 'PATCH', body: { status } });
+            notifySuccess(`${editing.name} is now ${STATUS[status][0].toLowerCase()}`);
+            setEditing(null);
+            table.reload();
+        } catch (e: any) {
+            notifyError(e.message, 'Status was not saved');
         } finally {
-            setLoading(false);
+            setSaving(false);
         }
     };
 
-    const openEdit = (r: RecruitmentRecord) => {
-        setEditId(r.id);
-        setEditStatus(r.status);
-        setIsEditOpen(true);
-    };
-
-    const saveEdit = async () => {
-        if (!editId) return;
-        try {
-            const res = await fetch(`${API_URL}${editId}/`, {
-                method: 'PATCH',
-                headers: getHeaders(),
-                body: JSON.stringify({ status: editStatus }),
-            });
-            if (res.ok) {
-                Swal.fire({ title: 'Updated!', text: 'Recruitment updated successfully.', icon: 'success', customClass: { popup: 'sweet-alerts' } });
-                setIsEditOpen(false);
-                setEditId(null);
-                fetchRecruitments();
-            } else {
-                const err = await res.json().catch(() => null);
-                Swal.fire({ title: 'Error!', text: err ? JSON.stringify(err) : 'Failed to update recruitment.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch {
-            Swal.fire({ title: 'Error!', text: 'Failed to update recruitment.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        }
-    };
-
-    const handleDelete = async (r: RecruitmentRecord) => {
-        const result = await Swal.fire({
-            title: 'Are you sure?',
-            text: `Delete candidate "${r.name}"?`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Yes, delete!',
-            cancelButtonText: 'Cancel',
-            customClass: { popup: 'sweet-alerts' },
-            padding: '2em',
-        });
-        if (!result.isConfirmed) return;
-
-        try {
-            const res = await fetch(`${API_URL}${r.id}/`, { method: 'DELETE', headers: getHeaders() });
-            if (res.ok || res.status === 204) {
-                Swal.fire({ title: 'Deleted!', text: 'Recruitment has been deleted.', icon: 'success', customClass: { popup: 'sweet-alerts' } });
-                fetchRecruitments();
-            } else {
-                const err = await res.json().catch(() => null);
-                Swal.fire({ title: 'Error!', text: err ? JSON.stringify(err) : 'Failed to delete recruitment.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch {
-            Swal.fire({ title: 'Error!', text: 'Failed to delete recruitment.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        }
-    };
-
-    const columns: Column<RecruitmentRecord>[] = [
-        {
-            key: 'id',
-            title: '#',
-            width: '60px',
-            align: 'center',
-            render: (_val, _r, idx) => <span className="font-semibold text-gray-500">{(idx ?? 0) + 1}</span>,
-        },
-        {
-            key: 'reference_id',
-            title: 'Ref ID',
-            sortable: true,
-            render: (_val, r) => <span className="font-mono text-primary font-semibold">{r.reference_id || '-'}</span>,
-        },
-        {
-            key: 'name',
-            title: 'Candidate Name',
-            sortable: true,
-            render: (_val, r) => <span className="font-semibold text-gray-800 dark:text-white-light">{r.name}</span>,
-        },
-        {
-            key: 'email',
-            title: 'Email',
-            sortable: true,
-            render: (_val, r) => <span className="text-gray-500 dark:text-gray-400">{r.email}</span>,
-        },
-        {
-            key: 'job_title',
-            title: 'Job Title',
-            sortable: true,
-            render: (_val, r) => <span className="text-gray-600 dark:text-gray-300 font-medium">{r.job_title}</span>,
-        },
+    const columns: Column<Candidate>[] = [
+        { key: 'name', header: 'Candidate', sortKey: 'name', render: (c) => <Identity name={c.name} secondary={c.email} /> },
+        { key: 'job', header: 'Job title', sortKey: 'job_title', render: (c) => c.job_title },
+        { key: 'ref', header: 'Reference', sortKey: 'reference_id', hideBelow: 'lg', render: (c) => c.reference_id || 'None' },
+        { key: 'interview', header: 'Interview', sortKey: 'interview_date', render: (c) => formatDate(c.interview_date) || 'Not scheduled' },
         {
             key: 'status',
-            title: 'Status',
-            sortable: true,
-            align: 'center',
-            width: '120px',
-            render: (_val, r) => (
-                <span
-                    className={`badge ${
-                        r.status === 'selected'
-                            ? 'badge-outline-success text-success bg-success/10'
-                            : r.status === 'rejected'
-                              ? 'badge-outline-danger text-danger bg-danger/10'
-                              : 'badge-outline-warning text-warning bg-warning/10'
-                    }`}
-                >
-                    {r.status}
-                </span>
+            header: 'Status',
+            sortKey: 'status',
+            render: (c) => (
+                <Badge tone={STATUS[c.status]?.[1]} dot>
+                    {STATUS[c.status]?.[0] || c.status}
+                </Badge>
             ),
         },
         {
             key: 'actions',
-            title: 'Actions',
-            align: 'center',
-            width: '120px',
-            render: (_val, r) => (
-                <div className="flex items-center justify-center gap-2">
-                    <IconButton tone="primary"
-                        type="button"
-                        
-                        onClick={() => openEdit(r)}
-                        title="Edit Status"
+            header: 'Actions',
+            align: 'right',
+            render: (c) => (
+                <div className="flex justify-end">
+                    <IconButton
+                        label={`Change status of ${c.name}`}
+                        onClick={() => {
+                            setEditing(c);
+                            setStatus(c.status);
+                        }}
                     >
-                        <IconPencil className="w-4 h-4" />
+                        <IconPencil />
                     </IconButton>
-                    <IconButton tone="danger"
-                        type="button"
-                        
-                        onClick={() => handleDelete(r)}
-                        title="Delete"
-                    >
-                        <IconTrashLines className="w-4 h-4" />
+                    <IconButton label={`Delete ${c.name}`} tone="danger" onClick={() => remove(c, c.name, 'Their application and interview details will be removed.')}>
+                        <IconTrashLines />
                     </IconButton>
                 </div>
             ),
@@ -226,52 +71,21 @@ const AdminRecruitment = () => {
     ];
 
     return (
-        <div className="space-y-6">
-            <PageHeader
-                title="Recruitment & Hiring"
-                subtitle="Track talent pipelines, interview progress, applicant portfolios, and candidate hiring status."
-                icon={<IconUserPlus />}
-                badge="Talent Acquisition"
-                variant="amber"
-            />
-
-            <DataTable
-                columns={columns}
-                data={rows}
-                loading={loading}
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={(p) => setPage(p)}
-                onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(val) => { setSearch(val); setPage(1); }}
-                searchPlaceholder="Search candidates by name, job, email, ref ID..."
-                onRefresh={fetchRecruitments}
-            />
-
-            <Modal open={isEditOpen} onClose={() => setIsEditOpen(false)} title="Update Status" size="md">
-                <div className="mb-5">
-                    <label className="font-semibold mb-1 block">Status</label>
-                    <select className="form-select" value={editStatus} onChange={(e) => setEditStatus(e.target.value as any)}>
-                        <option value="waiting">waiting</option>
-                        <option value="selected">selected</option>
-                        <option value="rejected">rejected</option>
+        <AdminPage description="Follow each candidate from application to decision.">
+            <ServerTable table={table} columns={columns} rowKey={(c) => c.id} noun="candidates" title="Candidates" searchPlaceholder="Name, job title or email" emptyIcon={<IconUserPlus />} emptyTitle="No candidates yet" emptyDescription="People who apply to your company will appear here." />
+            <FormModal open={!!editing} onClose={() => setEditing(null)} title="Change status" description={editing ? `${editing.name}, ${editing.job_title}` : undefined} saving={saving} submitLabel="Save status" onSubmit={save}>
+                <FormField label="Status" htmlFor="status" hint={status === 'rejected' && editing?.status !== 'rejected' ? 'The candidate will be told by email that they were not selected.' : undefined}>
+                    <select id="status" className="form-select" value={status} onChange={(e) => setStatus(e.target.value as Status)}>
+                        {(Object.keys(STATUS) as Status[]).map((s) => (
+                            <option key={s} value={s}>
+                                {STATUS[s][0]}
+                            </option>
+                        ))}
                     </select>
-                </div>
-                <div className="flex justify-end items-center gap-3 mt-8">
-                    <Button variant="outline-danger" type="button"  onClick={() => setIsEditOpen(false)}>
-                        Cancel
-                    </Button>
-                    <Button type="button"  onClick={saveEdit}>
-                        Save
-                    </Button>
-                </div>
-
-            </Modal>
-        </div>
+                </FormField>
+            </FormModal>
+        </AdminPage>
     );
 };
 
 export default AdminRecruitment;
-

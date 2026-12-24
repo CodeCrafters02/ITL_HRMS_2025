@@ -226,14 +226,12 @@ class LmsService {
   static Future<ApiResponse<Json>> submitAttempt({
     required int assessment,
     required int enrollment,
-    required int score,
-    required bool passed,
+    required Map<int, String> answers,
   }) =>
       _send('POST', '/assessment-attempts/', {
         'assessment': assessment,
         'enrollment': enrollment,
-        'score': score,
-        'is_passed': passed,
+        'answers': [for (final a in answers.entries) {'question': a.key, 'answer': a.value}],
       });
 
   static Future<ApiResponse<List<Json>>> assignments(int courseId) => _getList('/assignments/', {'course': courseId});

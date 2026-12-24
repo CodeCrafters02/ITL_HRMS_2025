@@ -83,17 +83,30 @@ class EmployeeConfig(AppConfig):
                 except Exception as exc:
                     logger.error('[Scheduler] presence_poll failed: %s', exc)
 
-            def _midnight_sweep():
+            def _close_finished_shifts():
                 try:
                     from notifications.teams import claim
-                    if not claim('lock:presence_midnight', 300):
+                    if not claim('lock:presence_close_shifts', 300):
                         return
-                    from employee.presence_engine import midnight_sweep
-                    r = midnight_sweep()
+                    from employee.presence_engine import close_finished_shifts
+                    r = close_finished_shifts()
                     if r:
-                        logger.info('[Scheduler] midnight auto check-out: %s', r)
+                        logger.info('[Scheduler] closed after the shift window: %s', r)
                 except Exception as exc:
-                    logger.error('[Scheduler] midnight_sweep failed: %s', exc)
+                    logger.error('[Scheduler] close_finished_shifts failed: %s', exc)
+
+            def _apply_relieving():
+                try:
+                    from app.models import RelievedEmployee, WFHRequest
+                    WFHRequest.apply_due()
+                    n = RelievedEmployee.apply_due()
+                    if n:
+                        logger.info('[Scheduler] relieved %s employee(s) whose last day has passed', n)
+                except Exception as exc:
+                    logger.error('[Scheduler] apply_relieving failed: %s', exc)
+
+            scheduler.add_job(_apply_relieving, IntervalTrigger(minutes=30),
+                              id='apply_relieving', replace_existing=True, max_instances=1, misfire_grace_time=300)
 
             def _promote_shifts():
                 try:
@@ -106,10 +119,8 @@ class EmployeeConfig(AppConfig):
 
             scheduler.add_job(_promote_shifts, IntervalTrigger(minutes=10),
                               id='promote_shifts', replace_existing=True, max_instances=1, misfire_grace_time=300)
-            scheduler.add_job(_midnight_sweep, CronTrigger(hour=0, minute=0, timezone='Asia/Kolkata'),
-                              id='presence_midnight', replace_existing=True, misfire_grace_time=1800)
-            scheduler.add_job(_midnight_sweep, CronTrigger(hour=0, minute=10, timezone='Asia/Kolkata'),
-                              id='presence_midnight_retry', replace_existing=True, misfire_grace_time=1800)
+            scheduler.add_job(_close_finished_shifts, IntervalTrigger(minutes=10),
+                              id='presence_close_shifts', replace_existing=True, max_instances=1, misfire_grace_time=300)
             scheduler.add_job(_presence_poll, IntervalTrigger(minutes=1),
                               id='presence_poll', replace_existing=True, max_instances=1, misfire_grace_time=30)
             scheduler.add_job(_entra_auto_sync, IntervalTrigger(minutes=5),
@@ -130,10 +141,10 @@ class EmployeeConfig(AppConfig):
             except Exception:
                 pass
 
-            # Daily at 06:00 IST: flag yesterday's unchecked-out attendances
+            # Flag attendance without a check-out once its shift window has ended
             scheduler.add_job(
                 _flag_missing_checkouts,
-                trigger=CronTrigger(hour=6, minute=0, timezone='Asia/Kolkata'),
+                trigger=IntervalTrigger(minutes=30),
                 id='flag_missing_checkouts',
                 replace_existing=True,
                 max_instances=1,
@@ -144,7 +155,7 @@ class EmployeeConfig(AppConfig):
             logger.info(
                 '[Scheduler] APScheduler started successfully. '
                 'Jobs: missing_checkout_alerts (runs immediately + every 30 min), '
-                'flag_missing_checkouts (daily 06:00 IST).'
+                'flag_missing_checkouts (every 30 min).'
             )
 
         except ImportError as exc:

@@ -17,9 +17,10 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include, re_path
 
+from app.views import LoginAPIView
 from innovyx_hrms import secure_media
 from rest_framework_simplejwt.views import (
-    TokenObtainPairView,
+    # /api/token/ goes through LoginAPIView, which checks for inactive accounts and limits guesses
     TokenRefreshView,)
 from django.conf import settings
 from django.conf.urls.static import static
@@ -40,7 +41,7 @@ schema_view = get_schema_view(
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/token/', LoginAPIView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
 
 

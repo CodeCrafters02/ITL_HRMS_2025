@@ -1,731 +1,319 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import IconListCheck from '../../../components/Icon/IconListCheck';
 import IconPlus from '../../../components/Icon/IconPlus';
-import IconSearch from '../../../components/Icon/IconSearch';
-import IconPencil from '../../../components/Icon/IconPencil';
+import { Course, minutes, plural, Quiz } from '../../../components/Learning';
+import { AdminPage, Badge, Button, Column, EditDelete, EmptyState, fetchOptions, FilterSelect, FormField, FormGrid, FormModal, formatDate, Identity, IconButton, MASTER_CARD, notifyError, SectionCard, ServerTable, useCrud, usePage, useServerTable } from '../../../components/Master';
 import IconTrashLines from '../../../components/Icon/IconTrashLines';
-import IconEye from '../../../components/Icon/IconEye';
-import IconX from '../../../components/Icon/IconX';
-import SearchableSelect from '../../Elements/SearchableSelect';
+import { LoadError, Loading, useFetch } from '../../../components/Performance';
 
-import Modal from '../../../components/Common/Modal';
-import Button from '../../../components/Common/Button';
-import CardGrid from '../../../components/Common/CardGrid';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const ASSESSMENTS_API = `${API_BASE_URL}/employee/assessments/`;
-const QUESTIONS_API = `${API_BASE_URL}/employee/assessment-questions/`;
-const ATTEMPTS_API = `${API_BASE_URL}/employee/assessment-attempts/`;
-const COURSES_API = `${API_BASE_URL}/employee/courses/`;
+type QuizForm = { course: string; title: string; pass_marks: string; time_limit_minutes: string; max_attempts: string };
+type Question = { id: number; question_text: string; question_type: string; options: string[]; correct_answer: string; marks: number };
+type QuestionForm = { question_text: string; question_type: string; options: string[]; correct: number; answer: string; marks: string };
+type Attempt = { id: number; employee_name: string; employee_id: string; attempt_number: number; score: string; is_passed: boolean; submitted_at: string | null; started_at: string };
+const URL = '/employee/assessments/';
 
-type AssessmentType = {
-    id: number;
-    course: number;
-    course_title: string;
-    title: string;
-    assessment_type: 'quiz' | 'mcq' | 'coding' | 'practical' | 'viva' | 'survey';
-    pass_marks: number;
-    time_limit_minutes?: number | null;
-    max_attempts: number;
-    created_at: string;
-    questions_count: number;
-};
-
-type QuestionType = {
-    id: number;
-    assessment: number;
-    question_text: string;
-    question_type: 'mcq' | 'true_false' | 'short_answer' | 'coding';
-    options: string[];
-    correct_answer: string;
-    marks: number;
-};
-
-type AttemptType = {
-    id: number;
-    assessment: number;
-    assessment_title: string;
-    employee: number;
-    employee_name: string;
-    employee_id: string;
-    enrollment: number;
-    attempt_number: number;
-    score: number;
-    is_passed: boolean;
-    started_at: string;
-    submitted_at: string;
-    answers?: any[];
-};
-
-type CourseOption = { id: number; title: string };
-
-const AssessmentManager = () => {
-    const dispatch = useDispatch();
-    const [assessments, setAssessments] = useState<AssessmentType[]>([]);
-    const [courses, setCourses] = useState<CourseOption[]>([]);
-    
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-    const [search, setSearch] = useState('');
-
-    // Pagination & Search States
-    const [page, setPage] = useState(1);
-    const [limit, setLimit] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    // Assessment Modal
-    const [assessmentModalOpen, setAssessmentModalOpen] = useState(false);
-    const [editingAssessment, setEditingAssessment] = useState<AssessmentType | null>(null);
-    const [assessmentForm, setAssessmentForm] = useState({
-        course: '',
-        title: '',
-        assessment_type: 'quiz' as any,
-        pass_marks: 50,
-        time_limit_minutes: '',
-        max_attempts: 1,
-    });
-
-    // Questions Modal
-    const [questionsModalOpen, setQuestionsModalOpen] = useState(false);
-    const [selectedAssessment, setSelectedAssessment] = useState<AssessmentType | null>(null);
-    const [questions, setQuestions] = useState<QuestionType[]>([]);
-    const [questionsLoading, setQuestionsLoading] = useState(false);
-
-    // Question form state
-    const [addQuestionOpen, setAddQuestionOpen] = useState(false);
-    const [editingQuestion, setEditingQuestion] = useState<QuestionType | null>(null);
-    const [questionForm, setQuestionForm] = useState({
-        question_text: '',
-        question_type: 'mcq' as any,
-        optionsRaw: '', // comma-separated for MCQ choices
-        correct_answer: '',
-        marks: 5,
-    });
-
-    // Attempts Modal
-    const [attemptsModalOpen, setAttemptsModalOpen] = useState(false);
-    const [attempts, setAttempts] = useState<AttemptType[]>([]);
-    const [attemptsLoading, setAttemptsLoading] = useState(false);
-
-    // Selected attempt answers view
-    const [viewAttemptAnswers, setViewAttemptAnswers] = useState<AttemptType | null>(null);
-
+/** Add/edit dialog for a quiz. With `courseId` the course is already known. */
+export const useQuizForm = (onSaved: () => void, courseId?: number) => {
+    const [courses, setCourses] = useState<Course[]>([]);
     useEffect(() => {
-        dispatch(setPageTitle('Assessments Manager'));
-        fetchCourses();
-    }, [dispatch]);
+        if (!courseId) fetchOptions<Course>('/employee/courses/').then(setCourses);
+    }, [courseId]);
+    const crud = useCrud<Quiz, QuizForm>({
+        endpoint: URL,
+        blank: { course: courseId ? String(courseId) : '', title: '', pass_marks: '60', time_limit_minutes: '', max_attempts: '3' },
+        toForm: (q) => ({ course: String(q.course), title: q.title, pass_marks: String(q.pass_marks), time_limit_minutes: q.time_limit_minutes ? String(q.time_limit_minutes) : '', max_attempts: String(q.max_attempts) }),
+        noun: 'quiz',
+        onSaved,
+    });
+    const { form, set, editing } = crud;
+    const dialog = (
+        <FormModal
+            open={crud.open}
+            onClose={crud.close}
+            size="lg"
+            title={editing ? 'Edit quiz' : 'Add quiz'}
+            description={editing ? undefined : 'You add the questions next.'}
+            saving={crud.saving}
+            submitLabel={editing ? 'Save changes' : 'Add quiz'}
+            onSubmit={() => crud.save({ title: form.title.trim(), pass_marks: Number(form.pass_marks), time_limit_minutes: form.time_limit_minutes ? Number(form.time_limit_minutes) : null, max_attempts: Number(form.max_attempts), ...(editing ? {} : { course: Number(form.course), assessment_type: 'quiz' }) })}
+        >
+            <FormGrid>
+                {!courseId && (
+                    <FormField label="Course" htmlFor="quiz_course" required wide>
+                        <select id="quiz_course" required disabled={!!editing} className="form-select" value={form.course} onChange={(e) => set('course', e.target.value)}>
+                            <option value="">Choose a course</option>
+                            {courses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                    {c.title}
+                                </option>
+                            ))}
+                        </select>
+                    </FormField>
+                )}
+                <FormField label="Title" htmlFor="quiz_title" required wide>
+                    <input id="quiz_title" required maxLength={255} className="form-input" placeholder="Final quiz" value={form.title} onChange={(e) => set('title', e.target.value)} />
+                </FormField>
+                <FormField label="Score to pass (%)" htmlFor="quiz_pass" required>
+                    <input id="quiz_pass" type="number" min={1} max={100} required className="form-input" value={form.pass_marks} onChange={(e) => set('pass_marks', e.target.value)} />
+                </FormField>
+                <FormField label="Attempts allowed" htmlFor="quiz_attempts" required>
+                    <input id="quiz_attempts" type="number" min={1} max={100} required className="form-input" value={form.max_attempts} onChange={(e) => set('max_attempts', e.target.value)} />
+                </FormField>
+                <FormField label="Time limit in minutes" htmlFor="quiz_time" hint="Leave empty for no limit.">
+                    <input id="quiz_time" type="number" min={1} className="form-input" value={form.time_limit_minutes} onChange={(e) => set('time_limit_minutes', e.target.value)} />
+                </FormField>
+            </FormGrid>
+        </FormModal>
+    );
+    return { ...crud, dialog };
+};
 
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchAssessments();
-        }, 500); // 500ms debounce
-        return () => clearTimeout(handler);
-    }, [search, page, limit]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
-    };
-
-    const fetchAssessments = async () => {
-        setLoading(true);
-        try {
-            const url = new URL(ASSESSMENTS_API);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('limit', limit.toString());
-            if (search) url.searchParams.append('search', search);
-
-            const response = await authFetch(url.toString(), { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.results) {
-                    setAssessments(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(data.total_pages || Math.ceil(data.count / limit));
-                } else if (Array.isArray(data)) {
-                    setAssessments(data);
-                    setTotalCount(data.length);
-                    setTotalPages(1);
-                } else {
-                    setAssessments([]);
-                    setTotalCount(0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching assessments:', error);
-        } finally {
-            setLoading(false);
+const QuizDetail = ({ id, onBack }: { id: number; onBack: () => void }) => {
+    const quiz = useFetch<Quiz | null>(`${URL}${id}/`, null);
+    const questions = useFetch<Question[]>(`/employee/assessment-questions/?assessment_id=${id}`, []);
+    const attempts = useFetch<Attempt[]>(`/employee/assessment-attempts/?assessment_id=${id}`, []);
+    const edit = useQuizForm(quiz.reload, quiz.data?.course ?? -1);
+    const crud = useCrud<Question, QuestionForm>({
+        endpoint: '/employee/assessment-questions/',
+        blank: { question_text: '', question_type: 'mcq', options: ['', '', '', ''], correct: 0, answer: '', marks: '1' },
+        toForm: (q) => {
+            const options = q.question_type === 'true_false' ? ['True', 'False'] : (q.options || []).map(String);
+            return { question_text: q.question_text, question_type: q.question_type, options: options.length > 1 ? options : [...options, '', ''].slice(0, 2), correct: Math.max(0, options.findIndex((o) => o.trim().toLowerCase() === q.correct_answer.trim().toLowerCase())), answer: q.correct_answer, marks: String(q.marks) };
+        },
+        noun: 'question',
+        onSaved: questions.reload,
+    });
+    const { form, set, setForm } = crud;
+    const choices = form.question_type === 'true_false' ? ['True', 'False'] : form.options;
+    const written = !['mcq', 'true_false'].includes(form.question_type);
+    const save = () => {
+        const options = choices.map((o) => o.trim());
+        const filled = options.filter(Boolean);
+        if (!written) {
+            if (!options[form.correct]) return notifyError('Mark one of the filled answers as correct.', 'No correct answer');
+            if (new Set(filled.map((o) => o.toLowerCase())).size < filled.length) return notifyError('Two answers are the same. Change one of them.', 'Repeated answer');
         }
+        return crud.save({ question_text: form.question_text.trim(), question_type: form.question_type, options: written ? [] : filled, correct_answer: written ? form.answer.trim() : options[form.correct], marks: Number(form.marks), ...(crud.editing ? {} : { assessment: id }) });
     };
-
-    const fetchCourses = async () => {
-        try {
-            const response = await authFetch(COURSES_API, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setCourses(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Error fetching courses:', error);
-        }
-    };
-
-    const fetchQuestions = async (assessmentId: number) => {
-        setQuestionsLoading(true);
-        try {
-            const response = await authFetch(`${QUESTIONS_API}?assessment_id=${assessmentId}`, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setQuestions(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Error fetching questions:', error);
-        } finally {
-            setQuestionsLoading(false);
-        }
-    };
-
-    const fetchAttempts = async (assessmentId: number) => {
-        setAttemptsLoading(true);
-        try {
-            const response = await authFetch(`${ATTEMPTS_API}?assessment_id=${assessmentId}`, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setAttempts(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Error fetching attempts:', error);
-        } finally {
-            setAttemptsLoading(false);
-        }
-    };
-
-    const resetAssessmentForm = () => {
-        setAssessmentForm({
-            course: '',
-            title: '',
-            assessment_type: 'quiz',
-            pass_marks: 50,
-            time_limit_minutes: '',
-            max_attempts: 1,
-        });
-        setEditingAssessment(null);
-    };
-
-    const openCreateAssessmentModal = () => {
-        resetAssessmentForm();
-        setAssessmentModalOpen(true);
-    };
-
-    const openEditAssessmentModal = (a: AssessmentType) => {
-        setEditingAssessment(a);
-        setAssessmentForm({
-            course: String(a.course),
-            title: a.title,
-            assessment_type: a.assessment_type,
-            pass_marks: a.pass_marks,
-            time_limit_minutes: a.time_limit_minutes ? String(a.time_limit_minutes) : '',
-            max_attempts: a.max_attempts,
-        });
-        setAssessmentModalOpen(true);
-    };
-
-    const handleSaveAssessment = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setSaving(true);
-
-        const payload = {
-            course: Number(assessmentForm.course),
-            title: assessmentForm.title,
-            assessment_type: assessmentForm.assessment_type,
-            pass_marks: Number(assessmentForm.pass_marks),
-            time_limit_minutes: assessmentForm.time_limit_minutes ? Number(assessmentForm.time_limit_minutes) : null,
-            max_attempts: Number(assessmentForm.max_attempts),
-        };
-
-        try {
-            const url = editingAssessment ? `${ASSESSMENTS_API}${editingAssessment.id}/` : ASSESSMENTS_API;
-            const method = editingAssessment ? 'PUT' : 'POST';
-
-            const response = await authFetch(url, {
-                method: method,
-                headers: getHeaders(),
-                body: JSON.stringify(payload),
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: editingAssessment ? 'Updated!' : 'Created!',
-                    text: 'Quiz options saved.',
-                    icon: 'success',
-                    timer: 1500,
-                    showConfirmButton: false,
-                });
-                setAssessmentModalOpen(false);
-                fetchAssessments();
-            } else {
-                Swal.fire('Error!', 'Failed to save quiz metadata.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Server connection error.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleDeleteAssessment = async (a: AssessmentType) => {
-        const result = await Swal.fire({
-            title: 'Delete Quiz?',
-            text: `Delete "${a.title}"? All grades sheets and questions will be cleared.`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-            customClass: { popup: 'sweet-alerts' },
-        });
-
-        if (!result.isConfirmed) return;
-
-        try {
-            const response = await authFetch(`${ASSESSMENTS_API}${a.id}/`, {
-                method: 'DELETE',
-                headers: getHeaders(),
-            });
-
-            if (response.ok || response.status === 204) {
-                Swal.fire('Deleted!', 'Quiz has been deleted.', 'success');
-                fetchAssessments();
-            } else {
-                Swal.fire('Error!', 'Could not delete quiz.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Server connection error.', 'error');
-        }
-    };
-
-    // Question operations
-    const openQuestionsModal = (a: AssessmentType) => {
-        setSelectedAssessment(a);
-        fetchQuestions(a.id);
-        setQuestionsModalOpen(true);
-    };
-
-    const openAddQuestion = () => {
-        setEditingQuestion(null);
-        setQuestionForm({
-            question_text: '',
-            question_type: 'mcq',
-            optionsRaw: 'Option A, Option B, Option C, Option D',
-            correct_answer: '',
-            marks: 5,
-        });
-        setAddQuestionOpen(true);
-    };
-
-    const openEditQuestion = (q: QuestionType) => {
-        setEditingQuestion(q);
-        setQuestionForm({
-            question_text: q.question_text,
-            question_type: q.question_type,
-            optionsRaw: q.options ? q.options.join(', ') : '',
-            correct_answer: q.correct_answer,
-            marks: q.marks,
-        });
-        setAddQuestionOpen(true);
-    };
-
-    const handleSaveQuestion = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        if (!selectedAssessment) return;
-        setSaving(true);
-
-        const optionsArr = questionForm.question_type === 'mcq' 
-            ? questionForm.optionsRaw.split(',').map(s => s.trim()).filter(Boolean)
-            : questionForm.question_type === 'true_false'
-            ? ['True', 'False']
-            : [];
-
-        const payload = {
-            assessment: selectedAssessment.id,
-            question_text: questionForm.question_text,
-            question_type: questionForm.question_type,
-            options: optionsArr,
-            correct_answer: questionForm.correct_answer,
-            marks: Number(questionForm.marks),
-        };
-
-        try {
-            const url = editingQuestion ? `${QUESTIONS_API}${editingQuestion.id}/` : QUESTIONS_API;
-            const method = editingQuestion ? 'PUT' : 'POST';
-
-            const response = await authFetch(url, {
-                method: method,
-                headers: getHeaders(),
-                body: JSON.stringify(payload),
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: 'Saved!',
-                    text: 'Question options updated.',
-                    icon: 'success',
-                    timer: 1500,
-                    showConfirmButton: false,
-                });
-                setAddQuestionOpen(false);
-                fetchQuestions(selectedAssessment.id);
-                fetchAssessments(); // Update question counts
-            } else {
-                Swal.fire('Error!', 'Failed to save question.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Server connection failed.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleDeleteQuestion = async (q: QuestionType) => {
-        const result = await Swal.fire({
-            title: 'Delete Question?',
-            text: 'Are you sure you want to remove this question?',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-        });
-
-        if (!result.isConfirmed) return;
-
-        try {
-            const response = await authFetch(`${QUESTIONS_API}${q.id}/`, {
-                method: 'DELETE',
-                headers: getHeaders(),
-            });
-
-            if (response.ok || response.status === 204) {
-                if (selectedAssessment) {
-                    fetchQuestions(selectedAssessment.id);
-                    fetchAssessments();
-                }
-            }
-        } catch {
-            Swal.fire('Error!', 'Could not delete question.', 'error');
-        }
-    };
-
-    // Attempts operations
-    const openAttemptsModal = (a: AssessmentType) => {
-        setSelectedAssessment(a);
-        fetchAttempts(a.id);
-        setAttemptsModalOpen(true);
-    };
-
+    const back = (
+        <Button variant="secondary" onClick={onBack}>
+            All quizzes
+        </Button>
+    );
+    const q = quiz.data;
+    if (!q)
+        return (
+            <AdminPage actions={back}>
+                {quiz.error ? (
+                    <SectionCard>
+                        <LoadError message={quiz.error} onRetry={quiz.reload} />
+                    </SectionCard>
+                ) : (
+                    <Loading rows={4} />
+                )}
+            </AdminPage>
+        );
+    const add = (
+        <Button size="sm" onClick={crud.add}>
+            <IconPlus /> Add question
+        </Button>
+    );
     return (
-        <div>
-            <CardGrid
-                items={assessments}
-                loading={loading}
-                page={page}
-                pageSize={limit}
-                totalCount={totalCount}
-                pageSizeOptions={[6, 9, 12, 24]}
-                onPageChange={setPage}
-                onPageSizeChange={(sz) => { setLimit(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(v) => { setSearch(v); setPage(1); }}
-                searchPlaceholder="Search quiz title..."
-                emptyMessage="No quiz sheets mapped"
-                entityLabel="quizzes"
-                cols={3}
-                onRefresh={fetchAssessments}
-                actions={
-                    <Button type="button" onClick={openCreateAssessmentModal}><IconPlus /> Add Quiz</Button>
-                }
-                renderCard={(a) => (
-                        <div
-                            className="panel border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-xl hover:shadow-lg transition-all duration-300 flex flex-col justify-between"
-                        >
-                            <div>
-                                <div className="flex items-start justify-between mb-3">
-                                    <div>
-                                        <span className="badge badge-outline-secondary text-[9px] uppercase font-bold rounded">
-                                            {a.assessment_type}
-                                        </span>
-                                        <h3 className="text-base font-bold text-gray-800 dark:text-white-light mt-1.5 line-clamp-1">
-                                            {a.title}
-                                        </h3>
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                        <button type="button" className="text-primary hover:text-primary-dark p-1" onClick={() => openEditAssessmentModal(a)}>
-                                            <IconPencil className="w-4 h-4" />
-                                        </button>
-                                        <button type="button" className="text-danger hover:text-danger-dark p-1" onClick={() => handleDeleteAssessment(a)}>
-                                            <IconTrashLines className="w-4.5 h-4.5" />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className="space-y-1 text-xs text-gray-500 mb-4 pt-1">
-                                    <div>
-                                        <span className="font-semibold text-gray-400 mr-1">Linked Course:</span>
-                                        <span className="font-bold text-gray-700 dark:text-gray-300">{a.course_title || 'General'}</span>
-                                    </div>
-                                    <div>
-                                        <span className="font-semibold text-gray-400 mr-1">Time Limit:</span>
-                                        <span>{a.time_limit_minutes ? `${a.time_limit_minutes} mins` : 'No Limit'}</span>
-                                    </div>
-                                    <div>
-                                        <span className="font-semibold text-gray-400 mr-1">Passing Mark:</span>
-                                        <span>{a.pass_marks} %</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="border-t border-[#f1f2f3] dark:border-[#191e3a] pt-4 mt-auto space-y-2">
-                                <div className="flex items-center justify-between text-xs">
-                                    <span className="font-semibold text-gray-400">Total Questions:</span>
-                                    <span className="badge badge-outline-primary rounded-full px-2 font-bold">{a.questions_count} Qs</span>
-                                </div>
-
-                                <div className="flex gap-2">
-                                    <Button variant="outline" size="sm" className="flex-1 text-xs !py-1.5"
-                                        type="button"
-
-                                        onClick={() => openQuestionsModal(a)}
-                                    >
-                                        <IconEye className="w-3.5 h-3.5" /> Question Sheet
-                                    </Button>
-                                    <Button variant="secondary" size="sm" className="flex-1 text-xs !py-1.5"
-                                        type="button"
-
-                                        onClick={() => openAttemptsModal(a)}
-                                    >
-                                        Attempts Log
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-
-                    )}
-            />
-
-            {/* Assessment Edit/Create Modal */}
-            <Modal open={assessmentModalOpen} onClose={() => setAssessmentModalOpen(false)} title={editingAssessment ? 'Edit Quiz Parameters' : 'Create Quiz'} size="lg">
-                <form onSubmit={handleSaveAssessment} className="space-y-4">
-                    <div>
-                        <label className="font-semibold mb-1 block text-xs">Choose Catalog Course <span className="text-danger">*</span></label>
-                        <SearchableSelect
-                            options={courses.map(c => ({ value: String(c.id), label: c.title }))}
-                            value={assessmentForm.course}
-                            onChange={(val) => setAssessmentForm({ ...assessmentForm, course: String(val) })}
-                            placeholder="Search & select course..."
-                            required
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Quiz Title <span className="text-danger">*</span></label>
-                            <input className="form-input rounded-lg" required placeholder="e.g. Unit 1 assessment" value={assessmentForm.title} onChange={(e) => setAssessmentForm({ ...assessmentForm, title: e.target.value })} />
-                        </div>
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Assessment Type</label>
-                            <SearchableSelect
-                                options={[
-                                    { value: 'quiz', label: 'Quiz' },
-                                    { value: 'mcq', label: 'MCQ Test' },
-                                    { value: 'coding', label: 'Coding Assessment' },
-                                    { value: 'practical', label: 'Practical Assignment' },
-                                    { value: 'viva', label: 'Viva' },
-                                    { value: 'survey', label: 'Survey' },
-                                ]}
-                                value={assessmentForm.assessment_type}
-                                onChange={(val) => setAssessmentForm({ ...assessmentForm, assessment_type: val as any })}
-                                placeholder="Select assessment type"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Passing Grade (%) <span className="text-danger">*</span></label>
-                            <input type="number" min="0" max="100" className="form-input rounded-lg" required value={assessmentForm.pass_marks} onChange={(e) => setAssessmentForm({ ...assessmentForm, pass_marks: Number(e.target.value) })} />
-                        </div>
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Time Limit (Mins)</label>
-                            <input type="number" min="1" className="form-input rounded-lg" placeholder="No limit" value={assessmentForm.time_limit_minutes} onChange={(e) => setAssessmentForm({ ...assessmentForm, time_limit_minutes: e.target.value })} />
-                        </div>
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Max Attempts Allowed</label>
-                            <input type="number" min="1" className="form-input rounded-lg" required value={assessmentForm.max_attempts} onChange={(e) => setAssessmentForm({ ...assessmentForm, max_attempts: Number(e.target.value) })} />
-                        </div>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                        <Button variant="outline-danger" type="button"  onClick={() => setAssessmentModalOpen(false)}>Cancel</Button>
-                        <Button className="!px-5" type="submit"  disabled={saving}>
-                            {saving ? 'Saving...' : editingAssessment ? 'Save Options' : 'Create Quiz'}
-                        </Button>
-                    </div>
-                </form>
-
-            </Modal>
-
-            {/* Questions Modal */}
-            <Modal open={questionsModalOpen} onClose={() => setQuestionsModalOpen(false)} title={<>Questions: {selectedAssessment?.title}</>} size="3xl">
-                <div className="flex justify-between items-center mb-4">
-                    <h4 className="font-extrabold text-sm uppercase text-gray-400 tracking-wider">Question Sheet</h4>
-                    <Button size="sm" type="button"  onClick={openAddQuestion}>
-                        <IconPlus className="w-3.5 h-3.5" /> Add Question
+        <AdminPage>
+            <section className={`${MASTER_CARD} flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between`}>
+                <div className="min-w-0">
+                    <h2 className="text-pretty text-xl font-extrabold tracking-tight text-slate-900">{q.title}</h2>
+                    <p className="mt-1 text-sm text-slate-600">
+                        {q.course_title}. {q.pass_marks}% to pass, {plural(q.max_attempts, 'attempt')}, {q.time_limit_minutes ? minutes(q.time_limit_minutes) : 'no time limit'}.
+                    </p>
+                </div>
+                <div className="flex flex-wrap gap-2.5 max-sm:[&>button]:flex-1">
+                    {back}
+                    <Button variant="outline" onClick={() => edit.edit(q)}>
+                        Edit quiz
                     </Button>
                 </div>
-
-                {questionsLoading ? (
-                    <div className="py-10 text-center text-gray-400 animate-pulse">Loading questions...</div>
-                ) : questions.length === 0 ? (
-                    <div className="py-10 text-center text-gray-400 italic bg-gray-50 dark:bg-[#0e1726]/20 border border-dashed rounded-lg border-gray-200 dark:border-gray-800">
-                        No questions added to this quiz sheet yet.
-                    </div>
-                ) : (
-                    <div className="space-y-4 max-h-[350px] overflow-y-auto pr-1">
-                        {questions.map((q, idx) => (
-                            <div key={q.id} className="p-4 border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-lg bg-gray-50 dark:bg-[#0e1726]/20">
-                                <div className="flex justify-between items-start">
-                                    <div className="text-xs font-extrabold text-primary uppercase">Question {idx + 1} ({q.question_type.toUpperCase()} • {q.marks} Marks)</div>
-                                    <div className="flex items-center gap-1">
-                                        <button type="button" className="text-primary hover:text-primary-dark p-1 text-xs" onClick={() => openEditQuestion(q)}>Edit</button>
-                                        <button type="button" className="text-danger hover:text-danger-dark p-1 text-xs" onClick={() => handleDeleteQuestion(q)}>Delete</button>
+            </section>
+            <div className="grid items-start gap-4 sm:gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <SectionCard flush title="Questions" description={questions.data.length ? `${plural(questions.data.length, 'question')}, ${plural(questions.data.reduce((s, x) => s + x.marks, 0), 'mark')}` : undefined} action={questions.data.length > 0 && add}>
+                    {questions.error ? (
+                        <LoadError message={questions.error} onRetry={questions.reload} />
+                    ) : questions.loading && !questions.data.length ? (
+                        <div className="p-5">
+                            <Loading />
+                        </div>
+                    ) : questions.data.length ? (
+                        <ol className="divide-y divide-slate-100 border-t border-slate-100">
+                            {questions.data.map((x, i) => (
+                                <li key={x.id} className="flex items-start justify-between gap-4 p-5 sm:px-6">
+                                    <div className="min-w-0">
+                                        <p className="whitespace-pre-line text-pretty text-sm font-bold text-slate-900">
+                                            {i + 1}. {x.question_text}
+                                        </p>
+                                        <p className="mt-1.5 text-sm text-slate-700">
+                                            Correct answer: <b className="font-semibold text-emerald-700">{x.correct_answer}</b>
+                                        </p>
+                                        <p className="mt-0.5 text-[13px] text-slate-600">
+                                            {x.options?.length ? `Out of ${x.options.join(', ')}. ` : ''}
+                                            {plural(x.marks, 'mark')}
+                                        </p>
                                     </div>
-                                </div>
-                                <div className="text-sm font-bold text-gray-850 dark:text-gray-200 mt-1">{q.question_text}</div>
-                                {q.options && q.options.length > 0 && (
-                                    <div className="mt-2 grid grid-cols-2 gap-2">
-                                        {q.options.map((opt, oIdx) => (
-                                            <div key={oIdx} className="text-xs bg-white dark:bg-gray-850 p-2 border border-gray-150 rounded font-medium text-gray-600 dark:text-gray-400">
-                                                {opt}
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                                <div className="text-xs font-bold text-success mt-2">Correct Key: {q.correct_answer}</div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-
-                <div className="flex justify-end pt-6 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                    <Button variant="outline-danger" type="button"  onClick={() => setQuestionsModalOpen(false)}>Close Sheet</Button>
-                </div>
-
-            </Modal>
-
-            {/* Add/Edit Question Submodal */}
-            <Modal open={addQuestionOpen} onClose={() => setAddQuestionOpen(false)} title={editingQuestion ? 'Edit Question' : 'Add Question'} size="lg">
-                <form onSubmit={handleSaveQuestion} className="space-y-4">
-                    <div>
-                        <label className="font-semibold mb-1 block text-xs">Question text <span className="text-danger">*</span></label>
-                        <textarea className="form-textarea min-h-[80px] rounded-lg text-xs" required placeholder="e.g. What does API stand for?" value={questionForm.question_text} onChange={(e) => setQuestionForm({ ...questionForm, question_text: e.target.value })} />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Question Type</label>
-                            <SearchableSelect
-                                options={[
-                                    { value: 'mcq', label: 'Multiple Choice' },
-                                    { value: 'true_false', label: 'True / False' },
-                                    { value: 'short_answer', label: 'Short Answer' },
-                                    { value: 'coding', label: 'Coding' },
-                                ]}
-                                value={questionForm.question_type}
-                                onChange={(val) => setQuestionForm({ ...questionForm, question_type: val as any })}
-                                placeholder="Select question type"
-                            />
-                        </div>
-                        <div>
-                            <label className="font-semibold mb-1 block text-xs">Marks weight <span className="text-danger">*</span></label>
-                            <input type="number" min="1" className="form-input rounded-lg text-xs" required value={questionForm.marks} onChange={(e) => setQuestionForm({ ...questionForm, marks: Number(e.target.value) })} />
-                        </div>
-                    </div>
-
-                    {questionForm.question_type === 'mcq' && (
-                        <div className="animate-fade-in">
-                            <label className="font-semibold mb-1 block text-xs">MCQ options (Comma-separated)</label>
-                            <input className="form-input rounded-lg text-xs" placeholder="Option A, Option B, Option C, Option D" value={questionForm.optionsRaw} onChange={(e) => setQuestionForm({ ...questionForm, optionsRaw: e.target.value })} />
-                        </div>
+                                    <EditDelete name={`question ${i + 1}`} onEdit={() => crud.edit(x)} onDelete={() => crud.remove(x, `question ${i + 1}`, 'Answers people gave to it are deleted too. Their scores stay.')} />
+                                </li>
+                            ))}
+                        </ol>
+                    ) : (
+                        <EmptyState icon={<IconListCheck />} title="No questions yet" description="Learners can take this quiz once it has questions." action={add} />
                     )}
-
-                    <div>
-                        <label className="font-semibold mb-1 block text-xs">Correct Answer key <span className="text-danger">*</span></label>
-                        <input className="form-input rounded-lg text-xs" required placeholder={questionForm.question_type === 'true_false' ? 'True or False' : 'e.g. Option A'} value={questionForm.correct_answer} onChange={(e) => setQuestionForm({ ...questionForm, correct_answer: e.target.value })} />
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                        <Button variant="outline-danger" className="text-xs" type="button"  onClick={() => setAddQuestionOpen(false)}>Cancel</Button>
-                        <Button className="!px-5 text-xs" type="submit"  disabled={saving}>
-                            {saving ? 'Saving...' : 'Save Question'}
-                        </Button>
-                    </div>
-                </form>
-
-            </Modal>
-
-            {/* Attempts Logs Modal */}
-            <Modal open={attemptsModalOpen} onClose={() => setAttemptsModalOpen(false)} title={<>Attempt sheets: {selectedAssessment?.title}</>} size="3xl">
-                {attemptsLoading ? (
-                    <div className="py-10 text-center text-gray-400 animate-pulse">Loading attempt sheets...</div>
-                ) : attempts.length === 0 ? (
-                    <div className="py-10 text-center text-gray-400 italic bg-gray-50 dark:bg-[#0e1726]/20 border border-dashed rounded-lg border-gray-200 dark:border-gray-800">
-                        No employees have attempted this quiz yet.
-                    </div>
-                ) : (
-                    <div className="table-responsive border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-lg">
-                        <table className="table-hover text-xs">
-                            <thead>
-                                <tr>
-                                    <th>Employee Details</th>
-                                    <th>ID</th>
-                                    <th>Attempt #</th>
-                                    <th>Grade score</th>
-                                    <th>Result status</th>
-                                    <th>Submitted Date</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {attempts.map((att) => (
-                                    <tr key={att.id}>
-                                        <td className="font-semibold text-gray-800 dark:text-gray-200">{att.employee_name}</td>
-                                        <td className="font-mono text-gray-500">{att.employee_id}</td>
-                                        <td>#{att.attempt_number}</td>
-                                        <td className="font-bold text-primary">{att.score} %</td>
-                                        <td>
-                                            <span className={`badge text-[9px] uppercase font-bold px-2 py-0.5 rounded-full ${
-                                                att.is_passed ? 'bg-success text-white' : 'bg-danger text-white'
-                                            }`}>
-                                                {att.is_passed ? 'Pass' : 'Fail'}
-                                            </span>
-                                        </td>
-                                        <td>{new Date(att.submitted_at || att.started_at).toLocaleString()}</td>
-                                    </tr>
+                </SectionCard>
+                <SectionCard flush title="Attempts" description={attempts.data.length ? `${attempts.data.filter((a) => a.is_passed).length} of ${attempts.data.length} passed` : undefined}>
+                    {attempts.error ? (
+                        <LoadError message={attempts.error} onRetry={attempts.reload} />
+                    ) : attempts.data.length ? (
+                        <ul className="divide-y divide-slate-100 border-t border-slate-100 xl:max-h-[70vh] xl:overflow-y-auto">
+                            {attempts.data.map((a) => (
+                                <li key={a.id} className="flex items-center justify-between gap-4 px-5 py-3.5 sm:px-6">
+                                    <Identity name={a.employee_name} secondary={`Attempt ${a.attempt_number}, ${formatDate(a.submitted_at || a.started_at)}`} />
+                                    <Badge tone={a.is_passed ? 'success' : 'danger'}>
+                                        {a.is_passed ? 'Passed' : 'Not passed'}, {Math.round(Number(a.score))}%
+                                    </Badge>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="px-5 pb-6 text-sm text-slate-600 sm:px-6">Nobody has taken this quiz yet.</p>
+                    )}
+                </SectionCard>
+            </div>
+            {edit.dialog}
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={crud.editing ? 'Edit question' : 'Add question'} saving={crud.saving} submitLabel={crud.editing ? 'Save changes' : 'Add question'} onSubmit={save}>
+                <div className="space-y-5">
+                    <FormField label="Question" htmlFor="qz_text" required>
+                        <textarea id="qz_text" required autoFocus rows={3} className="form-textarea" value={form.question_text} onChange={(e) => set('question_text', e.target.value)} />
+                    </FormField>
+                    <FormGrid>
+                        <FormField label="Type" htmlFor="qz_type">
+                            <select id="qz_type" className="form-select" value={form.question_type} onChange={(e) => setForm((f) => ({ ...f, question_type: e.target.value, correct: 0, options: e.target.value === 'mcq' && f.options.length < 2 ? ['', ''] : f.options }))}>
+                                <option value="mcq">Multiple choice</option>
+                                <option value="true_false">True or false</option>
+                                <option value="short_answer">Written answer</option>
+                                {form.question_type === 'coding' && <option value="coding">Code</option>}
+                            </select>
+                        </FormField>
+                        <FormField label="Marks" htmlFor="qz_marks" required>
+                            <input id="qz_marks" type="number" min={1} required className="form-input" value={form.marks} onChange={(e) => set('marks', e.target.value)} />
+                        </FormField>
+                    </FormGrid>
+                    {written ? (
+                        <FormField label="Correct answer" htmlFor="qz_answer" required hint="Only this exact text counts as correct. Capitals don’t matter, so keep it to a word or a number.">
+                            <input id="qz_answer" required className="form-input" value={form.answer} onChange={(e) => set('answer', e.target.value)} />
+                        </FormField>
+                    ) : (
+                        <fieldset>
+                            <legend className="mb-2 text-[13px] font-semibold text-slate-700">Answers (mark the correct one)</legend>
+                            <div className="space-y-2">
+                                {choices.map((o, i) => (
+                                    <div key={i} className={`flex items-center gap-3 rounded-xl border px-3 py-1.5 ${form.correct === i ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200'}`}>
+                                        <input type="radio" name="qz_correct" className="form-radio h-5 w-5 shrink-0" checked={form.correct === i} onChange={() => set('correct', i)} aria-label={`Answer ${i + 1} is correct`} />
+                                        {form.question_type === 'true_false' ? (
+                                            <span className="flex min-h-[40px] items-center text-sm font-semibold text-slate-900">{o}</span>
+                                        ) : (
+                                            <>
+                                                <input className="form-input border-0 !bg-transparent px-1 focus:ring-0" aria-label={`Answer ${i + 1}`} placeholder={`Answer ${i + 1}`} value={o} onChange={(e) => set('options', form.options.map((x, j) => (j === i ? e.target.value : x)))} />
+                                                {form.options.length > 2 && (
+                                                    <IconButton label={`Remove answer ${i + 1}`} tone="danger" onClick={() => setForm((f) => ({ ...f, options: f.options.filter((_, j) => j !== i), correct: f.correct === i ? 0 : f.correct > i ? f.correct - 1 : f.correct }))}>
+                                                        <IconTrashLines />
+                                                    </IconButton>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
                                 ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-
-                <div className="flex justify-end pt-6 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                    <Button variant="outline-danger" type="button"  onClick={() => setAttemptsModalOpen(false)}>Close Logs</Button>
+                            </div>
+                            {form.question_type === 'mcq' && form.options.length < 8 && (
+                                <Button size="sm" variant="ghost" className="mt-2" onClick={() => set('options', [...form.options, ''])}>
+                                    <IconPlus /> Add answer
+                                </Button>
+                            )}
+                        </fieldset>
+                    )}
                 </div>
+            </FormModal>
+        </AdminPage>
+    );
+};
 
-            </Modal>
-        </div>
+const AssessmentManager = () => {
+    usePage('Quizzes');
+    const [params, setParams] = useSearchParams();
+    const id = Number(params.get('id')) || 0;
+    const table = useServerTable<Quiz>({ endpoint: URL, filters: { course: '' } });
+    const [courses, setCourses] = useState<Course[]>([]);
+    useEffect(() => void fetchOptions<Course>('/employee/courses/').then(setCourses), []);
+    const quiz = useQuizForm(table.reload);
+    if (id)
+        return (
+            <QuizDetail
+                key={id}
+                id={id}
+                onBack={() => {
+                    setParams({});
+                    table.reload();
+                }}
+            />
+        );
+    const add = (
+        <Button onClick={quiz.add}>
+            <IconPlus /> Add quiz
+        </Button>
+    );
+    const columns: Column<Quiz>[] = [
+        {
+            key: 'title',
+            header: 'Quiz',
+            render: (q) => (
+                <span className="block">
+                    <span className="block font-semibold text-slate-900">{q.title}</span>
+                    <span className="block text-[13px] text-slate-600">{q.course_title}</span>
+                </span>
+            ),
+        },
+        { key: 'questions', header: 'Questions', render: (q) => q.questions_count || <Badge tone="warning">None yet</Badge> },
+        { key: 'pass', header: 'To pass', render: (q) => `${q.pass_marks}%` },
+        { key: 'time', header: 'Time limit', hideBelow: 'lg', render: (q) => (q.time_limit_minutes ? minutes(q.time_limit_minutes) : 'None') },
+        { key: 'attempts', header: 'Taken', render: (q) => plural(q.attempts_count, 'time') },
+        {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (q) => (
+                <div className="flex items-center justify-end gap-1">
+                    <Button size="sm" variant="outline" aria-label={`Open ${q.title}`} onClick={() => setParams({ id: String(q.id) })}>
+                        Open
+                    </Button>
+                    <EditDelete name={q.title} onEdit={() => quiz.edit(q)} onDelete={() => quiz.remove(q, q.title, 'Its questions are deleted too. Quizzes that were taken can’t be deleted.')} />
+                </div>
+            ),
+        },
+    ];
+    return (
+        <AdminPage description="Quizzes check what people learned. A course’s certificate needs every quiz passed." actions={add}>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(q) => q.id}
+                noun="quizzes"
+                title="Quizzes"
+                searchPlaceholder="Search quizzes or courses"
+                filters={<FilterSelect label="Course" allLabel="All courses" value={table.filters.course} onChange={(v) => table.setFilter('course', v)} options={courses.map((c) => ({ value: String(c.id), label: c.title }))} />}
+                emptyIcon={<IconListCheck />}
+                emptyTitle="No quizzes yet"
+                emptyDescription="Add a quiz to a course to test what people learned."
+                emptyAction={add}
+            />
+            {quiz.dialog}
+        </AdminPage>
     );
 };
 

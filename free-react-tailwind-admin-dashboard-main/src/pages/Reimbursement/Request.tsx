@@ -1,175 +1,87 @@
-import { useState, useEffect } from 'react';
-import { useDispatch } from 'react-redux';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import { fetchCategories, createReimbursement, ReimbursementCategory } from './api';
-import Swal from 'sweetalert2';
-import IconCashBanknotes from '../../components/Icon/IconCashBanknotes';
-import IconFile from '../../components/Icon/IconFile';
-import PageHeader from '../../components/Common/PageHeader';
-import Button from '../../components/Common/Button';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { AdminPage, apiRequest, Button, FilePicker, FormField, FormGrid, masterButton, notifyError, notifySuccess, SectionCard, usePage } from '../../components/Master';
+import { count, DOCUMENTS, fileFits } from '../../components/MyWork';
+import { useFetch } from '../../components/Performance';
+
+type Category = { id: number; name: string; description: string | null; min_tenure_months: number };
+const BLANK = { category: '', custom_category: '', amount: '', description: '' };
 
 const Request = () => {
-    const dispatch = useDispatch();
-    const [categories, setCategories] = useState<ReimbursementCategory[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [formData, setFormData] = useState({
-        category: '',
-        custom_category: '',
-        amount: '',
-        description: '',
-        bill: null as File | null,
-    });
+    usePage('Claim an expense');
+    const navigate = useNavigate();
+    const kinds = useFetch<Category[]>('/app/reimbursement-categories/?page_size=100', []);
+    const [form, setForm] = useState(BLANK);
+    const [bill, setBill] = useState<File | null>(null);
+    const [saving, setSaving] = useState(false);
+    const set = (k: keyof typeof BLANK) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+    const other = form.category === 'other';
+    const kind = kinds.data.find((c) => String(c.id) === form.category);
 
-    useEffect(() => {
-        dispatch(setPageTitle('Request Reimbursement'));
-        const loadCategories = async () => {
-            try {
-                const data = await fetchCategories({ page_size: 100 });
-                setCategories(data.results);
-            } catch (error) {
-                console.error('Failed to load categories', error);
-            }
-        };
-        loadCategories();
-    }, [dispatch]);
-
-    const handleSubmit = async (e: React.FormEvent) => {
+    const send = async (e: React.FormEvent) => {
         e.preventDefault();
-        
-        const isOther = formData.category === 'other';
-        if ((!formData.category && !isOther) || (isOther && !formData.custom_category) || !formData.amount || !formData.description) {
-            Swal.fire('Error', 'Please fill all required fields', 'error');
-            return;
-        }
-
-        setLoading(true);
+        if (!fileFits(bill)) return;
+        const body = new FormData();
+        body.append(other ? 'custom_category' : 'category', other ? form.custom_category.trim() : form.category);
+        body.append('amount', form.amount);
+        body.append('description', form.description.trim());
+        if (bill) body.append('bill_attachment', bill);
+        setSaving(true);
         try {
-            const data = new FormData();
-            if (isOther) {
-                data.append('custom_category', formData.custom_category);
-            } else {
-                data.append('category', formData.category);
-            }
-            data.append('amount', formData.amount);
-            data.append('description', formData.description);
-            if (formData.bill) {
-                data.append('bill_attachment', formData.bill);
-            }
-
-            await createReimbursement(data);
-            Swal.fire('Success', 'Reimbursement request submitted successfully', 'success');
-            setFormData({ category: '', custom_category: '', amount: '', description: '', bill: null });
-        } catch (error: any) {
-            const message = error?.response?.data?.[0] || error?.response?.data?.error || error?.response?.data?.non_field_errors?.[0] || 'Failed to submit request';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setLoading(false);
+            await apiRequest('/app/reimbursement-requests/', { method: 'POST', body });
+            notifySuccess('Claim sent');
+            navigate('/employee/reimbursement/status');
+        } catch (err: any) {
+            notifyError(err.message, 'Your claim was not sent');
+            setSaving(false);
         }
     };
-
     return (
-        <div className="space-y-6">
-            <PageHeader title="Reimbursement Request" subtitle="Submit your expenses for approval and reimbursement." icon={<IconCashBanknotes />} />
-
-            {/* Request Form */}
-            <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
-                <div className="mb-6 flex items-center gap-2 border-b border-slate-100 pb-4">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand/10 text-brand">
-                        <IconFile className="w-4 h-4" />
-                    </div>
-                    <h5 className="font-bold text-lg">New Expense Claim</h5>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                        <div className={formData.category === 'other' ? 'md:col-span-1' : 'md:col-span-2'}>
-                            <label className="form-label font-semibold">Expense Category <span className="text-danger">*</span></label>
-                            <select
-                                className="form-select"
-                                value={formData.category}
-                                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                                required
-                            >
-                                <option value="">Select Category</option>
-                                {categories.map((cat) => (
-                                    <option key={cat.id} value={cat.id}>
-                                        {cat.name} {cat.min_tenure_months > 0 ? `(${cat.min_tenure_months}m tenure req.)` : ''}
+        <AdminPage
+            description="Ask the company to pay back money you spent for work."
+            actions={
+                <Link to="/employee/reimbursement/status" className={masterButton('secondary')}>
+                    See my claims
+                </Link>
+            }
+        >
+            <SectionCard className="max-w-3xl">
+                <form onSubmit={send} className="space-y-6">
+                    <FormGrid>
+                        <FormField label="What was it for?" htmlFor="claim-kind" required hint={kind?.min_tenure_months ? `For people with at least ${count(kind.min_tenure_months, 'month')} in the company` : kind?.description || undefined}>
+                            <select id="claim-kind" className="form-select" required value={form.category} onChange={set('category')}>
+                                <option value="">Choose a category</option>
+                                {kinds.data.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.name}
                                     </option>
                                 ))}
-                                <option value="other" className="text-primary font-bold">Other (Manual Entry)</option>
+                                <option value="other">Something else</option>
                             </select>
-                        </div>
-                        
-                        {formData.category === 'other' && (
-                            <div className="animate__animated animate__fadeInDown">
-                                <label className="form-label font-semibold">Manual Category Name <span className="text-danger">*</span></label>
-                                <input
-                                    type="text"
-                                    className="form-input border-primary"
-                                    placeholder="Enter category name"
-                                    value={formData.custom_category}
-                                    onChange={(e) => setFormData({ ...formData, custom_category: e.target.value })}
-                                    required
-                                />
-                            </div>
+                        </FormField>
+                        <FormField label="Amount in rupees" htmlFor="claim-amount" required>
+                            <input id="claim-amount" type="number" inputMode="decimal" min={0.01} max={99999999} step="0.01" required className="form-input" value={form.amount} onChange={set('amount')} />
+                        </FormField>
+                        {other && (
+                            <FormField label="Name the expense" htmlFor="claim-other" required wide>
+                                <input id="claim-other" className="form-input" required maxLength={100} value={form.custom_category} onChange={set('custom_category')} />
+                            </FormField>
                         )}
-
-                        <div className="md:col-span-2">
-                            <label className="form-label font-semibold">Claim Amount (₹) <span className="text-danger">*</span></label>
-                            <div className="relative">
-                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white-dark">₹</span>
-                                <input
-                                    type="number"
-                                    className="form-input pl-8"
-                                    placeholder="0.00"
-                                    value={formData.amount}
-                                    onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-                                    required
-                                />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="form-label font-semibold">Description / Purpose <span className="text-danger">*</span></label>
-                        <textarea
-                            className="form-textarea min-h-[120px]"
-                            placeholder="Provide details about the expense (e.g., Client meeting at Hyatt, Stationery for HR)..."
-                            value={formData.description}
-                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                            required
-                        />
-                    </div>
-
-                    <div>
-                        <label className="form-label font-semibold text-primary">Supporting Document (Bill/Invoice)</label>
-                        <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-dashed border-gray-300 dark:border-[#1b2e4b] rounded-md hover:border-primary transition-colors cursor-pointer relative">
-                            <div className="space-y-1 text-center">
-                                <IconFile className="mx-auto h-10 w-10 text-white-dark" />
-                                <div className="flex text-sm text-gray-600">
-                                    <label className="relative cursor-pointer bg-white dark:bg-transparent rounded-md font-medium text-primary hover:text-primary-dark focus-within:outline-none">
-                                        <span>{formData.bill ? formData.bill.name : 'Upload a file'}</span>
-                                        <input
-                                            type="file"
-                                            className="sr-only"
-                                            onChange={(e) => setFormData({ ...formData, bill: e.target.files?.[0] || null })}
-                                        />
-                                    </label>
-                                    {!formData.bill && <p className="pl-1 text-white-dark">or drag and drop</p>}
-                                </div>
-                                <p className="text-xs text-white-dark">PNG, JPG, PDF up to 10MB</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="pt-4">
-                        <Button type="submit" size="lg" fullWidth loading={loading}>
-                            {loading ? 'Submitting claim...' : 'Submit Claim Request'}
+                        <FormField label="Details" htmlFor="claim-text" required wide hint="Where, when and why, so it can be approved without questions">
+                            <textarea id="claim-text" className="form-textarea" rows={4} required maxLength={2000} value={form.description} onChange={set('description')} />
+                        </FormField>
+                        <FormField label="Bill or receipt" htmlFor="claim-bill" wide hint="Optional, but claims without one are often sent back">
+                            <FilePicker id="claim-bill" accept={DOCUMENTS} file={bill} onPick={setBill} hint="PDF, image or Word, up to 10 MB" />
+                        </FormField>
+                    </FormGrid>
+                    <div className="flex justify-end max-sm:pb-16">
+                        <Button type="submit" loading={saving} className="max-sm:w-full">
+                            Send claim
                         </Button>
                     </div>
                 </form>
-            </div>
-        </div>
+            </SectionCard>
+        </AdminPage>
     );
 };
 

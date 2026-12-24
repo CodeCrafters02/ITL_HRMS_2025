@@ -1,296 +1,126 @@
 import { useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconLogout from '../../components/Icon/IconLogout';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import PageHeader from '../../components/Common/PageHeader';
+import IconUsersGroup from '../../components/Icon/IconUsersGroup';
+import { localISO } from '../../utils/dates';
+import { AdminPage, apiRequest, Badge, Button, Column, confirmDanger, formatDate, FormField, FormModal, Identity, notifyError, notifySuccess, ServerTable, usePage, useServerTable } from '../../components/Master';
 
-import Button from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const RELIEVED_API_URL = `${API_BASE_URL}/app/relieved-employees/`;
-const SEARCH_EMPLOYEE_URL = `${API_BASE_URL}/app/relieved-employees/search-employee/`;
-
-type EmployeeSuggestion = {
-    id: number;
-    employee_id: string;
-    full_name: string;
-    department: string;
-    designation: string;
-};
-
-type RelievedRecord = {
-    id: number;
-    employee_id?: string | null;
-    employee_name?: string | null;
-    relieving_date?: string | null;
-    remarks?: string | null;
-    employee_details?: {
-        photo?: string | null;
-        email?: string | null;
-        mobile?: string | null;
-        department_name?: string | null;
-        designation_name?: string | null;
-    };
-};
+type Match = { id: number; employee_id: string; full_name: string; department: string; designation: string };
+type Relieved = { id: number; employee_id?: string | null; employee_name?: string | null; relieving_date?: string | null; remarks?: string | null; applied?: boolean; employee_details?: { photo?: string | null; department_name?: string | null } };
+const ENDPOINT = '/app/relieved-employees/';
 
 const AdminRelievedEmployees = () => {
-    const dispatch = useDispatch();
-
-    const [searchTerm, setSearchTerm] = useState('');
-    const [suggestions, setSuggestions] = useState<EmployeeSuggestion[]>([]);
-    const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-    const [selectedEmployee, setSelectedEmployee] = useState<EmployeeSuggestion | null>(null);
-    const [relievingDate, setRelievingDate] = useState('');
+    usePage('Relieved employees');
+    const table = useServerTable<Relieved>({ endpoint: ENDPOINT });
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const [matches, setMatches] = useState<Match[] | null>(null);
+    const [employee, setEmployee] = useState<Match | null>(null);
+    const [date, setDate] = useState('');
     const [remarks, setRemarks] = useState('');
-
-    const [listSearch, setListSearch] = useState('');
-    const [rows, setRows] = useState<RelievedRecord[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
+    const [saving, setSaving] = useState(false);
 
     useEffect(() => {
-        dispatch(setPageTitle('Relieved Employees'));
-    }, [dispatch]);
+        if (employee || query.trim().length < 2) {
+            setMatches(null);
+            return;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            apiRequest<Match[]>(`${ENDPOINT}search-employee/`, { params: { q: query.trim() }, signal: controller.signal })
+                .then(setMatches)
+                .catch(() => undefined);
+        }, 300);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [query, employee]);
 
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchRelieved();
-        }, 400);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [listSearch, page, pageSize]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        return headers;
+    const start = () => {
+        setQuery('');
+        setEmployee(null);
+        setDate(localISO());
+        setRemarks('');
+        setOpen(true);
     };
 
-    const fetchRelieved = async () => {
-        setLoading(true);
+    const save = async () => {
+        if (!employee) return notifyError('Search for the employee and choose them from the list.', 'Choose an employee');
+        const later = date > localISO();
+        const text = later ? `They keep access until ${formatDate(date)}. On that day their account is switched off.` : 'Their account is switched off right away and they can no longer sign in.';
+        if (!(await confirmDanger(`Relieve ${employee.full_name}?`, text, 'Relieve employee'))) return;
+        setSaving(true);
         try {
-            const url = new URL(RELIEVED_API_URL);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('page_size', pageSize.toString());
-            if (listSearch.trim()) url.searchParams.append('search', listSearch.trim());
-
-            const res = await fetch(url.toString(), { headers: getHeaders() });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.results) {
-                    setRows(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(Math.max(1, Math.ceil(data.count / pageSize)));
-                } else {
-                    setRows(data);
-                    setTotalCount(Array.isArray(data) ? data.length : 0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (e) {
-            console.error('Error fetching relieved list', e);
+            await apiRequest(ENDPOINT, { method: 'POST', body: { employee: employee.id, relieving_date: date, remarks: remarks.trim() } });
+            notifySuccess(later ? `${employee.full_name} will be relieved on ${formatDate(date)}` : `${employee.full_name} has been relieved`);
+            setOpen(false);
+            table.reload();
+        } catch (e: any) {
+            notifyError(e.message, 'Employee was not relieved');
         } finally {
-            setLoading(false);
+            setSaving(false);
         }
     };
 
-    const searchEmployees = async (q: string) => {
-        setSearchTerm(q);
-        setSelectedEmployee(null);
-        if (q.trim().length < 2) {
-            setSuggestions([]);
-            setSuggestionsOpen(false);
-            return;
-        }
-        try {
-            const url = new URL(SEARCH_EMPLOYEE_URL);
-            url.searchParams.append('q', q.trim());
-            const res = await fetch(url.toString(), { headers: getHeaders() });
-            if (res.ok) {
-                const data = await res.json();
-                setSuggestions(data);
-                setSuggestionsOpen(true);
-            }
-        } catch (e) {
-            console.error('Error searching employee', e);
-        }
-    };
-
-    const relieveEmployee = async () => {
-        if (!selectedEmployee) {
-            Swal.fire({ title: 'Select employee', text: 'Pick an employee from suggestions.', icon: 'info', customClass: { popup: 'sweet-alerts' } });
-            return;
-        }
-        if (!relievingDate) {
-            Swal.fire({ title: 'Relieving date required', text: 'Please select relieving date.', icon: 'info', customClass: { popup: 'sweet-alerts' } });
-            return;
-        }
-
-        try {
-            const res = await fetch(RELIEVED_API_URL, {
-                method: 'POST',
-                headers: getHeaders(),
-                body: JSON.stringify({
-                    employee: selectedEmployee.id,
-                    relieving_date: relievingDate,
-                    remarks: remarks.trim(),
-                }),
-            });
-
-            if (res.ok) {
-                Swal.fire({ title: 'Relieved!', text: 'Employee relieved successfully.', icon: 'success', customClass: { popup: 'sweet-alerts' } });
-                setSearchTerm('');
-                setSuggestions([]);
-                setSuggestionsOpen(false);
-                setSelectedEmployee(null);
-                setRelievingDate('');
-                setRemarks('');
-                fetchRelieved();
-            } else {
-                const err = await res.json().catch(() => null);
-                Swal.fire({ title: 'Error!', text: err ? JSON.stringify(err) : 'Failed to relieve employee.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch (e) {
-            Swal.fire({ title: 'Error!', text: 'Failed to relieve employee.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        }
-    };
-
-    const columns: Column<RelievedRecord>[] = [
+    const add = (
+        <Button variant="danger" onClick={start}>
+            Relieve an employee
+        </Button>
+    );
+    const columns: Column<Relieved>[] = [
+        { key: 'name', header: 'Employee', sortKey: 'employee_name', render: (r) => <Identity name={r.employee_name || 'Unknown'} secondary={r.employee_id} src={r.employee_details?.photo} /> },
+        { key: 'department', header: 'Department', hideBelow: 'lg', render: (r) => r.employee_details?.department_name || 'Not set' },
+        { key: 'date', header: 'Relieving date', sortKey: 'relieving_date', render: (r) => formatDate(r.relieving_date) },
         {
-            key: 'index',
-            title: '#',
-            width: '60px',
-            align: 'center',
-            render: (_val, _row, index) => (
-                <span className="font-semibold text-gray-500">{(page - 1) * pageSize + (index ?? 0) + 1}</span>
+            key: 'status',
+            header: 'Status',
+            render: (r) => (
+                <Badge tone={r.applied === false ? 'warning' : 'neutral'} dot>
+                    {r.applied === false ? 'Scheduled' : 'Relieved'}
+                </Badge>
             ),
         },
-        {
-            key: 'employee_id',
-            title: 'Employee ID',
-            sortable: true,
-            render: (val) => <span className="font-mono font-bold text-primary">{val || '-'}</span>,
-        },
-        {
-            key: 'employee_name',
-            title: 'Name',
-            sortable: true,
-            render: (val, row) => (
-                <div className="flex items-center gap-2">
-                    <span className="font-semibold text-gray-800 dark:text-white-light">{val || '-'}</span>
-                    {row.employee_details?.department_name && (
-                        <span className="badge badge-outline-primary text-xs">
-                            {row.employee_details.department_name}
-                        </span>
-                    )}
-                </div>
-            ),
-        },
-        {
-            key: 'relieving_date',
-            title: 'Relieving Date',
-            sortable: true,
-            render: (val) => <span className="text-gray-500 dark:text-gray-400">{val || '-'}</span>,
-        },
-        {
-            key: 'remarks',
-            title: 'Remarks',
-            render: (val) => <span className="text-gray-600 dark:text-gray-300">{val || '-'}</span>,
-        },
+        { key: 'remarks', header: 'Remarks', render: (r) => <span className="line-clamp-2 max-w-sm">{r.remarks || 'None'}</span> },
     ];
 
     return (
-        <div>
-            <PageHeader
-                title="Relieved Employees"
-                subtitle="Search active employees for formal relieving, process exit formalities, and audit historical offboarding records."
-                icon={<IconLogout />}
-                badge="Offboarding & Relieving"
-                variant="rose"
-            />
-
-            <div className="panel mb-6">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="relative">
-                        <label className="font-semibold mb-1 block">Search employee</label>
-                        <input
-                            className="form-input"
-                            placeholder="Type name or employee id..."
-                            value={searchTerm}
-                            onChange={(e) => searchEmployees(e.target.value)}
-                            onFocus={() => suggestions.length > 0 && setSuggestionsOpen(true)}
-                        />
-                        {suggestionsOpen && suggestions.length > 0 && (
-                            <div className="absolute z-20 mt-1 w-full rounded border bg-white dark:bg-[#0e1726] border-[#e0e6ed] dark:border-[#1b2e4b] shadow-lg max-h-60 overflow-auto">
-                                {suggestions.map((s) => (
-                                    <button
-                                        type="button"
-                                        key={s.id}
-                                        className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-[#191e3a]"
-                                        onClick={() => {
-                                            setSelectedEmployee(s);
-                                            setSearchTerm(`${s.full_name} (${s.employee_id})`);
-                                            setSuggestionsOpen(false);
-                                        }}
-                                    >
-                                        <div className="font-semibold">{s.full_name} ({s.employee_id})</div>
-                                        <div className="text-xs text-gray-500">{s.department} • {s.designation}</div>
-                                    </button>
-                                ))}
+        <AdminPage description="Employees who have left, and those with a leaving date set." actions={add}>
+            <ServerTable table={table} columns={columns} rowKey={(r) => r.id} noun="employees" title="Relieved employees" searchPlaceholder="Name, employee ID or remarks" emptyIcon={<IconUsersGroup />} emptyTitle="Nobody has been relieved" emptyDescription="When an employee leaves, record their last day here to switch off their access." />
+            <FormModal open={open} onClose={() => setOpen(false)} title="Relieve an employee" saving={saving} submitLabel="Relieve employee" onSubmit={save}>
+                <div className="space-y-4">
+                    <FormField label="Employee" htmlFor="employee" required hint={employee ? [employee.designation, employee.department].filter(Boolean).join(', ') : 'Type at least two letters of the name or employee ID.'}>
+                        {employee ? (
+                            <div className="flex items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand-50 p-2.5">
+                                <Identity name={employee.full_name} secondary={employee.employee_id} />
+                                <Button size="sm" variant="ghost" onClick={() => setEmployee(null)}>
+                                    Change
+                                </Button>
                             </div>
+                        ) : (
+                            <input id="employee" className="form-input" autoFocus autoComplete="off" placeholder="Search by name or employee ID" value={query} onChange={(e) => setQuery(e.target.value)} />
                         )}
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Relieving date</label>
-                        <input className="form-input" type="date" value={relievingDate} onChange={(e) => setRelievingDate(e.target.value)} />
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Remarks</label>
-                        <input className="form-input" placeholder="Optional remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-                    </div>
+                        {!employee && matches && (
+                            <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-1.5">
+                                {matches.length === 0 && <li className="px-3 py-4 text-center text-sm text-slate-500">No active employee matches “{query}”.</li>}
+                                {matches.map((m) => (
+                                    <li key={m.id}>
+                                        <button type="button" className="w-full rounded-lg p-2 text-left hover:bg-brand-50 focus:outline-none focus-visible:bg-brand-50" onClick={() => setEmployee(m)}>
+                                            <Identity name={m.full_name} secondary={m.employee_id} />
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </FormField>
+                    <FormField label="Last working day" htmlFor="date" required hint="With a later date, the employee keeps access until that day.">
+                        <input id="date" type="date" className="form-input" required value={date} onChange={(e) => setDate(e.target.value)} />
+                    </FormField>
+                    <FormField label="Remarks" htmlFor="remarks">
+                        <textarea id="remarks" className="form-textarea min-h-[90px]" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+                    </FormField>
                 </div>
-                <div className="mt-4 flex justify-end">
-                    <Button variant="danger" type="button"  onClick={relieveEmployee}>
-                        Relieve Employee
-                    </Button>
-                </div>
-            </div>
-            {/* Reusable Data Table */}
-            <DataTable
-                title="Relieved Employees Archive"
-                columns={columns}
-                data={rows}
-                totalCount={totalCount}
-                page={page}
-                pageSize={pageSize}
-                loading={loading}
-                searchValue={listSearch}
-                searchPlaceholder="Search by employee ID, name, remarks..."
-                onSearchChange={(val) => {
-                    setListSearch(val);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onPageChange={(p) => {
-                    setPage(p);
-                    setLoading(true);
-                }}
-                onPageSizeChange={(sz) => {
-                    setPageSize(sz);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onRefresh={fetchRelieved}
-                emptyMessage="No relieved employees found."
-            />
-        </div>
+            </FormModal>
+        </AdminPage>
     );
 };
 
 export default AdminRelievedEmployees;
-

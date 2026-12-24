@@ -5,15 +5,18 @@ from django.core.mail import send_mail
 from django.conf import settings
 from django.utils.crypto import get_random_string
 import threading
+from django.db import transaction
 from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import RefreshToken
 from .models import *
+from .utils import check_upload
 from rest_framework import viewsets, permissions
 import json
 import os
+import re
 
 User = get_user_model()
 
@@ -237,33 +240,38 @@ class UserSerializer(serializers.ModelSerializer):
         return data
 
     def create(self, validated_data):
-        created_by_id = self.initial_data.pop('created_by', None)
-        first_name = self.initial_data.get('first_name', '')
-        last_name = self.initial_data.get('last_name', '')
-        company = validated_data.get('company', None)
-
+        password = validated_data.get('password')
+        if not password:
+            raise serializers.ValidationError({"password": "A password is required for a new user."})
+        if not validated_data.get('role'):
+            raise serializers.ValidationError({"role": "A role is required."})
         user = UserRegister.objects.create_user(
             username=validated_data['username'],
             email=validated_data['email'],
-            password=validated_data['password'],
+            password=password,
             role=validated_data['role'],
-            company=company,  # Assign company to user
+            company=validated_data.get('company'),
+            first_name=validated_data.get('first_name', '') or '',
+            last_name=validated_data.get('last_name', '') or '',
+            is_active=validated_data.get('is_active', True),
         )
-        user.first_name = first_name
-        user.last_name = last_name
+        if validated_data.get('created_by'):
+            user.created_by = validated_data['created_by']
+            user.save(update_fields=['created_by'])
+        return user
 
-        if created_by_id:
-            try:
-                created_by_user = UserRegister.objects.get(id=created_by_id)
-                user.created_by = created_by_user
-            except ObjectDoesNotExist:
-                print(f"UserRegister with id={created_by_id} does not exist")
-        
-        user.save()
+    def update(self, instance, validated_data):
+        # Never store a raw password: hash it like create does
+        password = validated_data.pop('password', None)
+        validated_data.pop('created_by', None)
+        user = super().update(instance, validated_data)
+        if password:
+            user.set_password(password)
+            user.save(update_fields=['password'])
         return user
 
 class AdminRegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True)
+    password = serializers.CharField(write_only=True, required=False)
     company_name = serializers.CharField(source='company.name', read_only=True, allow_null=True)
 
     class Meta:
@@ -280,7 +288,17 @@ class AdminRegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A user with this email already exists.")
         return email
 
+    def update(self, instance, validated_data):
+        password = validated_data.pop('password', None)
+        user = super().update(instance, validated_data)
+        if password:
+            user.set_password(password)
+            user.save(update_fields=['password'])
+        return user
+
     def create(self, validated_data):
+        if not validated_data.get('password'):
+            raise serializers.ValidationError({"password": "A password is required for a new administrator."})
         validated_data['role'] = 'admin'
         user = UserRegister.objects.create_user(
             username=validated_data['username'],
@@ -327,26 +345,43 @@ class CompanyWithAdminSerializer(serializers.ModelSerializer):
             'admin': {'write_only': True}
         }
 
+    def _admin(self, obj):
+        # One query per company instead of five (the getters below all need it)
+        if not hasattr(obj, '_admin_cache'):
+            obj._admin_cache = UserRegister.objects.filter(company=obj, role='admin').order_by('id').first()
+        return obj._admin_cache
+
     def get_admin_id(self, obj):
-        admin_user = UserRegister.objects.filter(company=obj, role='admin').first()
+        admin_user = self._admin(obj)
         return admin_user.id if admin_user else None
 
     def get_admin_username(self, obj):
-        admin_user = UserRegister.objects.filter(company=obj, role='admin').first()
+        admin_user = self._admin(obj)
         return admin_user.username if admin_user else None
 
     def get_admin_email(self, obj):
-        admin_user = UserRegister.objects.filter(company=obj, role='admin').first()
+        admin_user = self._admin(obj)
         return admin_user.email if admin_user else None
 
     def get_admin_first_name_value(self, obj):
-        admin_user = UserRegister.objects.filter(company=obj, role='admin').first()
+        admin_user = self._admin(obj)
         return admin_user.first_name if admin_user else ''
 
     def get_admin_last_name_value(self, obj):
-        admin_user = UserRegister.objects.filter(company=obj, role='admin').first()
+        admin_user = self._admin(obj)
         return admin_user.last_name if admin_user else ''
-    
+
+    @staticmethod
+    def _assignable_admin(admin_id, company=None):
+        """Only an administrator account that is free (or already this company's) can be assigned.
+        Never an employee, a master, or another company's admin."""
+        admin_user = UserRegister.objects.filter(pk=admin_id, role='admin').first()
+        if not admin_user:
+            raise serializers.ValidationError({"admin": "Administrator not found."})
+        if admin_user.company_id and (company is None or admin_user.company_id != company.pk):
+            raise serializers.ValidationError({"admin": "This administrator already manages another company."})
+        return admin_user
+
     def get_logo_url(self, obj):
         request = self.context.get('request')
         if request and obj.logo:
@@ -363,24 +398,24 @@ class CompanyWithAdminSerializer(serializers.ModelSerializer):
         admin_last_name = validated_data.pop('admin_last_name', None)
         admin_password = validated_data.pop('admin_password', None)
 
+        with transaction.atomic():
+            return self._update(instance, validated_data, admin_id, admin_username_input, admin_email_input,
+                                admin_first_name, admin_last_name, admin_password)
+
+    def _update(self, instance, validated_data, admin_id, admin_username_input, admin_email_input,
+                admin_first_name, admin_last_name, admin_password):
         # Update basic fields
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
 
-        # If admin ID provided, update the admin assignment
-        if admin_id is not None:
-            try:
-                # Clear previous admin assignments for this company
-                UserRegister.objects.filter(company=instance, role='admin').update(company=None)
-                
-                # Assign new admin
-                admin_user = UserRegister.objects.get(pk=admin_id)
-                admin_user.company = instance
-                admin_user.role = 'admin'
-                admin_user.save()
-            except UserRegister.DoesNotExist:
-                raise serializers.ValidationError({"admin": "Admin user not found."})
+        # Re-assign only when a different administrator was chosen
+        current = UserRegister.objects.filter(company=instance, role='admin').order_by('id').first()
+        if admin_id is not None and (not current or current.pk != admin_id):
+            admin_user = self._assignable_admin(admin_id, instance)
+            UserRegister.objects.filter(company=instance, role='admin').exclude(pk=admin_user.pk).update(company=None)
+            admin_user.company = instance
+            admin_user.save(update_fields=['company'])
 
         # Update existing admin details (if any fields provided)
         if admin_username_input or admin_email_input or admin_first_name is not None or admin_last_name is not None or admin_password:
@@ -418,47 +453,51 @@ class CompanyWithAdminSerializer(serializers.ModelSerializer):
         admin_first_name = validated_data.pop('admin_first_name', '') or ''
         admin_last_name = validated_data.pop('admin_last_name', '') or ''
         admin_password = validated_data.pop('admin_password', None)
-        company = Company.objects.create(**validated_data)
 
+        # Check everything before anything is written, so a bad admin never leaves a company without one behind
         if admin_id is not None:
-            try:
-                admin_user = UserRegister.objects.get(pk=admin_id)
-                admin_user.company = company
-                admin_user.role = 'admin'
-                admin_user.save()
-                
-                # Send welcome email to the admin user 
-                subject = f"Welcome to {company.name}!"
-                message = (
-                    f"Hi {admin_user.username},\n\n"
-                    f"You have been registered as an Admin for {company.name}.\n\n"
-                    f"Your username: {admin_user.username}\n"
-                    f"Your email: {admin_user.email}\n\n"
-                    f"Please login and get started!\n\n"
-                    f"Regards,\n"
-                    f"{company.name} Team"
-                )
-                # Send welcome email in the background to avoid blocking the response
-                email_thread = threading.Thread(
-                    target=send_mail,
-                    args=(subject, message, None, [admin_user.email]),
-                    kwargs={'fail_silently': False}
-                )
-                email_thread.start()
-            except UserRegister.DoesNotExist:
-                raise serializers.ValidationError({"admin": "Admin user not found."})
+            self._assignable_admin(admin_id)
         else:
-            # Create a new admin user along with company
             if not admin_username_input or not admin_email_input or not admin_password:
                 raise serializers.ValidationError(
                     {"detail": "Admin details are required (admin_username_input, admin_email_input, admin_password) when admin is not provided."}
                 )
-
             if UserRegister.objects.filter(username__iexact=admin_username_input).exists():
                 raise serializers.ValidationError({"admin_username_input": "A user with this username already exists."})
             if UserRegister.objects.filter(email__iexact=admin_email_input).exists():
                 raise serializers.ValidationError({"admin_email_input": "A user with this email already exists."})
 
+        with transaction.atomic():
+            company = Company.objects.create(**validated_data)
+            return self._create_admin(company, admin_id, admin_username_input, admin_email_input,
+                                      admin_first_name, admin_last_name, admin_password)
+
+    def _create_admin(self, company, admin_id, admin_username_input, admin_email_input,
+                      admin_first_name, admin_last_name, admin_password):
+        if admin_id is not None:
+            admin_user = self._assignable_admin(admin_id)
+            admin_user.company = company
+            admin_user.save(update_fields=['company'])
+            
+            # Send welcome email to the admin user 
+            subject = f"Welcome to {company.name}!"
+            message = (
+                f"Hi {admin_user.username},\n\n"
+                f"You have been registered as an Admin for {company.name}.\n\n"
+                f"Your username: {admin_user.username}\n"
+                f"Your email: {admin_user.email}\n\n"
+                f"Please login and get started!\n\n"
+                f"Regards,\n"
+                f"{company.name} Team"
+            )
+            # Send welcome email in the background to avoid blocking the response
+            email_thread = threading.Thread(
+                target=send_mail,
+                args=(subject, message, None, [admin_user.email]),
+                kwargs={'fail_silently': False}
+            )
+            transaction.on_commit(email_thread.start)
+        else:
             admin_user = UserRegister.objects.create_user(
                 username=admin_username_input,
                 email=admin_email_input,
@@ -540,16 +579,44 @@ class CompanyBrandingSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(obj.logo.url) if request else obj.logo.url
 
 
+def _company_of(serializer):
+    """Company the record belongs to: its own when editing, the signed-in user's when adding."""
+    if serializer.instance is not None and getattr(serializer.instance, 'company', None):
+        return serializer.instance.company
+    return getattr(getattr(serializer.context.get('request'), 'user', None), 'company', None)
+
+
 class DepartmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Department
         fields = ['id', 'department_name', 'creation_date']
-        
+
+    def validate_department_name(self, value):
+        value = value.strip()
+        company = _company_of(self)
+        qs = Department.objects.filter(company=company, department_name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if company and qs.exists():
+            raise serializers.ValidationError('A department with this name already exists.')
+        return value
+
+
 class LevelSerializer(serializers.ModelSerializer):
     class Meta:
         model = Level
         fields = ['id', 'level_name', 'description', 'company']
         read_only_fields = ['company']
+
+    def validate_level_name(self, value):
+        value = value.strip()
+        company = _company_of(self)
+        qs = Level.objects.filter(company=company, level_name__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if company and qs.exists():
+            raise serializers.ValidationError('A level with this name already exists.')
+        return value
 
 class DesignationSerializer(serializers.ModelSerializer):
     department_name = serializers.SerializerMethodField(read_only=True)
@@ -572,9 +639,15 @@ class DesignationSerializer(serializers.ModelSerializer):
         return obj.level.level_name if obj.level else None
 
     def validate(self, attrs):
-        designation_name = attrs.get('designation_name', '').strip()
-        department = attrs.get('department')
-        level = attrs.get('level')
+        inst = self.instance
+        designation_name = attrs.get('designation_name', getattr(inst, 'designation_name', '') or '').strip()
+        department = attrs.get('department', getattr(inst, 'department', None))
+        level = attrs.get('level', getattr(inst, 'level', None))
+        company = _company_of(self)
+        if company:
+            for field, obj in (('department', department), ('level', level)):
+                if obj and obj.company_id != company.id:
+                    raise serializers.ValidationError({field: f'Choose a {field} from your own company.'})
 
         # Case-insensitive check for existing designation
         qs = Designation.objects.filter(
@@ -694,6 +767,9 @@ class EmployeeSerializer(serializers.ModelSerializer):
     asset_names = serializers.SerializerMethodField()
     source_choices = serializers.SerializerMethodField()
     shift_assigned = ShiftPolicySerializer(read_only=True)
+    # Writable counterpart of shift_assigned (the nested field above is read-only)
+    shift_assigned_id = serializers.PrimaryKeyRelatedField(
+        source='shift_assigned', queryset=ShiftPolicy.objects.all(), write_only=True, required=False, allow_null=True)
     company_name = serializers.SerializerMethodField()
     active_loan_emi = serializers.SerializerMethodField()
     active_loans_breakdown = serializers.SerializerMethodField()
@@ -710,7 +786,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
             'who_referred', 'date_of_joining', 'previous_employer', 'date_of_releaving',
             'previous_designation_name', 'previous_salary', 'basic_salary', 'ctc', 'gross_salary',
             'epf_status', 'uan', 'asset_details', 'asset_names', 'esic_status', 'esic_no',
-            'source_choices', 'shift_assigned', 'password', 'active_loan_emi', 'active_loans_breakdown',
+            'source_choices', 'shift_assigned', 'shift_assigned_id', 'password', 'active_loan_emi', 'active_loans_breakdown',
             'work_location', 'is_active'
         ]
 
@@ -739,6 +815,23 @@ class EmployeeSerializer(serializers.ModelSerializer):
     
     def get_reporting_level_name(self, obj):
         return obj.reporting_level.level_name if obj.reporting_level else None
+
+    def to_internal_value(self, data):
+        # A PATCH from a form can only send "" to clear a value; nullable dates, numbers and names need None
+        if self.partial and hasattr(data, 'getlist'):
+            blanks = {name for name, field in self.fields.items()
+                      if name in data and data.get(name) == '' and not field.read_only
+                      and field.allow_null and not getattr(field, 'allow_blank', False)
+                      and not isinstance(field, serializers.ManyRelatedField)}
+            if blanks:
+                data = {name: (data.getlist(name) if isinstance(self.fields.get(name), serializers.ManyRelatedField)
+                               else None if name in blanks else data.get(name)) for name in data}
+        return super().to_internal_value(data)
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        rep['reporting_level'] = instance.reporting_level_id  # write-only above, but edit forms must show it
+        return rep
 
     def get_active_loan_emi(self, obj):
         if not obj.user:
@@ -783,8 +876,22 @@ class EmployeeSerializer(serializers.ModelSerializer):
             company = Company.objects.filter(id=company_id).first()
             if not company:
                 raise serializers.ValidationError({"company": "Invalid company provided."})
+        elif request.user.role == 'master':
+            # Master editing without sending a company: keep the employee's own company
+            company = getattr(self.instance, 'company', None)
         else:
             company = request.user.company
+        if company is None:
+            raise serializers.ValidationError({"company": "Select the company this employee belongs to."})
+
+        # Every linked record must come from the same company
+        for field, label in (('department', 'department'), ('designation', 'designation'), ('level', 'level'),
+                             ('shift_assigned', 'shift')):
+            value = data.get(field)
+            owner = getattr(value, 'company_id', None) if value is not None else None
+            if owner is not None and owner != company.id:
+                raise serializers.ValidationError({field if field != 'shift_assigned' else 'shift_assigned_id':
+                                                   f"The selected {label} belongs to a different company."})
         
         if email:
             email = email.strip().lower()
@@ -1162,6 +1269,27 @@ class AssetRequestSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ('company', 'created_at', 'updated_at')
 
+    def get_fields(self):
+        fields = super().get_fields()
+        if getattr(getattr(self.context.get('request'), 'user', None), 'role', '') not in ('admin', 'master'):
+            for name in ('approval_status', 'admin_action_type', 'employee_payment_amount', 'requested_by'):  # HR decides these
+                fields[name].read_only = True
+        return fields
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        item, asset = attrs.get('related_supply_item'), attrs.get('related_fixed_asset')
+        for name in ('related_supply_item', 'related_fixed_asset', 'requested_by'):
+            if attrs.get(name) and attrs[name].company_id != user.company_id:
+                raise serializers.ValidationError({name: 'Choose one from the list.'})
+        if user.role == 'employee' and asset and asset.assigned_to_id != getattr(user.employee_profile, 'id', None):
+            raise serializers.ValidationError({'related_fixed_asset': 'Choose an asset that is assigned to you.'})
+        if attrs.get('requested_quantity') == 0:
+            raise serializers.ValidationError({'requested_quantity': 'Order at least 1.'})
+        if not self.instance and not item and not asset and not (attrs.get('remarks') or '').strip():
+            raise serializers.ValidationError({'remarks': 'Describe what you need.'})
+        return attrs
+
     def get_item_price(self, obj):
         if obj.related_supply_item:
             return float(obj.related_supply_item.unit_price or 0)
@@ -1239,7 +1367,7 @@ class RecruitmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Recruitment
         fields = '__all__'
-        read_only_fields = ['id','reference_id']
+        read_only_fields = ['id', 'reference_id', 'company']
         
         
 class LeaveSerializer(serializers.ModelSerializer):
@@ -1439,6 +1567,15 @@ class DepartmentWiseWorkingDaysSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['effective_from']
 
+    def validate(self, attrs):
+        company = _company_of(self)
+        dept = attrs.get('department')
+        if company and dept and dept.company_id != company.id:
+            raise serializers.ValidationError({'department': 'Choose a department from your own company.'})
+        if company and any(sh.company_id != company.id for sh in attrs.get('shifts') or []):
+            raise serializers.ValidationError({'shifts': 'Choose shifts from your own company.'})
+        return attrs
+
     def validate_off_day_rules(self, value):
         days = {'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'}
         out = []
@@ -1465,7 +1602,8 @@ class RelievedEmployeeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RelievedEmployee
-        fields = ['id', 'employee', 'employee_details', 'employee_id', 'employee_name', 'relieving_date', 'remarks']
+        fields = ['id', 'employee', 'employee_details', 'employee_id', 'employee_name', 'relieving_date', 'remarks', 'applied']
+        read_only_fields = ['applied']
 
 
     def get_employee_id(self, obj):
@@ -1474,20 +1612,26 @@ class RelievedEmployeeSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         return obj.employee.full_name if obj.employee else None
 
-    def create(self, validated_data):
-        employee = validated_data.get('employee', None)
-        if not employee:
-            raise serializers.ValidationError({'employee': 'Employee is required.'})
-        if RelievedEmployee.objects.filter(employee=employee).exists():
-            raise serializers.ValidationError({
-                'employee': 'This employee has already been relieved.'
-            })
-        employee.is_active = False
-        employee.save()
-        return super().create(validated_data)
-    
-    
-    
+    def validate(self, attrs):
+        employee = attrs.get('employee') or getattr(self.instance, 'employee', None)
+        company = getattr(getattr(self.context.get('request'), 'user', None), 'company', None)
+        if self.instance is None:
+            if not employee or (company and employee.company_id != company.id):
+                raise serializers.ValidationError({'employee': 'Choose an employee from your own company.'})
+            if RelievedEmployee.objects.filter(employee=employee).exists():
+                raise serializers.ValidationError({'employee': 'This employee has already been relieved.'})
+        day = attrs.get('relieving_date')
+        if day and employee:
+            today = timezone.localdate()
+            if employee.date_of_joining and day < employee.date_of_joining:
+                raise serializers.ValidationError({'relieving_date': f'Relieving date cannot be before the joining date ({employee.date_of_joining:%d %b %Y}).'})
+            if not employee.date_of_joining and day.year < today.year - 10:
+                raise serializers.ValidationError({'relieving_date': 'Relieving date is too far in the past.'})
+            if (day - today).days > 366:
+                raise serializers.ValidationError({'relieving_date': 'Relieving date cannot be more than a year ahead.'})
+        return attrs
+
+
 class AllowanceTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = AllowanceType
@@ -1668,7 +1812,8 @@ class AttendanceSerializer(serializers.ModelSerializer):
         check_in = timezone.localtime(check_in)
 
         # Construct shift start datetime in local timezone
-        shift_start_dt = datetime.combine(check_in.date(), shift.checkin)
+        from employee.presence_engine import new_rule
+        shift_start_dt = datetime.combine(obj.date if new_rule(obj.date) else check_in.date(), shift.checkin)
         shift_start_dt = timezone.make_aware(shift_start_dt, timezone.get_current_timezone())
 
         # Add grace period
@@ -1889,39 +2034,80 @@ class BreakConfigSerializer(serializers.ModelSerializer):
 
 
 class UserUpdateSerializer(serializers.Serializer):
-    username = serializers.CharField(required=False)
-    first_name = serializers.CharField(required=False)
-    last_name = serializers.CharField(required=False)
-    mobile = serializers.CharField(required=False)
-    address = serializers.CharField(required=False)
-    location = serializers.CharField(required=False)
-    new_password = serializers.CharField(required=False, write_only=True)
+    """Only what is sent is changed. An empty value clears an optional detail."""
+    username = serializers.CharField(required=False, max_length=150)
+    first_name = serializers.CharField(required=False, max_length=100)
+    last_name = serializers.CharField(required=False, max_length=100, allow_blank=True)
+    mobile = serializers.CharField(required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    location = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    new_password = serializers.CharField(required=False, write_only=True, trim_whitespace=False)
     photo = serializers.FileField(required=False)
     aadhar_card = serializers.FileField(required=False)
     pan_card = serializers.FileField(required=False)
-    aadhar_no = serializers.CharField(required=False)
-    pan_no = serializers.CharField(required=False)
-    guardian_name = serializers.CharField(required=False)
-    guardian_mobile = serializers.CharField(required=False)
-    gender = serializers.CharField(required=False)
+    aadhar_no = serializers.CharField(required=False, allow_blank=True)
+    pan_no = serializers.CharField(required=False, allow_blank=True)
+    guardian_name = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    guardian_mobile = serializers.CharField(required=False, allow_blank=True)
+    gender = serializers.ChoiceField(required=False, choices=Employee.GENDER_CHOICES)
     date_of_birth = serializers.DateField(required=False)
-    bank_name = serializers.CharField(required=False)
-    account_no = serializers.CharField(required=False)
-    ifsc_code = serializers.CharField(required=False)
-    payment_method = serializers.CharField(required=False)
+    bank_name = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    account_no = serializers.CharField(required=False, allow_blank=True)
+    ifsc_code = serializers.CharField(required=False, allow_blank=True)
+    payment_method = serializers.ChoiceField(required=False, allow_blank=True, choices=Employee.PAYMENT_CHOICES)
+
+    def _match(self, value, pattern, message, drop=r'[\s-]'):
+        value = re.sub(drop, '', value).upper()
+        if value and not re.fullmatch(pattern, value):
+            raise serializers.ValidationError(message)
+        return value
 
     def validate_username(self, value):
-        user = self.context['request'].user
-        if UserRegister.objects.filter(username=value).exclude(id=user.id).exists():
-            raise serializers.ValidationError("Username already exists.")
+        others = UserRegister.objects.exclude(pk=self.context['request'].user.pk)
+        if others.filter(Q(username__iexact=value) | Q(email__iexact=value)).exists():
+            raise serializers.ValidationError('This username is taken. Choose another one.')
         return value
 
     def validate_new_password(self, value):
-        if len(value) < 8:
-            raise serializers.ValidationError("Password must be at least 8 characters long.")
+        try:
+            validate_password(value, user=self.context['request'].user)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(' '.join(e.messages))
         return value
 
-        
+    def validate_date_of_birth(self, value):
+        if not 1900 < value.year or value >= timezone.localdate():
+            raise serializers.ValidationError('Enter a date of birth in the past.')
+        return value
+
+    def validate_mobile(self, value):
+        return self._match(value, r'\d{10,11}', 'Enter a mobile number with 10 digits.')
+
+    def validate_guardian_mobile(self, value):
+        return self._match(value, r'\+?\d{10,13}', 'Enter a guardian mobile number with 10 digits.')
+
+    def validate_aadhar_no(self, value):
+        return self._match(value, r'\d{12}', 'An Aadhaar number has 12 digits.')
+
+    def validate_pan_no(self, value):
+        return self._match(value, r'[A-Z]{5}\d{4}[A-Z]', 'A PAN looks like ABCDE1234F.')
+
+    def validate_account_no(self, value):
+        return self._match(value, r'\d{6,20}', 'Enter the account number with digits only.')
+
+    def validate_ifsc_code(self, value):
+        return self._match(value, r'[A-Z]{4}0[A-Z0-9]{6}', 'An IFSC code looks like HDFC0001234.')
+
+    def validate_photo(self, value):
+        return check_upload(value, ('png', 'jpg', 'jpeg', 'webp'), 5)
+
+    def validate_aadhar_card(self, value):
+        return check_upload(value)
+
+    def validate_pan_card(self, value):
+        return check_upload(value)
+
+
 class LetterTemplateSerializer(serializers.ModelSerializer):
     company_details = CompanySerializer(source="company", read_only=True)
 
@@ -1955,6 +2141,7 @@ class ReportingEmployeesSerializer(serializers.ModelSerializer):
     pan_card = serializers.SerializerMethodField()
     is_checked_in = serializers.SerializerMethodField()
     teams_status = serializers.SerializerMethodField()
+    teams_presence = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
  
     class Meta:
@@ -1965,6 +2152,7 @@ class ReportingEmployeesSerializer(serializers.ModelSerializer):
             'full_name',
             'status',
             'teams_status',
+            'teams_presence',
             'department_name',
             'designation_name',
             'photo',
@@ -1980,6 +2168,10 @@ class ReportingEmployeesSerializer(serializers.ModelSerializer):
     def get_teams_status(self, obj):
         from employee.presence_engine import teams_availability_map
         return teams_availability_map([obj.id]).get(obj.id) or None
+
+    def get_teams_presence(self, obj):
+        from employee.presence_engine import teams_presence_map, presence_fields
+        return presence_fields(teams_presence_map([obj.id]), obj.id)
 
     def get_department_name(self, obj):
         return obj.department.department_name if obj.department else None
@@ -2023,19 +2215,12 @@ class ReportingEmployeesSerializer(serializers.ModelSerializer):
     
     def get_is_checked_in(self, obj):
         """Check if employee is currently checked in (has check_in but no check_out)"""
-        from datetime import date
-        from .models import Attendance
-        
-        today = date.today()
-        # Check if there's an attendance record for today with check_in but WITHOUT check_out
-        attendance = Attendance.objects.filter(
-            employee=obj,
-            date=today,
-            check_in__isnull=False,
-            check_out__isnull=True  # Only consider checked in if they haven't checked out
-        ).first()
-        
-        return attendance is not None
+        from employee.presence_engine import day_window
+        now, today = timezone.now(), timezone.localdate()
+        open_rows = Attendance.objects.filter(employee=obj, check_in__isnull=False, check_out__isnull=True,
+                                              date__gte=today - timedelta(days=1)).order_by('-date')
+        # yesterday's shift still counts while its window is running
+        return any(a.date >= today or now < day_window(obj, a.date, now)[1] for a in open_rows)
 
 
 
@@ -2089,12 +2274,40 @@ class SeatBookingSerializer(serializers.ModelSerializer):
         fields = ['id', 'seat', 'employee', 'booking_type', 'status', 'start_date', 'end_date', 'start_time', 'end_time', 'is_active', 'created_at', 'employee_details', 'seat_details', 'is_mine']
         read_only_fields = ['created_at', 'employee']  # employee set automatically by viewset
 
+    def get_fields(self):
+        fields = super().get_fields()
+        user = getattr(self.context.get('request'), 'user', None)
+        if getattr(user, 'role', '') not in ('admin', 'master'):
+            for name in ('status', 'is_active'):  # approving a booking is the admin's decision
+                fields[name].read_only = True
+        return fields
+
     def validate(self, data):
-        seat = data.get('seat')
-        start_date = data.get('start_date')
-        end_date = data.get('end_date') or start_date
-        start_time = data.get('start_time')
-        end_time = data.get('end_time')
+        get = lambda k: data.get(k, getattr(self.instance, k, None))
+        seat = get('seat')
+        start_date = get('start_date')
+        end_date = get('end_date') or start_date
+        start_time = get('start_time')
+        end_time = get('end_time')
+
+        user = getattr(self.context.get('request'), 'user', None)
+        is_admin = getattr(user, 'role', '') in ('admin', 'master')
+        if seat.section.floor.company_id != getattr(user, 'company_id', None) and getattr(user, 'role', '') != 'master':
+            raise serializers.ValidationError({"detail": "Choose a seat from the map."})
+        if not self.instance and start_date < timezone.localdate():
+            raise serializers.ValidationError({"detail": "Choose today or a later date."})
+        if bool(start_time) != bool(end_time) or (start_time and end_time <= start_time):
+            raise serializers.ValidationError({"detail": "The end time must be after the start time."})
+        if not is_admin and (not seat.is_available or (seat.employee_id and seat.employee.user_id != user.pk)):
+            raise serializers.ValidationError({"detail": f"Seat {seat.seat_number} can't be booked."})
+        # The days the booking will really cover
+        kind = get('booking_type') or 'daily'
+        if kind == 'permanent':
+            end_date = datetime.max.date()
+        elif kind == 'weekly':
+            end_date = get('end_date') or start_date + timedelta(days=6)
+        else:
+            end_date = start_date
 
         # Check 0: Basic Date Sanity
         if end_date and start_date and end_date < start_date:
@@ -2220,6 +2433,25 @@ class OfficeLocationSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['company']
 
+    def validate(self, attrs):
+        get = lambda k: attrs.get(k, getattr(self.instance, k, None))
+        lat, lng = get('latitude'), get('longitude')
+        errs = {}
+        if lat is not None and not -90 <= lat <= 90:
+            errs['latitude'] = 'Latitude must be between -90 and 90.'
+        if lng is not None and not -180 <= lng <= 180:
+            errs['longitude'] = 'Longitude must be between -180 and 180.'
+        if (lat is None) != (lng is None):
+            errs['longitude' if lng is None else 'latitude'] = 'Enter both latitude and longitude.'
+        if attrs.get('radius') is not None and not 10 <= attrs['radius'] <= 50000:
+            errs['radius'] = 'Radius must be between 10 and 50,000 metres.'
+        # Checked when geofencing is being switched on, so unrelated edits still save
+        if attrs.get('enable_geofencing') and (not lat or not lng) and not errs:
+            errs['enable_geofencing'] = 'Set the office latitude and longitude before turning on geofencing.'
+        if errs:
+            raise serializers.ValidationError(errs)
+        return attrs
+
     def create(self, validated_data):
         request = self.context.get('request')
         if request and request.user.company:
@@ -2263,6 +2495,12 @@ class ConferenceRoomSerializer(serializers.ModelSerializer):
         model = ConferenceRoom
         fields = ['id', 'company', 'floor', 'floor_name', 'name', 'capacity', 'layout_element_id', 'is_active', 'created_at', 'updated_at']
         read_only_fields = ['company']
+
+    def validate_floor(self, floor):
+        company = _company_of(self)
+        if floor and company and floor.company_id != company.id:
+            raise serializers.ValidationError('Choose a floor from your own company.')
+        return floor
 
 class ConferenceRoomBookingSerializer(serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField(read_only=True)
@@ -2321,6 +2559,21 @@ class ReimbursementRequestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['company', 'employee', 'status', 'reporting_manager', 'rejection_reason', 'created_at', 'updated_at']
 
+    def validate_bill_attachment(self, value):
+        from app.utils import check_upload
+        return check_upload(value)
+
+    def validate(self, attrs):
+        request = self.context.get('request')
+        if attrs.get('amount') is not None and attrs['amount'] <= 0:
+            raise serializers.ValidationError({'amount': 'Enter an amount above 0.'})
+        category = attrs.get('category')
+        if category and request and category.company_id != request.user.company_id:
+            raise serializers.ValidationError({'category': 'Choose a category from the list.'})
+        if not self.instance and not category and not (attrs.get('custom_category') or '').strip():
+            raise serializers.ValidationError({'category': 'Choose a category.'})
+        return attrs
+
     def get_category_name(self, obj):
         if obj.category:
             return obj.category.name
@@ -2356,7 +2609,11 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
     class Meta:
         model = LoanApplication
         fields = '__all__'
-        read_only_fields = ['employee', 'interest_rate', 'emi_amount', 'status', 'manager_approved_by', 'admin_approved_by']
+        read_only_fields = ['employee', 'interest_rate', 'emi_amount', 'status', 'admin_remarks', 'manager_approved_by', 'admin_approved_by']
+
+    def validate_supporting_document(self, value):
+        from app.utils import check_upload
+        return check_upload(value)
 
     def get_employee_details(self, obj):
         profile = obj.employee.employee_profile
@@ -2388,13 +2645,18 @@ class WFHRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = WFHRequest
         fields = '__all__'
-        read_only_fields = ['employee', 'reporting_manager', 'status']
+        read_only_fields = ['employee', 'reporting_manager', 'status', 'rejection_reason']
 
     def validate(self, attrs):
         request = self.context.get('request')
-        if request and request.user.is_authenticated and hasattr(request.user, 'employee_profile'):
-            emp_profile = request.user.employee_profile
-            req_type = attrs.get('request_type', 'wfh')
+        start, end = (attrs.get(k, getattr(self.instance, k, None)) for k in ('from_date', 'to_date'))
+        if start and end and end < start:
+            raise serializers.ValidationError({"detail": "The last day can't be before the first day."})
+        emp_profile = getattr(request.user, 'employee_profile', None) if request and request.user.is_authenticated else None
+        if emp_profile:
+            if not self.instance and WFHRequest.objects.filter(employee=emp_profile, status='pending').exists():
+                raise serializers.ValidationError({"detail": "You already have a request waiting for approval."})
+            req_type = attrs.get('request_type', getattr(self.instance, 'request_type', 'wfh'))
             
             current_loc = emp_profile.work_location if hasattr(emp_profile, 'work_location') else 'office'
             

@@ -33,6 +33,8 @@ export interface SideNavProps {
     emptyText?: string;
     onNavigate?: () => void;
     className?: string;
+    /** Taller rows and plain headings, for short menus */
+    roomy?: boolean;
 }
 
 const matches = (pathname: string, to: string, end?: boolean) => (end ? pathname === to : pathname === to || pathname.startsWith(to + '/'));
@@ -64,7 +66,7 @@ const IconTile = ({ active, children }: { active: boolean; children: React.React
     </span>
 );
 
-export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable = true, searchPlaceholder = 'Search menu…', emptyText = 'No matching menu items', onNavigate, className = '' }) => {
+export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable = true, searchPlaceholder = 'Search menu…', emptyText = 'No matching menu items', onNavigate, className = '', roomy = false }) => {
     const { pathname } = useLocation();
     const [query, setQuery] = useState('');
     const [openKeys, setOpenKeys] = useState<string[]>([]);
@@ -119,7 +121,8 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             placeholder={searchPlaceholder}
-                            className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 text-xs font-medium text-slate-700 placeholder:text-slate-400 transition-all focus:border-brand focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand/10 dark:border-slate-700/80 dark:bg-slate-900/60 dark:text-slate-200 dark:focus:bg-slate-900"
+                            aria-label="Search the menu"
+                            className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 text-[13px] font-medium text-slate-700 placeholder:text-slate-500 transition-all focus:border-brand focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand/10 dark:border-slate-700/80 dark:bg-slate-900/60 dark:text-slate-200 dark:focus:bg-slate-900"
                         />
                         {query && (
                             <button type="button" onClick={() => setQuery('')} className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[10px] text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700" title="Clear">
@@ -134,15 +137,15 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                 {visibleSections.length === 0 && <p className="px-3 py-8 text-center text-xs font-medium text-slate-400">{emptyText}</p>}
 
                 {visibleSections.map((section, si) => (
-                    <div key={section.title || si} className={si === 0 ? 'pt-1' : 'pt-4'}>
+                    <div key={section.title || si} className={si === 0 ? (roomy ? 'pt-4' : 'pt-1') : 'pt-4'}>
                         {section.title && (
                             <div className="mb-1.5 flex select-none items-center gap-2 px-3">
-                                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500">{section.title}</span>
-                                <span className="h-px flex-1 bg-gradient-to-r from-slate-200 to-transparent dark:from-slate-800" />
+                                <span className={roomy ? 'py-1 text-[13px] font-bold text-slate-500' : 'text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500'}>{section.title}</span>
+                                {!roomy && <span className="h-px flex-1 bg-gradient-to-r from-slate-200 to-transparent dark:from-slate-800" />}
                             </div>
                         )}
 
-                        <ul className="space-y-0.5">
+                        <ul className={roomy ? 'space-y-1' : 'space-y-0.5'}>
                             {section.items.map((item) => {
                                 const key = item.key || item.label;
 
@@ -156,7 +159,7 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                                                     item.action?.();
                                                     onNavigate?.();
                                                 }}
-                                                className="group relative flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left text-[13px] font-semibold text-slate-600 transition-all duration-200 hover:bg-slate-100/80 hover:text-slate-900"
+                                                className={`group relative flex w-full items-center gap-3 rounded-xl px-2 text-left font-semibold text-slate-600 transition-all duration-200 hover:bg-slate-100/80 hover:text-slate-900 ${roomy ? 'min-h-[44px] text-[14.5px]' : 'py-1.5 text-[13px]'}`}
                                             >
                                                 {item.icon && <IconTile active={false}>{item.icon}</IconTile>}
                                                 <span className="truncate">{item.label}</span>
@@ -193,7 +196,7 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                                                 to={item.to}
                                                 end={item.end}
                                                 onClick={onNavigate}
-                                                className={`group relative flex items-center gap-3 rounded-xl px-2 py-1.5 text-[13px] font-semibold transition-all duration-200 ${
+                                                className={`group relative flex items-center gap-3 rounded-xl px-2 font-semibold transition-all duration-200 ${roomy ? 'min-h-[44px] text-[14.5px]' : 'py-1.5 text-[13px]'} ${
                                                     active ? 'bg-brand/[0.08] text-brand dark:bg-brand-500/10 dark:text-brand-300' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-white'
                                                 }`}
                                             >
@@ -215,7 +218,7 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                                             type="button"
                                             aria-expanded={open}
                                             onClick={() => toggle(key)}
-                                            className={`group relative flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left text-[13px] font-semibold transition-all duration-200 ${
+                                            className={`group relative flex w-full items-center gap-3 rounded-xl px-2 text-left font-semibold transition-all duration-200 ${roomy ? 'min-h-[44px] text-[14.5px]' : 'py-1.5 text-[13px]'} ${
                                                 groupActive ? 'text-brand dark:text-brand-300' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-white'
                                             } ${open && !groupActive ? 'bg-slate-50 dark:bg-slate-800/30' : ''} ${groupActive ? 'bg-brand/[0.05] dark:bg-brand-500/[0.07]' : ''}`}
                                         >
@@ -241,7 +244,7 @@ export const SideNav: React.FC<SideNavProps> = ({ sections, header, searchable =
                                                                     end={c.end}
                                                                     onClick={onNavigate}
                                                                     tabIndex={open ? 0 : -1}
-                                                                    className={`flex items-center rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium transition-all duration-150 ${
+                                                                    className={`flex items-center rounded-lg px-2.5 font-medium transition-all duration-150 ${roomy ? 'min-h-[40px] text-[13.5px]' : 'py-1.5 text-[12.5px]'} ${
                                                                         subActive ? 'bg-brand/[0.08] font-bold text-brand dark:bg-brand-500/10 dark:text-brand-300' : 'text-slate-500 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-white'
                                                                     }`}
                                                                 >

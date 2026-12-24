@@ -6,7 +6,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .outlook import save_ms_refresh_token, sync_ms_profile_photo
+from .outlook import save_ms_refresh_token, sync_ms_profile_photo_later
 
 GRAPH_SCOPES = " ".join([
     "https://graph.microsoft.com/User.Read",
@@ -101,5 +101,5 @@ class TeamsSSOAPIView(APIView):
         if resp.status_code == 200 and obo.get("refresh_token"):
             save_ms_refresh_token(resp.data.get("id"), obo["refresh_token"], scope=obo.get("scope", ""))
         if resp.status_code == 200 and obo.get("access_token"):
-            sync_ms_profile_photo(resp.data.get("id"), obo["access_token"])
+            sync_ms_profile_photo_later(resp.data.get("id"), obo["access_token"])
         return resp

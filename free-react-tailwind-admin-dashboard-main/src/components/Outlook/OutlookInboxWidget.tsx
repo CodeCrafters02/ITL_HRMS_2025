@@ -35,10 +35,10 @@ const OutlookInboxWidget: FC<OutlookInboxWidgetProps> = ({
     return (
         <div className={`panel !p-0 overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-800/90 shadow-sm bg-white dark:bg-[#0e1726] flex flex-col justify-between ${className}`}>
             {/* Header: Title, Unread Count & Actions */}
-            <div className="flex items-center justify-between border-b border-slate-200/80 px-5 py-4 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0b1320]/60">
+            <div className="flex items-center justify-between border-b border-slate-200/80 px-5 py-4 dark:border-slate-800 dark:bg-[#0b1320]/60">
                 <h5 className="flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-white">
                     <IconOutlook size={22} />
-                    <span>Outlook Inbox</span>
+                    <span>Outlook inbox</span>
                     {data?.connected && (
                         <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
@@ -79,7 +79,7 @@ const OutlookInboxWidget: FC<OutlookInboxWidgetProps> = ({
                             to={outlookPath()}
                             className="text-primary hover:underline font-semibold flex items-center gap-0.5"
                         >
-                            <span>Open Mailbox</span>
+                            <span>Open mailbox</span>
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                             </svg>
@@ -138,9 +138,6 @@ const OutlookInboxWidget: FC<OutlookInboxWidgetProps> = ({
             <div className="p-3 px-5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0b1320]/50 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span className="truncate">
                     Connected: <strong className="text-slate-700 dark:text-slate-300">{userEmail || displayName}</strong>
-                </span>
-                <span className="shrink-0 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live Sync
                 </span>
             </div>
         </div>

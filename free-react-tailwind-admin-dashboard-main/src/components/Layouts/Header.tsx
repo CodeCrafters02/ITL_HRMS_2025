@@ -1,3 +1,6 @@
+import { adminPages, adminTitle, growthPages } from './adminTitles';
+import IconSettings from '../Icon/IconSettings';
+import { PROFILE_CHANGED } from '../../pages/Users/profileData';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDispatch, useSelector } from 'react-redux';
@@ -42,9 +45,24 @@ import UpcomingEventsTicker from './UpcomingEventsTicker';
 
 import { useBranding } from '../../theme/brandingStore';
 import { openTeamsChat } from '../../utils/teams';
+import { statusText } from '../../utils/teamsPresence';
+/** Master Console page titles, shown in the top bar */
+const MASTER_TITLES: Record<string, string> = {
+    '/master/dashboard': 'Dashboard',
+    '/master/company': 'Companies',
+    '/master/employee': 'Employees',
+    '/master/user-management': 'User management',
+    '/master/administration': 'Administrators',
+    '/master/system-settings': 'System settings',
+};
+
 const Header = () => {
     const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
     const location = useLocation();
+    const masterTitle = MASTER_TITLES[location.pathname.replace(/\/$/, '')];
+    const hrPage = adminTitle(location.pathname);
+    const pageTitle = masterTitle || hrPage?.title;
+    const crumb = masterTitle ? ['Master console', '/master/dashboard'] : hrPage?.home;
     const navigate = useNavigate();
     useEffect(() => {
         const selector = document.querySelector('ul.horizontal-menu a[href="' + window.location.pathname + '"]');
@@ -207,74 +225,16 @@ const Header = () => {
         if (userRole === 'master') {
             return [
                 { label: 'Dashboard', path: '/master/dashboard' },
-                { label: 'Company', path: '/master/company' },
+                { label: 'Companies', path: '/master/company' },
                 { label: 'Employees', path: '/master/employee' },
-                { label: 'User Management', path: '/master/user-management' },
+                { label: 'User management', path: '/master/user-management' },
                 { label: 'Administrators', path: '/master/administration' },
             ];
         }
         if (userRole === 'admin') {
-            return [
-                { label: 'Dashboard', path: '/admin/dashboard' },
-                { label: 'Reportees', path: '/admin/reportees' },
-                { label: 'Assign Task', path: '/admin/assign-task' },
-                { label: 'Department', path: '/admin/branch-mgt/department' },
-                { label: 'Level', path: '/admin/branch-mgt/level' },
-                { label: 'Designation', path: '/admin/branch-mgt/designation' },
-                { label: 'Break Config', path: '/admin/configuration/break-config' },
-                { label: 'Shift', path: '/admin/configuration/shift' },
-                { label: 'Dept Working Days', path: '/admin/configuration/department-wise-working-days' },
-                { label: 'Leave Count', path: '/admin/configuration/leave-count' },
-                { label: 'Company Policies', path: '/admin/configuration/company-policies' },
-                { label: 'Office Structure', path: '/admin/configuration/office-structure' },
-                { label: 'Seat Approvals', path: '/admin/seat-approvals' },
-                { label: 'Seat Bookings Overview', path: '/admin/seat-bookings-overview' },
-                { label: 'Employee Register', path: '/admin/employee-register' },
-                { label: 'Assign Shifts', path: '/admin/assign-shifts' },
-                { label: 'Recruitment', path: '/admin/recruitment' },
-                { label: 'Relieved Employees', path: '/admin/relieved-employees' },
-                { label: 'Letter Templates', path: '/admin/letter-templates' },
-                { label: 'Conference Structure', path: '/admin/conference-room/structure' },
-                { label: 'Conference Approval', path: '/admin/conference-room/approval' },
-                { label: 'Conference Overview', path: '/admin/conference-room/overview' },
-                { label: 'Leave Approval', path: '/admin/leave-approval' },
-                { label: 'Leave History', path: '/admin/leave-history' },
-                { label: 'Attendance Logs', path: '/admin/attendance-logs' },
-                { label: 'Attendance Details', path: '/admin/attendance-details' },
-                { label: 'Assets & Inventory', path: '/admin/assets-inventory' },
-                { label: 'Work From Home', path: '/admin/wfh-management' },
-                { label: 'Calendar', path: '/admin/calendar' },
-                { label: 'Chat', path: '/admin/chat' },
-                { label: 'Notifications', path: '/admin/notifications' },
-                { label: 'Learning Corner', path: '/admin/learning-corner' },
-                { label: 'Employee References', path: '/admin/employee-references' },
-                { label: 'Reimbursement History', path: '/admin/reimbursement/history' },
-            ];
+            return adminPages;
         }
-        return [
-            { label: 'Dashboard', path: '/employee/dashboard' },
-            { label: 'My Tasks', path: '/employee/my-tasks' },
-            { label: 'Leave Application', path: '/employee/leave-application' },
-            { label: 'Attendance History', path: '/employee/attendance-history' },
-            { label: 'My Payslips', path: '/employee/my-payslips' },
-            { label: 'Learning Corner', path: '/employee/learning-corner' },
-            { label: 'Reportees', path: '/employee/reportees' },
-            { label: 'Seat Booking', path: '/employee/seat-booking' },
-            { label: 'Conf. Room Booking', path: '/employee/conference-room-booking' },
-            { label: 'Asset Requests', path: '/employee/asset-requests' },
-            { label: 'Loan Application', path: '/employee/loan-application' },
-            { label: 'Work From Home', path: '/employee/wfh-request' },
-            { label: 'Request Reimbursement', path: '/employee/reimbursement/request' },
-            { label: 'My Reimbursements', path: '/employee/reimbursement/status' },
-            { label: 'References', path: '/employee/references' },
-            { label: 'Company Policies', path: '/employee/company-policy' },
-            ...(isReportingManager
-                ? [
-                      { label: 'Leave Request', path: '/employee/leave-approval' },
-                      { label: 'Assign Task', path: '/employee/assign-task' },
-                  ]
-                : []),
-        ];
+        return isReportingManager ? growthPages : growthPages.filter((p) => !['/employee/leave-approval', '/employee/assign-task'].includes(p.path));
     }, [userRole, isReportingManager]);
 
     const filteredSidebarItems = useMemo(() => {
@@ -312,6 +272,8 @@ const Header = () => {
             }
         };
         loadProfile();
+        window.addEventListener(PROFILE_CHANGED, loadProfile);
+        return () => window.removeEventListener(PROFILE_CHANGED, loadProfile);
     }, [API_BASE_URL, userRole]);
 
     useEffect(() => {
@@ -518,13 +480,13 @@ const Header = () => {
             <div className="shadow-sm">
                 <div className="relative bg-white flex w-full items-center px-3 sm:px-5 py-2.5 dark:bg-black">
                     <div className="horizontal-logo flex lg:hidden justify-between items-center ltr:mr-2 rtl:ml-2">
-                        <Link to="/" className="main-logo flex items-center shrink-0">
+                        <Link to="/" className={`main-logo flex shrink-0 items-center ${hrPage ? 'max-sm:hidden' : ''}`}>
                             <img className="w-14 ltr:-ml-1 rtl:-mr-1 inline object-contain" src={hrmsLogo} alt="logo" />
                             <span className="text-2xl ltr:ml-1.5 rtl:mr-1.5 font-bold align-middle hidden lg:inline dark:text-white-light transition-all duration-300 tracking-tight pb-1">People Suite</span>
                         </Link>
                         <button
                             type="button"
-                            className="collapse-icon flex-none dark:text-[#d0d2d6] hover:text-primary dark:hover:text-primary flex lg:hidden ltr:ml-2 rtl:mr-2 p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:bg-white-light/90 dark:hover:bg-dark/60"
+                            aria-label="Open menu" className="collapse-icon flex-none dark:text-[#d0d2d6] hover:text-primary dark:hover:text-primary flex lg:hidden sm:ltr:ml-2 sm:rtl:mr-2 p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:bg-white-light/90 dark:hover:bg-dark/60"
                             onClick={() => {
                                 dispatch(toggleSidebar());
                             }}
@@ -533,10 +495,24 @@ const Header = () => {
                         </button>
                     </div>
 
+                    {pageTitle && (
+                        <div className={`min-w-0 ltr:mr-3 rtl:ml-3 max-[359px]:!mx-0 ${hrPage ? 'flex-1' : ''}`}>
+                            <nav aria-label="Breadcrumb" className="hidden text-xs font-semibold leading-4 text-slate-500 dark:text-slate-400 sm:block">
+                                {crumb && (
+                                    <Link to={crumb[1]} className="rounded hover:text-brand focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/25">
+                                        {crumb[0]}
+                                    </Link>
+                                )}
+                                {hrPage?.group && <span> / {hrPage.group}</span>}
+                            </nav>
+                            <h1 className="truncate text-base max-[359px]:text-sm font-extrabold leading-6 tracking-tight text-slate-900 dark:text-white sm:text-lg sm:leading-6">{pageTitle}</h1>
+                        </div>
+                    )}
+
                     <div className="ltr:mr-2 rtl:ml-2">
                         <ul className="flex items-center space-x-2 rtl:space-x-reverse dark:text-[#d0d2d6]">
                             {companyName && userRole !== 'master' && (
-                                <li className="min-w-0">
+                                <li className={`min-w-0 ${hrPage ? 'hidden xl:block' : ''}`}>
                                     <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 bg-slate-50/70 py-1 pl-1 pr-1 sm:pr-3 dark:border-slate-700/80 dark:bg-slate-800/40" title={companyName}>
                                         {companyLogo ? (
                                             <img src={companyLogo} alt={companyName} className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-0.5 dark:border-slate-700" />
@@ -553,10 +529,10 @@ const Header = () => {
                                         to="/admin/hub" 
                                         replace={true}
                                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-primary/20 bg-primary/10 text-primary hover:bg-primary hover:text-white transition-all duration-300 shadow-sm hover:shadow-md text-xs font-bold"
-                                        title="Workspace Home"
+                                        title="Workspace home"
                                     >
                                         <IconHome className="w-4 h-4" />
-                                        <span className="hidden lg:inline whitespace-nowrap">Workspace Home</span>
+                                        <span className="hidden lg:inline whitespace-nowrap">Workspace home</span>
                                     </Link>
                                 </li>
                             )}
@@ -566,17 +542,17 @@ const Header = () => {
                                         to="/employee/hub" 
                                         replace={true}
                                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-primary/20 bg-primary/10 text-primary hover:bg-primary hover:text-white transition-all duration-300 shadow-sm hover:shadow-md text-xs font-bold"
-                                        title="Workspace Home"
+                                        title="Workspace home"
                                     >
                                         <IconHome className="w-4 h-4" />
-                                        <span className="hidden lg:inline whitespace-nowrap">Workspace Home</span>
+                                        <span className="hidden lg:inline whitespace-nowrap">Workspace home</span>
                                     </Link>
                                 </li>
                             )}
                             {!hideHRQuickLinks && (
                                 <>
-                                    <li>
-                                        <Link to={calendarRoute} className="block p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:text-primary hover:bg-white-light/90 dark:hover:bg-dark/60">
+                                    <li className={hrPage ? 'hidden md:block' : ''}>
+                                        <Link to={calendarRoute} aria-label="Calendar" title="Calendar" className="block p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:text-primary hover:bg-white-light/90 dark:hover:bg-dark/60">
                                             <IconCalendar />
                                         </Link>
                                     </li>
@@ -615,9 +591,9 @@ const Header = () => {
                                         </span>
                                     </li>
                                     )}
-                                    {userRole !== 'employee' && userRole !== 'admin' && (
-                                        <li className="hidden sm:block">
-                                            <button type="button" title="Chat in Microsoft Teams" onClick={() => openTeamsChat()} className="block p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:text-primary hover:bg-white-light/90 dark:hover:bg-dark/60">
+                                    {userRole === 'admin' && (
+                                        <li className="hidden md:block">
+                                            <button type="button" title="Chat in Microsoft Teams" aria-label="Chat in Microsoft Teams" onClick={() => openTeamsChat()} className="block p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:text-primary hover:bg-white-light/90 dark:hover:bg-dark/60">
                                                 <IconChatNotification />
                                             </button>
                                         </li>
@@ -626,7 +602,7 @@ const Header = () => {
                             )}
                         </ul>
                     </div>
-                    <div className="sm:flex-1 ltr:sm:ml-0 ltr:ml-auto sm:rtl:mr-0 rtl:mr-auto flex items-center space-x-1.5 lg:space-x-2 rtl:space-x-reverse dark:text-[#d0d2d6]">
+                    <div className={`${hrPage ? '' : 'sm:flex-1'} ltr:sm:ml-0 ltr:ml-auto sm:rtl:mr-0 rtl:mr-auto flex items-center space-x-1.5 lg:space-x-2 rtl:space-x-reverse dark:text-[#d0d2d6]`}>
                         <div className="sm:ltr:mr-auto sm:rtl:ml-auto">
                             {!hideHRQuickLinks && userRole !== 'admin' && userRole !== 'employee' && (
                                 <>
@@ -697,9 +673,13 @@ const Header = () => {
                         </div>
                         {!hideHRQuickLinks && <UpcomingEventsTicker calendarRoute={calendarRoute} />}
                         {(userRole === 'admin' || userRole === 'employee') && <OutlookHeaderButton isRtl={isRtl} />}
+                        {/* Masters have no notifications page */}
+                        {userRole !== 'master' && (
                         <div className="shrink-0">
                             <Link 
-                                to={notificationRoute} 
+                                to={notificationRoute}
+                                aria-label={userRole === 'admin' ? 'Announcements' : 'Notifications'}
+                                title={userRole === 'admin' ? 'Announcements' : 'Notifications'}
                                 className="relative block p-2 rounded-full bg-white-light/40 dark:bg-dark/40 hover:text-primary hover:bg-white-light/90 dark:hover:bg-dark/60"
                                 onClick={() => {
                                     notificationService.requestPermission();
@@ -717,6 +697,7 @@ const Header = () => {
                                 )}
                             </Link>
                         </div>
+                        )}
                         <div className="dropdown shrink-0 flex">
                             <Dropdown
                                 offset={[0, 8]}
@@ -724,21 +705,21 @@ const Header = () => {
                                 btnClassName="relative group block"
                                 button={
                                     avatarUrl ? (
-                                        <img className="w-9 h-9 rounded-full object-cover saturate-50 group-hover:saturate-100" src={avatarUrl} alt="userProfile" />
+                                        <img className="w-9 h-9 rounded-full object-cover" src={avatarUrl} alt="Your account" />
                                     ) : (
-                                        <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center text-xs font-bold">
+                                        <div className={`w-9 h-9 rounded-full ${userRole === 'master' ? 'bg-brand' : 'bg-primary'} text-white flex items-center justify-center text-xs font-bold`}>
                                             {avatarInitials}
                                         </div>
                                     )
                                 }
                             >
-                                <ul className="text-dark dark:text-white-dark !py-0 w-[230px] font-semibold dark:text-white-light/90">
+                                <ul className={`text-dark dark:text-white-dark !py-0 w-[230px] ${userRole === 'master' ? 'overflow-hidden !rounded-2xl' : ''} font-semibold dark:text-white-light/90`}>
                                     <li>
                                         <div className="flex items-center px-4 py-4">
                                             {avatarUrl ? (
                                                 <img className="rounded-md w-10 h-10 object-cover" src={avatarUrl} alt="userProfile" />
                                             ) : (
-                                                <div className="rounded-md w-10 h-10 bg-primary text-white flex items-center justify-center text-sm font-bold">
+                                                <div className={`rounded-md w-10 h-10 shrink-0 ${userRole === 'master' ? 'bg-brand' : 'bg-primary'} text-white flex items-center justify-center text-sm font-bold`}>
                                                     {avatarInitials}
                                                 </div>
                                             )}
@@ -753,17 +734,25 @@ const Header = () => {
                                     <li>
                                         <Link to="/users/profile" className="dark:hover:text-white">
                                             <IconUser className="w-4.5 h-4.5 ltr:mr-2 rtl:ml-2 shrink-0" />
-                                            Profile
+                                            My profile
                                         </Link>
                                     </li>
+                                    <li>
+                                        <Link to="/users/user-account-settings" className="dark:hover:text-white">
+                                            <IconSettings className="w-4.5 h-4.5 ltr:mr-2 rtl:ml-2 shrink-0" />
+                                            Account settings
+                                        </Link>
+                                    </li>
+                                    {userRole !== 'master' && (
                                     <li className="border-t border-white-light dark:border-white-light/10">
                                         <div className="px-4 py-3">
-                                            <div className="text-xs text-white-dark mb-2 font-bold uppercase">Status</div>
+                                            <div className="text-xs text-white-dark mb-2 font-bold">Status</div>
                                             <div className="text-sm font-semibold capitalize" title="Status is controlled by Microsoft Teams">
-                                                {currentStatus === 'dnd' ? 'Do Not Disturb' : currentStatus} <span className="text-xs font-normal text-white-dark">(Teams)</span>
+                                                {statusText(currentStatus)} <span className="text-xs font-normal text-white-dark">(Teams)</span>
                                             </div>
                                         </div>
                                     </li>
+                                    )}
                                     {/* {userRole !== 'master' && (
                                         // <li>
                                         //     <Link to="/apps/mailbox" className="dark:hover:text-white">
@@ -782,7 +771,7 @@ const Header = () => {
                                             }}
                                         >
                                             <IconLogout className="w-4.5 h-4.5 ltr:mr-2 rtl:ml-2 rotate-90 shrink-0" />
-                                            Sign Out
+                                            Sign out
                                         </Link>
                                     </li>
                                 </ul>

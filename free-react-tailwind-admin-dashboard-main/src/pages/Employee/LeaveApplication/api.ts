@@ -7,6 +7,8 @@ export interface LeaveBalance {
     is_paid: boolean;
     used_count: number;
     remaining_count: number;
+    /** Days of this period that wait for a decision */
+    pending_count?: number;
     accrual?: 'yearly' | 'monthly';
     carry_forward_month?: boolean;
     carry_forward_year?: boolean;

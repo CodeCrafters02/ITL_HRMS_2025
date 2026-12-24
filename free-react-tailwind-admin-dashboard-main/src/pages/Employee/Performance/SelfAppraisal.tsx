@@ -1,317 +1,82 @@
-import { useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { Link } from 'react-router-dom';
-import axios from 'axios';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-
-import PageHeader from '../../../components/Common/PageHeader';
-import { buttonClasses } from '../../../components/Common/Button';
-interface Cycle {
-    id: number;
-    name: string;
-    start_date: string;
-    end_date: string;
-    self_appraisal_deadline: string;
-    status: string;
-}
-
-interface Question {
-    id: number;
-    question_text: string;
-    question_type: string;
-    max_score: number;
-}
+import { AdminPage, apiRequest, confirmAction, notifyError, notifySuccess, SectionCard, usePage } from '../../../components/Master';
+import { AnswerList, LoadError, Loading, Question, QuestionForm, Score, useFetch } from '../../../components/Performance';
+import { DeadlineNotice, NoCycle, useMyCycle } from '../../../components/Performance/MyCycle';
 
 interface Evaluation {
     id: number;
     cycle: number;
     self_overall_rating: string | null;
-    status: string;
-    answers: {
-        id: number;
-        question: number;
-        rating_score: number | null;
-        comment: string;
-    }[];
+    answers: (Question & { question: number })[];
 }
-
-interface AppraisalExtension {
-    id: number;
-    cycle: number;
-    employee: number;
-    original_deadline: string;
-    extended_deadline: string;
-    status: 'pending' | 'approved' | 'rejected';
-}
+const URL = '/employee/appraisal-evaluations/';
 
 const SelfAppraisal = () => {
-    const dispatch = useDispatch();
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [extensions, setExtensions] = useState<AppraisalExtension[]>([]);
+    usePage('Self appraisal');
+    const mine = useMyCycle('self');
+    const { cycle } = mine;
+    const questions = useFetch<Question[]>(cycle ? `/employee/appraisal-questions/?cycle=${cycle.id}&role_type=self` : '', []);
+    const found = useFetch<Evaluation[]>(cycle ? `${URL}?mine=true&cycle=${cycle.id}` : '', []);
+    const evaluation = found.data[0];
+    const own = (evaluation?.answers || []).filter((a) => a.role_type === 'self');
+    const sent = !!evaluation && evaluation.self_overall_rating !== null;
+    const error = mine.error || questions.error || found.error;
 
-    const [activeCycle, setActiveCycle] = useState<Cycle | null>(null);
-    const [questions, setQuestions] = useState<Question[]>([]);
-    const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
-    
-    const [answersMap, setAnswersMap] = useState<Record<number, { rating: number | null; comment: string }>>({});
-
-    const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-    const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('access_token')}` });
-    const asArray = (d: any) => Array.isArray(d) ? d : d?.results ?? [];
-
-    useEffect(() => {
-        dispatch(setPageTitle('Self Appraisal Log'));
-        loadAppraisalData();
-    }, [dispatch]);
-
-    const loadAppraisalData = async () => {
+    const save = async (answers: unknown[], submit: boolean) => {
+        if (submit && !(await confirmAction('Send your self appraisal?', 'It can’t be changed afterwards. Your manager and HR can read it.', 'Send appraisal'))) return;
         try {
-            setLoading(true);
-            setError(null);
-            
-            // 1. Fetch cycles
-            const cyclesRes = await axios.get(`${API_BASE}/employee/appraisal-cycles/`, { headers: headers() });
-            const cycles = asArray(cyclesRes.data);
-            const active = cycles.find((c: Cycle) => c.status === 'active');
-            
-            if (!active) {
-                setActiveCycle(null);
-                setLoading(false);
-                return;
-            }
-            setActiveCycle(active);
-
-            // 2. Fetch questions for active cycle (role_type=self)
-            const qRes = await axios.get(`${API_BASE}/employee/appraisal-questions/?cycle=${active.id}&role_type=self`, { headers: headers() });
-            const qList = asArray(qRes.data);
-            setQuestions(qList);
-
-            // 3. Fetch or Create evaluation & Fetch extensions concurrently
-            const [evalRes, extsRes] = await Promise.all([
-                axios.get(`${API_BASE}/employee/appraisal-evaluations/?mine=true&cycle=${active.id}`, { headers: headers() }),
-                axios.get(`${API_BASE}/employee/appraisal-extensions/?cycle=${active.id}`, { headers: headers() })
-            ]);
-            const evalList = asArray(evalRes.data);
-            const allExts = asArray(extsRes.data);
-            
-            let evalObj = evalList[0] || null;
-            
-            if (!evalObj) {
-                // Auto-create evaluation as draft if not exists
-                const createRes = await axios.post(`${API_BASE}/employee/appraisal-evaluations/`, { cycle: active.id }, { headers: headers() });
-                evalObj = createRes.data;
-            }
-            
-            setEvaluation(evalObj);
-
-            // Fetch current employee's extensions
-            const myEmpId = evalObj?.employee;
-            if (myEmpId) {
-                setExtensions(allExts.filter((e: any) => e.employee === myEmpId));
-            } else {
-                setExtensions(allExts);
-            }
-
-            // 4. Populate answers state (only for self role_type questions)
-            const initialAnswers: Record<number, { rating: number | null; comment: string }> = {};
-            qList.forEach((q: Question) => {
-                initialAnswers[q.id] = { rating: null, comment: '' };
-            });
-
-            if (evalObj?.answers) {
-                const selfQuestionIds = new Set(qList.map((q: Question) => q.id));
-                evalObj.answers.forEach((ans: any) => {
-                    if (selfQuestionIds.has(ans.question)) {
-                        initialAnswers[ans.question] = { rating: ans.rating_score ?? null, comment: ans.comment || '' };
-                    }
-                });
-            }
-            setAnswersMap(initialAnswers);
-
-        } catch (err: any) {
-            console.error(err);
-            setError(err.response?.data?.detail || 'Failed to load appraisal details.');
+            const id = evaluation?.id ?? (await apiRequest<Evaluation>(URL, { method: 'POST', body: { cycle: cycle!.id } })).id;
+            await apiRequest(`${URL}${id}/save_answers/`, { method: 'POST', body: { answers, submit } });
+            notifySuccess(submit ? 'Self appraisal sent' : 'Draft saved');
+        } catch (e: any) {
+            notifyError(e?.message, submit ? 'Your appraisal was not sent' : 'The draft was not saved');
         } finally {
-            setLoading(false);
+            found.reload();
         }
     };
-
-    if (loading) {
+    const body = () => {
+        if (error)
+            return (
+                <SectionCard>
+                    <LoadError
+                        message={error}
+                        onRetry={() => {
+                            mine.reload();
+                            questions.reload();
+                            found.reload();
+                        }}
+                    />
+                </SectionCard>
+            );
+        if (mine.loading || questions.loading || (found.loading && !found.data.length)) return <Loading rows={5} />;
+        if (!cycle) return <NoCycle />;
+        if (sent)
+            return (
+                <SectionCard title="What you sent" description={`${cycle.name}. Sent appraisals can’t be changed.`} action={<Score value={evaluation.self_overall_rating} />}>
+                    <AnswerList answers={own} />
+                </SectionCard>
+            );
+        if (!questions.data.length) return <NoCycle title="No questions yet" description="HR has not added self appraisal questions to this cycle. Come back later." />;
+        const filled = questions.data.map((q) => {
+            const a = own.find((x) => x.question === q.id);
+            return a ? { ...q, rating_score: a.rating_score, comment: a.comment } : q;
+        });
         return (
-            <div className="space-y-4 animate-pulse py-2">
-                <div className="h-28 bg-gray-200 dark:bg-gray-800 rounded-3xl" />
-                <div className="space-y-3">
-                    {[1, 2, 3].map(i => (
-                        <div key={i} className="h-32 bg-gray-200 dark:bg-gray-800 rounded-3xl" />
-                    ))}
-                </div>
-            </div>
+            <>
+                <DeadlineNotice mine={mine} />
+                {mine.closed ? (
+                    <SectionCard title={own.length ? 'Your unsent draft' : 'Questions'}>
+                        <AnswerList answers={filled} />
+                    </SectionCard>
+                ) : (
+                    <QuestionForm key={cycle.id} questions={filled} submitLabel="Send appraisal" onSubmit={(a) => save(a, true)} onDraft={(a) => save(a, false)} />
+                )}
+            </>
         );
-    }
-
-    if (error) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-[50vh] text-center gap-4">
-                <p className="text-sm font-bold text-rose-500">{error}</p>
-                <button
-                    onClick={loadAppraisalData}
-                    className={buttonClasses('primary', 'sm')}
-                >
-                    Retry
-                </button>
-            </div>
-        );
-    }
-
-    if (!activeCycle) {
-        return (
-            <div className="space-y-5 py-2 animate__animated animate__fadeIn">
-                <div className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 rounded-3xl p-8 text-center max-w-lg mx-auto">
-                    <div className="text-5xl mb-3">📅</div>
-                    <h3 className="text-lg font-bold text-gray-800 dark:text-white mb-1">No Active Appraisal Cycle</h3>
-                    <p className="text-xs text-gray-400 leading-relaxed mb-6">
-                        There are currently no active self-appraisal cycles assigned to you. Admin or HR will activate reviews during review periods.
-                    </p>
-                    <Link
-                        to="/employee/performance"
-                        className={buttonClasses('primary', 'sm')}
-                    >
-                        Back to Hub
-                    </Link>
-                </div>
-            </div>
-        );
-    }
-
-    // Force isSubmitted to true so that the page is strictly read-only
-    const isSubmitted = true;
-
+    };
     return (
-        <div className="space-y-6 py-2 animate__animated animate__fadeIn">
-            {/* Header banner */}
-            <PageHeader
-                title={<>{activeCycle.name}</>}
-                badge="Self Appraisal Log"
-                subtitle={<>Deadline: {(() => { const baseDeadline = new Date(activeCycle.self_appraisal_deadline); const approvedExt = extensions.find(ext => { if (ext.status !== 'approved') return false; const extOrigDate = new Date(ext.original_deadline); return Math.abs(extOrigDate.getTime() - baseDeadline.getTime()) < 60000; }); const extended = approvedExt ? new Date(approvedExt.extended_deadline) : baseDeadline; return ( <> <span className={approvedExt ? "text-emerald-500 font-extrabold" : ""}> {extended.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} </span> {approvedExt && <span className="ml-2 text-emerald-500 font-extrabold text-[10px] uppercase">(Extension Approved)</span>} </> ); })()}</>}
-                actions={
-                    <>
-                        <div className="flex gap-2">
-                        <Link
-                        to="/employee/performance"
-                        className={buttonClasses('secondary', 'sm')}
-                        >
-                        ← Performance Hub
-                        </Link>
-                        </div>
-                    </>
-                }
-            />
-
-            {/* Read-only notice */}
-            <div className="bg-brand-50 dark:bg-brand-950/20 border border-brand-205 dark:border-brand-900/40 text-brand-dark dark:text-brand-400 p-4 rounded-2xl text-xs font-semibold flex items-center gap-2">
-                <span className="text-base">ℹ️</span>
-                <span>
-                    This page is view-only. You can submit or edit your live self-appraisal responses directly from the{' '}
-                    <Link to="/employee/performance/feedback-provided" className="underline font-bold text-brand dark:text-brand-350 hover:text-brand-800 dark:hover:text-brand-300">
-                        Feedback Provided
-                    </Link>{' '}
-                    page.
-                </span>
-            </div>
-
-            {/* Questions Form */}
-            {questions.length === 0 ? (
-                <div className="bg-white dark:bg-gray-900 border border-dashed border-gray-200 dark:border-gray-700 rounded-3xl py-12 text-center">
-                    <div className="text-3xl mb-2">📋</div>
-                    <h4 className="text-sm font-bold text-gray-500">No questions mapped for this cycle</h4>
-                    <p className="text-[10px] text-gray-400 mt-1">Please ask HR to configure the self-appraisal questionnaire.</p>
-                </div>
-            ) : (
-                <div className="space-y-4">
-                    {questions.map((q, idx) => {
-                        const entry = answersMap[q.id];
-                        const val = {
-                            rating: entry ? entry.rating : null,
-                            comment: entry ? entry.comment : ''
-                        };
-                        const maxScore = q.max_score || 5;
-
-                        return (
-                            <div
-                                key={q.id}
-                                className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 rounded-3xl p-5 shadow-sm space-y-4"
-                            >
-                                <div className="flex items-start gap-3">
-                                    <div className="w-6 h-6 rounded-lg bg-brand/10 text-brand dark:text-brand-400 flex items-center justify-center text-xs font-black shrink-0">
-                                        {idx + 1}
-                                    </div>
-                                    <h4 className="text-sm font-bold text-gray-800 dark:text-white leading-normal pt-0.5">
-                                        {q.question_text}
-                                    </h4>
-                                </div>
-
-                                {/* Star rating for scale type */}
-                                {q.question_type === 'scale' && (
-                                    <div className="space-y-2 pl-9">
-                                        <label className="block text-[9px] font-black uppercase tracking-wider text-gray-400">
-                                            Rating
-                                        </label>
-                                        <div className="flex gap-1.5 text-2xl">
-                                            {Array.from({ length: maxScore }).map((_, i) => {
-                                                const star = i + 1;
-                                                return (
-                                                    <span key={i}
-                                                        className={`focus:outline-none ${
-                                                            val.rating !== null && star <= val.rating ? 'text-amber-400' : 'text-gray-200 dark:text-gray-800'
-                                                        }`}>★</span>
-                                                );
-                                            })}
-                                        </div>
-                                        {val.rating !== null ? (
-                                            <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">{val.rating} / {maxScore}</span>
-                                        ) : (
-                                            <span className="text-[10px] text-gray-400 italic">No rating submitted</span>
-                                        )}
-                                    </div>
-                                )}
-
-                                {/* Yes / No for yes_no type */}
-                                {q.question_type === 'yes_no' && (
-                                    <div className="space-y-2 pl-9">
-                                        <label className="block text-[9px] font-black uppercase tracking-wider text-gray-400">
-                                            Response
-                                        </label>
-                                        <div className="flex gap-2">
-                                            <span className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
-                                                val.rating === 1
-                                                    ? 'bg-emerald-500 text-white'
-                                                    : 'bg-gray-100 dark:bg-gray-800 text-gray-450 opacity-40'
-                                            }`}>✓ Yes</span>
-                                            <span className={`px-4 py-1.5 rounded-xl text-xs font-bold ${
-                                                val.rating === 0
-                                                    ? 'bg-rose-500 text-white'
-                                                    : 'bg-gray-100 dark:bg-gray-800 text-gray-455 opacity-40'
-                                            }`}>✕ No</span>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Comment text input */}
-                                <div className="pl-9 space-y-1.5">
-                                    <label className="block text-[9px] font-black uppercase tracking-wider text-gray-400">
-                                        Comments / Remarks
-                                    </label>
-                                    <div className="w-full bg-gray-50 dark:bg-gray-850/50 border border-gray-100 dark:border-gray-800 px-4 py-2.5 rounded-xl text-xs font-medium text-gray-700 dark:text-gray-300">
-                                        {val.comment ? val.comment : <span className="text-gray-400 italic">No comments provided.</span>}
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-        </div>
+        <AdminPage description="Rate your own work in this cycle. Save a draft and finish later if you like." actions={mine.picker || undefined}>
+            {body()}
+        </AdminPage>
     );
 };
 

@@ -1,3 +1,4 @@
+import 'package:hrms/config/api_config.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'dart:async';
 import 'widgets/outlook_mail_widgets.dart';
@@ -22,6 +23,7 @@ import 'widgets/timer_widget.dart';
 import 'widgets/presence_card.dart';
 import 'widgets/day_progress_card.dart';
 import 'widgets/day_type_banner.dart';
+import 'widgets/working_time_info.dart';
 
 class EmployeeDashboardPage extends StatefulWidget {
   const EmployeeDashboardPage({super.key});
@@ -646,6 +648,7 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> {
                     const SizedBox(height: 10),
                     DayTypeBanner(info: d.dayInfo!),
                   ],
+                  if (d.workingTime != null && dp != null) WorkingTimeButton(time: d.workingTime!, progress: dp),
                   if (pr != null && pr.isVisible) ...[
                     const SizedBox(height: 10),
                     PresenceCard(presence: pr),
@@ -1183,7 +1186,7 @@ class _ReadyForDayStrip extends StatelessWidget {
                         Flexible(
                           child: Text(
                             presence?.availability != null
-                                ? '${presence!.availability} (Teams)'
+                                ? '${presence!.displayLabel} (Teams)'
                                 : isCheckedIn
                                     ? (hasActiveBreak ? 'On break' : 'Working')
                                     : 'Tap check-in to start',
@@ -1698,7 +1701,7 @@ class _AnnouncementsCarousel extends StatelessWidget {
                         if (hasImage)
                           Positioned.fill(
                             child: Image.network(
-                              a.imageUrl!,
+                              ApiConfig.fileUrl(a.imageUrl!),
                               headers: StorageService.fileHeaders,
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => const SizedBox.shrink(),

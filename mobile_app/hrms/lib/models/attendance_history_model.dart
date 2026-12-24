@@ -3,6 +3,9 @@ class MonthlyAttendance {
   final String dayName;
   final String checkIn;
   final String checkOut;
+  /// The time falls on the morning after the shift began
+  final bool checkInNextDay;
+  final bool checkOutNextDay;
   final String shift;
   final bool isWeekend;
   final String status;
@@ -21,6 +24,8 @@ class MonthlyAttendance {
     required this.dayName,
     required this.checkIn,
     required this.checkOut,
+    this.checkInNextDay = false,
+    this.checkOutNextDay = false,
     required this.shift,
     required this.isWeekend,
     required this.status,
@@ -41,6 +46,8 @@ class MonthlyAttendance {
       dayName: json['day_name'] ?? '',
       checkIn: json['check_in'] ?? '-',
       checkOut: json['check_out'] ?? '-',
+      checkInNextDay: json['check_in_next_day'] == true,
+      checkOutNextDay: json['check_out_next_day'] == true,
       shift: json['shift'] ?? '-',
       isWeekend: json['is_weekend'] ?? false,
       status: json['status'] ?? 'absent',

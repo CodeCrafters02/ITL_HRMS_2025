@@ -247,6 +247,7 @@ class TimeEntry(models.Model):
 
 
 class KRAMaster(models.Model):
+    company = models.ForeignKey('app.Company', on_delete=models.CASCADE, null=True, blank=True, related_name='kra_masters')
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     department = models.ForeignKey('app.Department', on_delete=models.SET_NULL, null=True, blank=True, related_name='kra_masters')
@@ -261,6 +262,7 @@ class KRAMaster(models.Model):
 
 
 class KPIMaster(models.Model):
+    company = models.ForeignKey('app.Company', on_delete=models.CASCADE, null=True, blank=True, related_name='kpi_masters')
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     kra_master = models.ForeignKey(KRAMaster, on_delete=models.SET_NULL, null=True, blank=True, related_name='kpis')
@@ -281,6 +283,7 @@ class EmployeeKRA(models.Model):
     reviewer = models.ForeignKey('app.Employee', on_delete=models.SET_NULL, null=True, blank=True, related_name='kra_reviews')
     weightage = models.IntegerField(default=0)
     target_description = models.TextField(blank=True)
+    self_mapped = models.BooleanField(default=False)  # added by the employee, not assigned by an admin
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -319,6 +322,7 @@ class EmployeeSkill(models.Model):
 
 
 class AppraisalCycle(models.Model):
+    company = models.ForeignKey('app.Company', on_delete=models.CASCADE, null=True, blank=True, related_name='appraisal_cycles')
     name = models.CharField(max_length=255)
     start_date = models.DateField()
     end_date = models.DateField()
@@ -350,6 +354,8 @@ class AppraisalEvaluation(models.Model):
     manager_overall_rating = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     hr_overall_rating = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     status = models.CharField(max_length=30, default='draft')
+    hike_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    hike_applied_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"{self.employee} - {self.cycle.name} ({self.status})"
@@ -465,6 +471,7 @@ class Course(models.Model):
     is_compliance = models.BooleanField(default=False)
     compliance_due_days = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    company = models.ForeignKey('app.Company', on_delete=models.CASCADE, null=True, blank=True, related_name='courses')
     created_by = models.ForeignKey('app.Employee', on_delete=models.SET_NULL, null=True, blank=True, related_name='courses_created')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -921,6 +928,8 @@ class PresenceState(models.Model):
     since = models.DateTimeField(null=True, blank=True)
     last_active_at = models.DateTimeField(null=True, blank=True)
     last_polled_at = models.DateTimeField(null=True, blank=True)
+    out_of_office = models.BooleanField(default=False)
+    ooo_message = models.TextField(blank=True, default='')
 
 
 class PresenceLog(models.Model):

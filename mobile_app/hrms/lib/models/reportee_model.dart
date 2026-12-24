@@ -6,6 +6,7 @@ class Reportee {
   final String fullName;
   final String? status;
   final String? teamsStatus;
+  final TeamsPresenceInfo presence;
   final String? departmentName;
   final String? designationName;
   final String? photo;
@@ -17,6 +18,7 @@ class Reportee {
     required this.fullName,
     this.status,
     this.teamsStatus,
+    this.presence = const TeamsPresenceInfo(),
     this.departmentName,
     this.designationName,
     this.photo,
@@ -30,6 +32,7 @@ class Reportee {
       fullName: json['full_name']?.toString() ?? '',
       status: json['status']?.toString(),
       teamsStatus: json['teams_status']?.toString(),
+      presence: TeamsPresenceInfo.fromJson(json),
       departmentName: json['department_name']?.toString(),
       designationName: json['designation_name']?.toString(),
       photo: json['photo']?.toString(),
@@ -38,7 +41,7 @@ class Reportee {
   }
 
   String get statusBucket => teamsStatusBucket(teamsStatus, status);
-  String get statusLabel => teamsStatusLabel(teamsStatus, status);
+  String get statusLabel => teamsDisplayLabel(teamsStatus, status, presence);
 
   String get initials {
     final parts = fullName.trim().split(' ');

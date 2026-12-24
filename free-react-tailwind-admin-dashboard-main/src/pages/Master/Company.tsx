@@ -1,16 +1,19 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
+import IconInfoTriangle from '../../components/Icon/IconInfoTriangle';
+import IconCircleCheck from '../../components/Icon/IconCircleCheck';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { setPageTitle } from '../../store/themeConfigSlice';
 import IconPencil from '../../components/Icon/IconPencil';
 import IconPlus from '../../components/Icon/IconPlus';
 import IconServer from '../../components/Icon/IconServer';
 import {
     apiRequest,
-    Avatar,
     Badge,
     Column,
     ServerTable,
     FilterSelect,
+    FilePicker,
     FormField,
     FormGrid,
     FormSectionTitle,
@@ -26,7 +29,7 @@ import {
     useServerTable,
 } from '../../components/Master';
 
-import Button from '../../components/Common/Button';
+import Button from '../../components/Master/Button';
 interface Company {
     id: number;
     name: string;
@@ -81,6 +84,8 @@ const COMPANY_FIELDS: (keyof FormState)[] = ['name', 'email', 'phone_number', 'a
 
 const MasterCompany = () => {
     const dispatch = useDispatch();
+    const location = useLocation();
+    const navigate = useNavigate();
     const table = useServerTable<Company>({ endpoint: ENDPOINT, filters: { has_admin: '' } });
     const { reload } = table;
 
@@ -90,10 +95,26 @@ const MasterCompany = () => {
     const [saving, setSaving] = useState(false);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
     const [logo, setLogo] = useState<File | null>(null);
+    const [freeAdmins, setFreeAdmins] = useState<{ id: number; username: string; email: string; first_name: string; last_name: string }[]>([]);
+    const [counts, setCounts] = useState<{ total: number; withAdmin: number; withoutAdmin: number } | null>(null);
+
+    const loadCounts = useCallback(() => {
+        const count = (params: Record<string, string>) => apiRequest<any>(ENDPOINT, { params: { ...params, page_size: 1 } }).then((d) => (Array.isArray(d) ? d.length : d?.count ?? 0));
+        Promise.all([count({}), count({ has_admin: 'true' }), count({ has_admin: 'false' })])
+            .then(([total, withAdmin, withoutAdmin]) => setCounts({ total, withAdmin, withoutAdmin }))
+            .catch(() => setCounts(null));
+    }, []);
 
     useEffect(() => {
         dispatch(setPageTitle('Company Management'));
-    }, [dispatch]);
+        loadCounts();
+    }, [dispatch, loadCounts]);
+
+    /** Administrators who can be given to a company: unassigned ones, plus its current admin. */
+    const loadFreeAdmins = (company: Company | null) =>
+        apiRequest<any>('/app/admin-register/', { params: { unassigned: 'true', page_size: 1000, ordering: 'username', include_id: company?.admin_id ?? undefined } })
+            .then((d) => setFreeAdmins(Array.isArray(d) ? d : d?.results || []))
+            .catch(() => setFreeAdmins([]));
 
     const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((current) => ({ ...current, [e.target.name]: e.target.value }));
 
@@ -105,7 +126,15 @@ const MasterCompany = () => {
         setModalOpen(true);
     };
 
-    const openEdit = (company: Company) => {
+    // Opened from "Add company" on the dashboard; the state is cleared so a refresh does not reopen the form
+    useEffect(() => {
+        if (!(location.state as { add?: boolean } | null)?.add) return;
+        openAdd();
+        navigate(location.pathname, { replace: true, state: null });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [location.state]);
+
+    const openEdit = (company: Company, toAdmin = false) => {
         setEditing(company);
         setForm({
             ...EMPTY_FORM,
@@ -126,9 +155,12 @@ const MasterCompany = () => {
             admin_last_name: company.admin_last_name_value || '',
         });
         setLogo(null);
-        setStep(1);
+        setStep(toAdmin ? 2 : 1);
+        loadFreeAdmins(company);
         setModalOpen(true);
     };
+
+    const adminChanged = !!editing && form.admin !== (editing.admin_id ? String(editing.admin_id) : '');
 
     const companyError = () => {
         if (!form.name.trim()) return 'Company name is required.';
@@ -139,6 +171,10 @@ const MasterCompany = () => {
     };
 
     const adminError = () => {
+        if (editing) {
+            if (!form.admin) return 'Choose an administrator for this company.';
+            if (adminChanged) return '';
+        }
         if (!form.admin_username_input.trim()) return 'Admin username is required.';
         if (!form.admin_email_input.trim()) return 'Admin email is required.';
         // A new company always needs a password; on edit it is only changed when filled in
@@ -164,7 +200,8 @@ const MasterCompany = () => {
         const data = new FormData();
         COMPANY_FIELDS.forEach((field) => data.append(field, form[field]));
         if (editing && form.admin) data.append('admin', form.admin);
-        if (includeAdmin) {
+        // A newly chosen administrator keeps their own details; only the current one's are edited here
+        if (includeAdmin && !adminChanged) {
             data.append('admin_username_input', form.admin_username_input.trim());
             data.append('admin_email_input', form.admin_email_input.trim());
             data.append('admin_first_name', form.admin_first_name);
@@ -179,6 +216,7 @@ const MasterCompany = () => {
             notifySuccess(editing ? 'Company updated.' : 'Company added.');
             setModalOpen(false);
             reload();
+            loadCounts();
         } catch (err: any) {
             notifyError(err?.message, editing ? 'Could not update the company' : 'Could not add the company');
         } finally {
@@ -198,16 +236,19 @@ const MasterCompany = () => {
                         <p className="truncate text-xs text-slate-500 dark:text-slate-400">{company.admin_email}</p>
                     </div>
                 ) : (
-                    <Badge tone="warning" dot>
-                        Not assigned
-                    </Badge>
+                    <button type="button" onClick={() => openEdit(company, true)} className="rounded-full focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300/40">
+                        <Badge tone="warning" dot>
+                            Assign admin
+                        </Badge>
+                    </button>
                 ),
         },
-        { key: 'phone', header: 'Phone', className: 'whitespace-nowrap', render: (company) => company.phone_number || <span className="text-slate-400">–</span> },
+        { key: 'phone', header: 'Phone', className: 'whitespace-nowrap', hideBelow: 'xl', render: (company) => company.phone_number || <span className="text-slate-400">–</span> },
         {
             key: 'location',
             header: 'Location',
             sortKey: 'location',
+            hideBelow: 'xl',
             render: (company) => (
                 <div className="max-w-[220px]">
                     <p className="truncate">{company.location || <span className="text-slate-400">–</span>}</p>
@@ -219,7 +260,14 @@ const MasterCompany = () => {
                 </div>
             ),
         },
-        { key: 'employees', header: 'Employees', sortKey: 'employee_count', align: 'right', className: 'tabular-nums', render: (company) => company.employee_count ?? '–' },
+        {
+            key: 'employees',
+            header: 'Employees',
+            sortKey: 'employee_count',
+            align: 'right',
+            hideBelow: 'sm',
+            render: (company) => <span className="text-base font-bold tabular-nums text-slate-900 dark:text-white">{company.employee_count ?? '–'}</span>,
+        },
         {
             key: 'actions',
             header: 'Actions',
@@ -236,8 +284,12 @@ const MasterCompany = () => {
 
     return (
         <MasterPage
-            title="Company Management"
-            description="Registered companies, their profiles and the administrator responsible for each."
+            description="Registered organisations, their profiles and the administrator responsible for each."
+            stats={[
+                { label: 'Companies', value: counts?.total, sub: 'on the platform', icon: <IconServer />, onClick: () => table.setFilter('has_admin', ''), active: !table.filters.has_admin },
+                { label: 'With an admin', value: counts?.withAdmin, sub: 'ready to manage', icon: <IconCircleCheck />, tone: 'success', onClick: () => table.setFilter('has_admin', 'true'), active: table.filters.has_admin === 'true' },
+                { label: 'Need an admin', value: counts?.withoutAdmin, sub: counts?.withoutAdmin ? 'assign one below' : 'all covered', icon: <IconInfoTriangle />, tone: 'warning', onClick: () => table.setFilter('has_admin', 'false'), active: table.filters.has_admin === 'false' },
+            ]}
             actions={
                 <Button type="button" onClick={openAdd}>
                     <IconPlus className="h-4 w-4" />
@@ -250,10 +302,11 @@ const MasterCompany = () => {
                 columns={columns}
                 rowKey={(company) => company.id}
                 noun="companies"
-                searchPlaceholder="Search name, email, location or phone"
+                title="All companies"
+                searchPlaceholder="Search name, email or location"
                 filters={
                     <>
-                        <FilterSelect label="Administrator" value={table.filters.has_admin} onChange={(value) => table.setFilter('has_admin', value)} options={ADMIN_OPTIONS} allLabel="Any" />
+                        <FilterSelect label="Administrator" value={table.filters.has_admin} onChange={(value) => table.setFilter('has_admin', value)} options={ADMIN_OPTIONS} allLabel="Any admin status" />
                     </>
                 }
                 emptyIcon={<IconServer className="h-6 w-6" />}
@@ -263,6 +316,7 @@ const MasterCompany = () => {
 
             <MasterModal
                 open={modalOpen}
+                icon={<IconServer />}
                 onClose={() => setModalOpen(false)}
                 title={editing ? `Edit ${editing.name}` : 'Add company'}
                 description={editing ? 'Update the company profile or its administrator account.' : 'Create the company profile, then its administrator account.'}
@@ -293,17 +347,8 @@ const MasterCompany = () => {
                                     <FormField label="Address" htmlFor="company_address" required wide>
                                         <textarea id="company_address" name="address" className="form-textarea min-h-[72px]" value={form.address} onChange={handleChange} />
                                     </FormField>
-                                    <FormField label={editing ? 'Replace logo' : 'Logo'} htmlFor="company_logo" hint="Optional. PNG or JPG." wide>
-                                        <div className="flex items-center gap-3">
-                                            {editing && <Avatar name={editing.name} src={editing.logo_url} square />}
-                                            <input
-                                                id="company_logo"
-                                                type="file"
-                                                accept="image/*"
-                                                className="form-input file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary"
-                                                onChange={(e) => setLogo(e.target.files?.[0] || null)}
-                                            />
-                                        </div>
+                                    <FormField label="Logo" htmlFor="company_logo" wide>
+                                        <FilePicker id="company_logo" accept="image/*" file={logo} onPick={setLogo} hint="Optional. PNG or JPG." currentImage={editing?.logo_url} />
                                     </FormField>
                                 </FormGrid>
 
@@ -327,6 +372,29 @@ const MasterCompany = () => {
                             </>
                         ) : (
                             <>
+                                {editing && (
+                                    <div className="mb-6">
+                                        <FormSectionTitle>Who manages this company</FormSectionTitle>
+                                        <FormField
+                                            label="Administrator"
+                                            htmlFor="company_admin_pick"
+                                            required
+                                            hint={freeAdmins.length <= (editing.admin_id ? 1 : 0) ? 'No unassigned administrators. Create one on the Administrators page first.' : 'Only administrators without a company are listed.'}
+                                        >
+                                            <select id="company_admin_pick" name="admin" className="form-select" value={form.admin} onChange={(e) => setForm((current) => ({ ...current, admin: e.target.value }))}>
+                                                <option value="">Select an administrator</option>
+                                                {freeAdmins.map((a) => (
+                                                    <option key={a.id} value={a.id}>
+                                                        {[a.first_name, a.last_name].filter(Boolean).join(' ') || a.username} — {a.email}
+                                                        {String(a.id) === String(editing.admin_id ?? '') ? ' (current)' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </FormField>
+                                    </div>
+                                )}
+                                {(!editing || (editing.admin_id && !adminChanged)) && (
+                                <>
                                 <FormSectionTitle>{editing ? 'Administrator account' : 'New administrator account'}</FormSectionTitle>
                                 <FormGrid>
                                     <FormField label="First name" htmlFor="company_admin_first_name">
@@ -348,6 +416,8 @@ const MasterCompany = () => {
                                         <input id="company_admin_confirm" name="admin_confirm_password" type="password" className="form-input" autoComplete="new-password" value={form.admin_confirm_password} onChange={handleChange} />
                                     </FormField>
                                 </FormGrid>
+                                </>
+                                )}
                             </>
                         )}
                     </ModalBody>
@@ -364,13 +434,13 @@ const MasterCompany = () => {
                         <Button type="button" variant="secondary" onClick={() => setModalOpen(false)} disabled={saving}>
                             Cancel
                         </Button>
-                        {!isAdminStep && (!editing || editing.admin_id) && (
+                        {!isAdminStep && (
                             <Button type="button" onClick={goToAdminStep} disabled={saving} variant={editing ? 'outline' : 'primary'}>
-                                {editing ? 'Edit administrator' : 'Next: administrator'}
+                                {editing ? (editing.admin_id ? 'Administrator' : 'Assign administrator') : 'Next: administrator'}
                             </Button>
                         )}
                         {(editing || isAdminStep) && (
-                            <Button type="submit" disabled={saving}>
+                            <Button type="submit" loading={saving}>
                                 {saving ? 'Saving...' : editing ? 'Save changes' : 'Add company'}
                             </Button>
                         )}

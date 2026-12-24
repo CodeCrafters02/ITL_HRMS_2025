@@ -749,11 +749,11 @@ class _ExploreTabState extends State<_ExploreTab> {
   Future<void> _enrollFromSaved(Json w) async {
     final course = LmsService.n(w['course']).toInt();
     setState(() => _busyId = course);
-    final r = await LmsService.enroll(course);
+    final r = await LmsService.requestTraining(course: course);
     if (r.success) await LmsService.removeWishlist(LmsService.n(w['id']).toInt());
     if (!mounted) return;
     setState(() => _busyId = null);
-    lmsToast(context, r.success ? 'Enrolled successfully' : r.message ?? 'Enrollment failed', error: !r.success);
+    lmsToast(context, r.success ? 'Enrollment request sent for approval' : r.message ?? 'Request failed', error: !r.success);
     if (r.success) {
       await h._load();
       h.goTo(0);
@@ -1060,7 +1060,7 @@ class _ExploreTabState extends State<_ExploreTab> {
                                     minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
                                   ),
                                   child: Text(
-                                    _busyId == course ? 'Enrolling…' : 'Enroll now',
+                                    _busyId == course ? 'Sending…' : 'Request enrollment',
                                     style: const TextStyle(fontSize: 13),
                                   ),
                                 ),

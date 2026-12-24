@@ -12,10 +12,9 @@ export interface PaginationProps {
     className?: string;
 }
 
-const navBtn =
-    'h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#121e32] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-brand dark:hover:text-brand-400 hover:border-brand-200 dark:hover:border-brand-900/60 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white dark:disabled:hover:bg-[#121e32] disabled:hover:border-slate-200 transition-all font-semibold text-xs flex items-center gap-1.5 shadow-xs';
-
-const pageBtn = 'min-w-[34px] h-8 px-2.5 rounded-xl text-xs font-bold transition-all duration-150';
+const pageBtn =
+    'inline-flex h-11 min-w-[2.75rem] items-center justify-center rounded-xl px-2.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:min-w-[2.25rem]';
+const idleBtn = 'text-slate-600 enabled:hover:bg-slate-100';
 
 /** Backend-driven pager: shows ‹ Prev  … 4 5 6 …  Next ›. It never slices data; it only reports the requested page. */
 export const Pagination: React.FC<PaginationProps> = ({ page, pageSize, totalCount, pageSizeOptions = [10, 25, 50, 100], onPageChange, onPageSizeChange, entityLabel = 'entries', loading, className = '' }) => {
@@ -43,82 +42,47 @@ export const Pagination: React.FC<PaginationProps> = ({ page, pageSize, totalCou
     if (totalCount <= 0) return null;
 
     return (
-        <div className={`flex flex-col items-center justify-between gap-3.5 border-t border-slate-200/80 bg-slate-50/70 px-5 py-4 text-xs backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#0b1320]/60 sm:flex-row sm:px-6 ${className}`}>
-            <div className="flex flex-wrap items-center justify-center gap-3 text-slate-600 dark:text-slate-400 sm:justify-start">
-                <span>
-                    Showing <span className="font-semibold text-slate-900 dark:text-white">{from}</span> to <span className="font-semibold text-slate-900 dark:text-white">{to}</span> of{' '}
-                    <span className="inline-flex items-center rounded-full border border-brand-200/60 bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand dark:border-brand-900/50 dark:bg-brand-950/60 dark:text-brand-400">{totalCount}</span> {entityLabel}
+        <div className={`flex flex-col gap-3 border-t border-slate-100 px-4 py-4 text-[13px] sm:flex-row sm:items-center sm:justify-between sm:px-6 ${className}`}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-slate-500">
+                <span className="whitespace-nowrap">
+                    Showing <b className="font-semibold text-slate-900">{from}</b>–<b className="font-semibold text-slate-900">{to}</b> of <b className="font-semibold text-slate-900">{totalCount.toLocaleString('en-IN')}</b> {entityLabel}
                 </span>
-
                 {onPageSizeChange && (
-                    <div className="ml-1 flex items-center gap-1.5 border-slate-200 pl-2 dark:border-slate-700 sm:ml-2 sm:border-l">
-                        <span className="text-slate-500 dark:text-slate-400">Show</span>
-                        <select
-                            className="form-select cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs transition-all focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-slate-700 dark:bg-[#121e32] dark:text-slate-200"
-                            value={pageSize}
-                            onChange={(e) => onPageSizeChange(Number(e.target.value))}
-                        >
-                            {Array.from(new Set([...pageSizeOptions, pageSize])).sort((a, b) => a - b).map((opt) => (
-                                <option key={opt} value={opt}>
-                                    {opt}
-                                </option>
-                            ))}
+                    <label className="mb-0 hidden items-center gap-2 whitespace-nowrap font-normal sm:flex">
+                        Rows per page
+                        <select className="form-select h-9 w-[4.75rem] rounded-xl border-slate-200 py-0 pl-3 pr-8 text-[13px] font-semibold" value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
+                            {Array.from(new Set([...pageSizeOptions, pageSize]))
+                                .sort((a, b) => a - b)
+                                .map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt}
+                                    </option>
+                                ))}
                         </select>
-                        <span className="text-slate-500 dark:text-slate-400">per page</span>
-                    </div>
+                    </label>
                 )}
             </div>
 
             {totalPages > 1 && (
-                <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => onPageChange(current - 1)} disabled={current <= 1} className={navBtn} title="Previous page">
-                        <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clipRule="evenodd" />
-                        </svg>
-                        <span>Prev</span>
+                <nav className="flex items-center justify-between gap-1 sm:justify-end" aria-label="Pagination">
+                    <button type="button" onClick={() => onPageChange(current - 1)} disabled={current <= 1} className={`${pageBtn} ${idleBtn}`}>
+                        Previous
                     </button>
-
-                    <div className="hidden items-center gap-1.5 sm:flex">
-                        {items.map((it) =>
-                            it === 'left' || it === 'right' ? (
-                                <button
-                                    key={it}
-                                    type="button"
-                                    title={it === 'left' ? 'Back 2 pages' : 'Forward 2 pages'}
-                                    onClick={() => onPageChange(it === 'left' ? Math.max(1, current - 2) : Math.min(totalPages, current + 2))}
-                                    className={`${pageBtn} border border-slate-200 bg-white text-slate-500 shadow-xs hover:border-brand-200 hover:bg-brand-50/50 hover:text-brand dark:border-slate-700/80 dark:bg-[#121e32] dark:hover:bg-slate-800 dark:hover:text-brand-400`}
-                                >
-                                    …
-                                </button>
-                            ) : (
-                                <button
-                                    key={it}
-                                    type="button"
-                                    onClick={() => onPageChange(it)}
-                                    aria-current={it === current ? 'page' : undefined}
-                                    className={`${pageBtn} ${
-                                        it === current
-                                            ? 'scale-105 bg-gradient-to-r from-brand to-brand-dark text-white shadow-md shadow-brand/25 ring-2 ring-brand/20'
-                                            : 'border border-slate-200 bg-white text-slate-600 shadow-xs hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand dark:border-slate-700/80 dark:bg-[#121e32] dark:text-slate-300 dark:hover:border-brand-800 dark:hover:bg-slate-800 dark:hover:text-brand-400'
-                                    }`}
-                                >
-                                    {it}
-                                </button>
-                            )
-                        )}
-                    </div>
-
-                    <span className="px-2 text-xs font-bold text-brand dark:text-brand-400 sm:hidden">
-                        {current} / {totalPages}
-                    </span>
-
-                    <button type="button" onClick={() => onPageChange(current + 1)} disabled={current >= totalPages} className={navBtn} title="Next page">
-                        <span>Next</span>
-                        <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" />
-                        </svg>
+                    {items.map((it) =>
+                        it === 'left' || it === 'right' ? (
+                            <button key={it} type="button" aria-label={it === 'left' ? 'Earlier pages' : 'Later pages'} title={it === 'left' ? 'Earlier pages' : 'Later pages'} onClick={() => onPageChange(it === 'left' ? Math.max(1, current - 3) : Math.min(totalPages, current + 3))} className={`${pageBtn} ${idleBtn}`}>
+                                …
+                            </button>
+                        ) : (
+                            <button key={it} type="button" onClick={() => onPageChange(it)} aria-current={it === current ? 'page' : undefined} className={`${pageBtn} ${it === current ? 'bg-brand text-white' : idleBtn}`}>
+                                {it}
+                            </button>
+                        )
+                    )}
+                    <button type="button" onClick={() => onPageChange(current + 1)} disabled={current >= totalPages} className={`${pageBtn} ${idleBtn}`}>
+                        Next
                     </button>
-                </div>
+                </nav>
             )}
         </div>
     );

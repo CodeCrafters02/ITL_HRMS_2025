@@ -870,6 +870,8 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                             _pill(holiday && (r.holidayName ?? '').isNotEmpty ? 'Holiday · ${r.holidayName}' : (future && !off ? 'Upcoming' : st.label), future && !off ? const Color(0xFF94A3B8) : st.color, icon: future && !off ? null : st.icon),
                             if (today) _pill('Today', AppStitchTheme.primary, solid: true),
                             if (r.isLate && !future) _pill(r.lateDuration != null && r.lateDuration!.isNotEmpty ? 'Late ${r.lateDuration}' : 'Late', const Color(0xFFEC4899)),
+                            if (off && !future && r.overtimeHours != '-' && r.overtimeHours.isNotEmpty && r.overtimeHours != '0')
+                              _pill('Overtime ${_hours(r.overtimeHours)}', const Color(0xFF8B5CF6), icon: Icons.bolt_rounded),
                           ],
                         ),
                         if (hasTimes) ...[
@@ -889,7 +891,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                                 ),
                                 const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFEF4444)),
                                 const SizedBox(width: 4),
-                                Text(_short(r.checkOut), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+                                Text('${_short(r.checkOut)}${r.checkOutNextDay ? ' next day' : ''}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
                               ],
                             ),
                           ),
@@ -991,9 +993,9 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
               const SizedBox(height: 18),
               Row(
                 children: [
-                  Expanded(child: _bigStat('Check in', _clock(r.checkIn), Icons.login_rounded, r.isLate ? const Color(0xFFEC4899) : const Color(0xFF10B981))),
+                  Expanded(child: _bigStat(r.checkInNextDay ? 'Check in, next day' : 'Check in', _clock(r.checkIn), Icons.login_rounded, r.isLate ? const Color(0xFFEC4899) : const Color(0xFF10B981))),
                   const SizedBox(width: 10),
-                  Expanded(child: _bigStat('Check out', _clock(r.checkOut), Icons.logout_rounded, const Color(0xFFEF4444))),
+                  Expanded(child: _bigStat(r.checkOutNextDay ? 'Check out, next day' : 'Check out', _clock(r.checkOut), Icons.logout_rounded, const Color(0xFFEF4444))),
                   const SizedBox(width: 10),
                   Expanded(child: _bigStat('Worked', _clock(r.totalHours), Icons.timer_rounded, AppStitchTheme.primary)),
                 ],

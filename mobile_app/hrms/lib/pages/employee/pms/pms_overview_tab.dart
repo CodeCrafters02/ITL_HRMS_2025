@@ -1,3 +1,4 @@
+import 'package:hrms/config/api_config.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -210,7 +211,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                           initials: '${_emp['initials'] ?? ''}'.isEmpty ? null : '${_emp['initials']}',
                         )
                       : CachedNetworkImage(
-                          imageUrl: photo,
+                          imageUrl: ApiConfig.fileUrl(photo),
                           httpHeaders: StorageService.fileHeaders,
                           width: 50,
                           height: 50,

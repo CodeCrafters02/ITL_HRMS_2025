@@ -12,6 +12,7 @@ import ChatFloatingButton from '../ChatFloatingButton';
 import { isSessionValid, initTabSession, clearAllSessionData } from '../../utils/sessionManager';
 
 import { loadBranding } from '../../theme/brandingStore';
+import { adminTitle } from './adminTitles';
 const DefaultLayout = ({ children }: PropsWithChildren) => {
     const themeConfig = useSelector((state: IRootState) => state.themeConfig);
     const dispatch = useDispatch();
@@ -21,6 +22,8 @@ const DefaultLayout = ({ children }: PropsWithChildren) => {
     const isHubPage = 
         (role === 'admin' && ['/admin/hub', '/admin/learning'].includes(location.pathname)) ||
         (role === 'employee' && ['/employee/hub'].includes(location.pathname));
+
+    const isHrPage = !!adminTitle(location.pathname);
 
     const [showLoader, setShowLoader] = useState(true);
     const [showTopButton, setShowTopButton] = useState(false);
@@ -111,7 +114,8 @@ const DefaultLayout = ({ children }: PropsWithChildren) => {
                     )}
                 </div>
 
-                {!themeConfig.isQuizActive && <ChatFloatingButton />}
+                {/* Admins open Teams chat from the top bar and the menu, so nothing covers the row actions */}
+                {!themeConfig.isQuizActive && role !== 'admin' && <ChatFloatingButton />}
 
                 {/* BEGIN APP SETTING LAUNCHER */}
                 {/* END APP SETTING LAUNCHER */}
@@ -127,14 +131,16 @@ const DefaultLayout = ({ children }: PropsWithChildren) => {
 
                     <div className={`main-content flex flex-col min-h-screen ${isHubPage ? 'ltr:!ml-0 rtl:!mr-0' : ''}`}>
                         {/* BEGIN TOP NAVBAR */}
-                        <div className={`sticky top-0 z-20 lg:z-[48] ${themeConfig.isQuizActive ? 'pointer-events-none opacity-50 select-none' : ''}`}>
+                        <div className={`sticky top-0 z-[48] ${themeConfig.isQuizActive ? 'pointer-events-none opacity-50 select-none' : ''}`}>
                             <Header />
                         </div>
                         {/* END TOP NAVBAR */}
 
                         {/* BEGIN CONTENT AREA */}
                         <Suspense>
-                            <div className={`${themeConfig.animation} p-6 animate__animated`}>{children}</div>
+                            <div className={`${themeConfig.animation} animate__animated ${isHrPage ? 'hr-console flex-1 p-4 sm:p-6' : 'p-6'}`}>
+                                {isHrPage ? <div className="mx-auto max-w-[1600px]">{children}</div> : children}
+                            </div>
                         </Suspense>
                         {/* END CONTENT AREA */}
 

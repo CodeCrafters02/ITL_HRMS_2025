@@ -2,6 +2,12 @@ class PresenceSummary {
   final bool lockedCheckin;
   final bool lockedCheckout;
   final String? availability;
+  final String? currentLabel;
+  final bool outOfOffice;
+  final String oooMessage;
+  final String? dayType;
+  final String? dayLabel;
+  final String? dayDetail;
   final String? currentSince;
   final bool hasAttendance;
   final int overtimeSeconds;
@@ -23,6 +29,12 @@ class PresenceSummary {
     required this.lockedCheckin,
     required this.lockedCheckout,
     this.availability,
+    this.currentLabel,
+    this.outOfOffice = false,
+    this.oooMessage = '',
+    this.dayType,
+    this.dayLabel,
+    this.dayDetail,
     this.currentSince,
     this.hasAttendance = false,
     this.overtimeSeconds = 0,
@@ -40,6 +52,12 @@ class PresenceSummary {
     required this.sessions,
     DateTime? fetchedAt,
   }) : fetchedAt = fetchedAt ?? DateTime.now();
+
+  /// "In a meeting", "Busy", "Do not disturb"... falling back to the raw Teams availability.
+  String get displayLabel => currentLabel ?? availability ?? 'Unknown';
+
+  /// Holiday, weekly off or full-day leave: every worked minute is overtime.
+  bool get isOffDay => dayType == 'holiday' || dayType == 'weekly_off' || dayType == 'leave';
 
   bool get hasData => timeline.isNotEmpty || statuses.isNotEmpty || sessions.isNotEmpty;
   bool get isVisible => availability != null || hasAttendance || timeline.isNotEmpty;
@@ -79,6 +97,12 @@ class PresenceSummary {
       lockedCheckin: locked['checkin'] == true,
       lockedCheckout: locked['checkout'] == true,
       availability: (j['current'] as Map?)?['availability']?.toString(),
+      currentLabel: (j['current'] as Map?)?['label']?.toString(),
+      outOfOffice: (j['current'] as Map?)?['out_of_office'] == true,
+      oooMessage: (j['current'] as Map?)?['ooo_message']?.toString() ?? '',
+      dayType: (j['day'] as Map?)?['type']?.toString(),
+      dayLabel: (j['day'] as Map?)?['label']?.toString(),
+      dayDetail: (j['day'] as Map?)?['detail']?.toString(),
       currentSince: (j['current'] as Map?)?['since']?.toString(),
       hasAttendance: j['attendance'] != null,
       overtimeSeconds: ((j['overtime'] as Map?)?['seconds'] as num?)?.toInt() ?? 0,

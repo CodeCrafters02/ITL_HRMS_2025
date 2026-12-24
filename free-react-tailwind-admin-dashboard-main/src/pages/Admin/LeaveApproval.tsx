@@ -1,285 +1,73 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconSearch from '../../components/Icon/IconSearch';
-import IconChecks from '../../components/Icon/IconChecks';
-import IconX from '../../components/Icon/IconX';
-import Flatpickr from 'react-flatpickr';
-import 'flatpickr/dist/flatpickr.css';
-import DataTable, { Column } from '../../components/Common/DataTable';
-
-import PageHeader from '../../components/Common/PageHeader';
-import StatCard, { StatGrid } from '../../components/Common/StatCard';
+import { useState } from 'react';
 import IconClipboardText from '../../components/Icon/IconClipboardText';
-import IconInfoTriangle from '../../components/Icon/IconInfoTriangle';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+import { AdminPage, apiRequest, askReason, Badge, Column, confirmAction, DateRangeFilter, Decide, formatDate, Identity, notifyError, notifySuccess, ServerTable, usePage, useServerTable } from '../../components/Master';
 
-type LeaveRequest = {
-    id: number;
-    employee_name: string;
-    manager_name: string;
-    leave_type: string;
-    leave_duration?: string | null;
-    from_date: string;
-    to_date: string;
-    reason: string;
-    status: string;
+type Leave = { id: number; employee_name: string; manager_name: string; leave_type: string; leave_duration?: string | null; from_date: string; to_date: string; reason: string };
+
+export const leavePeriod = (r: { from_date: string; to_date: string }) => (r.from_date === r.to_date ? formatDate(r.from_date) : `${formatDate(r.from_date)} to ${formatDate(r.to_date)}`);
+const length = (r: Leave) => {
+    if (/half/i.test(r.leave_duration || '')) return 'Half day';
+    const days = Math.round((Date.parse(r.to_date) - Date.parse(r.from_date)) / 86_400_000) + 1;
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
 };
 
-function formatLeaveDuration(v?: string | null): string {
-    if (v == null || v === '') return '—';
-    const s = String(v).trim().toLowerCase();
-    if (s === 'half_day' || s === 'half day') return 'Half day';
-    if (s === 'full_day' || s === 'full day') return 'Full day';
-    return String(v).trim();
-}
-
 const LeaveApproval = () => {
-    const dispatch = useDispatch();
-    const [items, setItems] = useState<LeaveRequest[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [search, setSearch] = useState('');
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [dateRange, setDateRange] = useState<any>(['', '']);
+    usePage('Leave approval');
+    const table = useServerTable<Leave>({ endpoint: '/app/pending-leaves/', filters: { from_date: '', to_date: '' } });
+    const [busy, setBusy] = useState<number | null>(null);
 
-    useEffect(() => {
-        dispatch(setPageTitle('Leave Approval'));
-    }, [dispatch]);
-
-    const headers = (): Record<string, string> => {
-        const token = localStorage.getItem('access_token');
-        return token ? { Authorization: `Bearer ${token}` } : {};
-    };
-
-    const fetchPending = async () => {
-        setLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/pending-leaves/`);
-            url.searchParams.set('page', String(page));
-            url.searchParams.set('page_size', String(pageSize));
-            if (search.trim()) url.searchParams.set('search', search.trim());
-            if (dateRange[0]) url.searchParams.set('from_date', dateRange[0].toISOString().split('T')[0]);
-            if (dateRange[1]) url.searchParams.set('to_date', dateRange[1].toISOString().split('T')[0]);
-
-            const resp = await fetch(url.toString(), { headers: headers() });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || 'Failed to fetch pending leaves');
-
-            setItems(data.results || []);
-            setTotalCount(data.count || 0);
-        } catch (e: any) {
-            Swal.fire('Error', e.message, 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        setLoading(true);
-        const timeout = setTimeout(() => fetchPending(), 300);
-        return () => clearTimeout(timeout);
-    }, [search, page, pageSize, dateRange]);
-
-    const handleAction = async (id: number, action: 'approve' | 'reject') => {
-        const title = action === 'approve' ? 'Approve Leave?' : 'Reject Leave?';
-        const confirmText = action === 'approve' ? 'Approve' : 'Reject';
-        
+    const decide = async (r: Leave, action: 'approve' | 'reject') => {
         let reason = '';
         if (action === 'reject') {
-            const { value: text } = await Swal.fire({
-                input: 'textarea',
-                inputLabel: 'Reason for rejection',
-                inputPlaceholder: 'Type your reason here...',
-                inputAttributes: { 'aria-label': 'Type your reason here' },
-                showCancelButton: true,
-                confirmButtonColor: '#e7515a',
-            });
-            if (text === undefined) return; // Cancelled
+            const text = await askReason(`Reject ${r.employee_name}’s leave?`, `${r.leave_type}, ${leavePeriod(r)}. They will see your reason.`, 'Reject leave');
+            if (text === null) return;
             reason = text;
-        } else {
-            const result = await Swal.fire({
-                title,
-                text: "You won't be able to revert this!",
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonColor: '#00abff',
-                cancelButtonColor: '#888ea8',
-                confirmButtonText: 'Yes, proceed!'
-            });
-            if (!result.isConfirmed) return;
-        }
-
+        } else if (!(await confirmAction(`Approve ${r.employee_name}’s leave?`, `${r.leave_type}, ${leavePeriod(r)}. This cannot be changed afterwards.`, 'Approve leave'))) return;
+        setBusy(r.id);
         try {
-            const resp = await fetch(`${API_BASE_URL}/app/pending-leaves/${id}/${action}/`, {
-                method: 'POST',
-                headers: { ...headers(), 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reason })
-            });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || `Failed to ${action}`);
-
-            Swal.fire('Success', data.detail, 'success');
-            fetchPending();
+            await apiRequest(`/app/pending-leaves/${r.id}/${action}/`, { method: 'POST', body: { reason } });
+            notifySuccess(action === 'approve' ? 'Leave approved' : 'Leave rejected');
         } catch (e: any) {
-            Swal.fire('Error', e.message, 'error');
+            notifyError(e.message, 'Your decision was not saved');
+        } finally {
+            setBusy(null);
+            table.reload();
         }
     };
 
-    const columns: Column<LeaveRequest>[] = [
+    const columns: Column<Leave>[] = [
+        { key: 'employee', header: 'Employee', sortKey: 'employee_name', render: (r) => <Identity name={r.employee_name} secondary={r.manager_name ? `Reports to ${r.manager_name}` : undefined} /> },
+        { key: 'type', header: 'Leave', sortKey: 'leave_type', render: (r) => <Badge tone="primary">{r.leave_type}</Badge> },
         {
-            key: 'employee_name',
-            title: 'Employee',
-            sortable: true,
-            render: (_val, r) => (
-                <div>
-                    <div className="font-bold text-gray-900 dark:text-white-light">{r.employee_name}</div>
-                    <div className="text-xs text-gray-400 mt-0.5">Manager: {r.manager_name}</div>
-                </div>
+            key: 'period',
+            header: 'Dates',
+            sortKey: 'from_date',
+            render: (r) => (
+                <>
+                    <span className="block font-semibold text-slate-900">{leavePeriod(r)}</span>
+                    <span className="block text-xs text-slate-500">{length(r)}</span>
+                </>
             ),
         },
-        {
-            key: 'leave_type',
-            title: 'Type',
-            sortable: true,
-            render: (leaveType) => (
-                <span className="font-medium text-brand-600 dark:text-brand-400 bg-brand-50/50 dark:bg-brand-900/20 rounded-lg px-2.5 py-0.5 text-xs whitespace-nowrap">
-                    {leaveType}
-                </span>
-            ),
-        },
-        {
-            key: 'from_date',
-            title: 'Period',
-            render: (_val, r) => (
-                <div className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                    {new Date(r.from_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                    <span className="mx-1 text-gray-400">→</span>
-                    {new Date(r.to_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                </div>
-            ),
-        },
-        {
-            key: 'leave_duration',
-            title: 'Duration',
-            render: (dur) => (
-                <span className="text-xs font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                    {formatLeaveDuration(dur)}
-                </span>
-            ),
-        },
-        {
-            key: 'reason',
-            title: 'Reason',
-            render: (reason) => (
-                <p className="text-xs text-gray-500 line-clamp-1 max-w-[220px]" title={reason}>
-                    {reason}
-                </p>
-            ),
-        },
-        {
-            key: 'actions',
-            title: 'Actions',
-            align: 'center',
-            width: '120px',
-            render: (_val, r) => (
-                <div className="flex items-center justify-center gap-2">
-                    <button
-                        onClick={() => handleAction(r.id, 'approve')}
-                        className="p-1.5 bg-green-500/10 text-green-600 hover:bg-green-500 hover:text-white rounded-lg transition-all shadow-sm"
-                        title="Approve"
-                    >
-                        <IconChecks className="w-4 h-4" />
-                    </button>
-                    <button
-                        onClick={() => handleAction(r.id, 'reject')}
-                        className="p-1.5 bg-red-500/10 text-red-600 hover:bg-red-500 hover:text-white rounded-lg transition-all shadow-sm"
-                        title="Reject"
-                    >
-                        <IconX className="w-4 h-4" />
-                    </button>
-                </div>
-            ),
-        },
+        { key: 'reason', header: 'Reason', render: (r) => <span className="line-clamp-2 max-w-xs" title={r.reason}>{r.reason || 'Not given'}</span> },
+        { key: 'decision', header: 'Decision', align: 'right', render: (r) => <Decide busy={busy === r.id} onApprove={() => decide(r, 'approve')} onReject={() => decide(r, 'reject')} /> },
     ];
 
     return (
-        <div className="space-y-6">
-            {/* Premium Header Banner */}
-            <PageHeader
-                icon={<IconChecks />}
-                title="Leave Approval Management"
-                subtitle="Review and manage pending leave requests from your workforce."
-                variant="rose"
-            />
-
-            {/* Quick Stats */}
-            <StatGrid cols={2}>
-                <StatCard label="Pending Requests" value={totalCount} loading={loading} tone="primary" icon={<IconClipboardText />} hint="Awaiting your decision" />
-                <StatCard label="Needs Attention" value={totalCount > 10 ? 'High' : 'Normal'} loading={loading} tone="warning" icon={<IconInfoTriangle />} hint="Based on queue size" />
-            </StatGrid>
-
-            {/* Reusable Data Table */}
-            <DataTable
+        <AdminPage description="Leave requests waiting for a decision. Decided requests move to leave history.">
+            <ServerTable
+                table={table}
                 columns={columns}
-                data={items}
-                totalCount={totalCount}
-                page={page}
-                pageSize={pageSize}
-                loading={loading}
-                search={search}
-                searchPlaceholder="Search by Employee or Leave Type..."
-                onSearchChange={(val) => {
-                    setSearch(val);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onPageChange={(p) => {
-                    setPage(p);
-                    setLoading(true);
-                }}
-                onPageSizeChange={(sz) => {
-                    setPageSize(sz);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onRefresh={fetchPending}
-                filters={
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-64">
-                            <Flatpickr
-                                options={{ mode: 'range', dateFormat: 'Y-m-d' }}
-                                className="form-input h-10 text-xs sm:text-sm px-3.5 rounded-xl border-[#cbd5e1] dark:border-[#1e293b] bg-white dark:bg-[#121e32] focus:border-brand focus:ring-2 focus:ring-brand/20 font-medium shadow-sm w-full"
-                                placeholder="Date Range Filter"
-                                value={dateRange}
-                                onChange={(date) => {
-                                    setDateRange(date);
-                                    setLoading(true);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        {(dateRange[0] || search) && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setDateRange(['', '']);
-                                    setSearch('');
-                                    setLoading(true);
-                                    setPage(1);
-                                }}
-                                className="h-10 px-3 text-xs font-semibold text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-xl border border-gray-200 dark:border-gray-700 transition-colors whitespace-nowrap shadow-sm"
-                                title="Reset filters"
-                            >
-                                Reset
-                            </button>
-                        )}
-                    </div>
-                }
+                rowKey={(r) => r.id}
+                noun="requests"
+                title="Waiting for approval"
+                searchPlaceholder="Employee or leave type"
+                filters={<DateRangeFilter from={table.filters.from_date} to={table.filters.to_date} onChange={table.setFilter} />}
+                emptyIcon={<IconClipboardText />}
+                emptyTitle="No leave requests are waiting"
+                emptyDescription="New requests will appear here as soon as employees send them."
             />
-        </div>
+        </AdminPage>
     );
 };
 

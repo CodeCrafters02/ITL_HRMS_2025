@@ -340,6 +340,7 @@ class Employee(models.Model):
     STATUS_CHOICES = [
         ('online', 'Online'),
         ('away', 'Away'),
+        ('busy', 'Busy'),
         ('dnd', 'Do Not Disturb'),
         ('offline', 'Offline'),
     ]
@@ -385,9 +386,33 @@ class RelievedEmployee(models.Model):
     employee = models.OneToOneField(Employee, on_delete=models.SET_NULL, null=True, blank=True, related_name='relieved_info')
     relieving_date = models.DateField()
     remarks = models.TextField(null=True, blank=True)
+    # False while the relieving date is still ahead; the employee keeps access until then
+    applied = models.BooleanField(default=True)
 
     def __str__(self):
         return f"Relieved: {self.employee}"
+
+    def apply(self):
+        """Deactivate the employee and take back the supplies issued to them."""
+        from django.db import transaction
+        with transaction.atomic():
+            emp = self.employee
+            if emp:
+                for row in EmployeeSupplyAssignment.objects.filter(employee=emp).select_related('supply_item'):
+                    SupplyItem.objects.filter(pk=row.supply_item_id).update(available_quantity=models.F('available_quantity') + 1)
+                    row.delete()
+                emp.is_active = False
+                emp.save()
+            self.applied = True
+            self.save(update_fields=['applied'])
+
+    @classmethod
+    def apply_due(cls, today=None):
+        from django.utils import timezone as _tz
+        due = list(cls.objects.filter(applied=False, relieving_date__lte=today or _tz.localdate()).select_related('employee'))
+        for r in due:
+            r.apply()
+        return len(due)
 
 #---------------------------ASSETS---------------------------------
 class FixedAsset(models.Model):
@@ -616,6 +641,7 @@ class Recruitment(models.Model):
         ('rejected', 'Rejected'),
     ]
 
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, null=True, blank=True, related_name='recruitments')
     reference_id = models.CharField(max_length=50, unique=True, null=True, blank=True)
     name = models.CharField(max_length=255)
     email = models.EmailField()
@@ -1074,7 +1100,8 @@ class Attendance(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    def calculate_work_duration(self):
+    def calculate_work_duration(self, limit=True):
+        """limit: count only the time inside the shift window. Admin edits are kept as entered."""
         if not self.check_in or not self.check_out:
             self.total_work_duration = None
             self.overtime_duration = None
@@ -1082,8 +1109,16 @@ class Attendance(models.Model):
             self.save()
             return
 
+        from employee import presence_engine
+        check_out, breaks_until = self.check_out, None
+        if limit and presence_engine.new_rule(self.date):
+            check_out = breaks_until = max(self.check_in, min(check_out, presence_engine.day_window(self.employee, self.date)[1]))
+
         # Total breaks
-        if hasattr(self, 'break_logs'):
+        if breaks_until:
+            total_breaks = sum((max(min(b.end, breaks_until) - b.start, timedelta())
+                                for b in self.break_logs.all() if b.start and b.end), timedelta())
+        elif hasattr(self, 'break_logs'):
             total_breaks = sum(
                 (b.end - b.start for b in self.break_logs.all() if b.start and b.end),
                 timedelta()
@@ -1092,8 +1127,10 @@ class Attendance(models.Model):
             total_breaks = timedelta()
 
         # Total worked time minus breaks
-        work_time = (self.check_out - self.check_in) - total_breaks
+        work_time = (check_out - self.check_in) - total_breaks
         active_shift = getattr(self.employee, 'shift_assigned', None)
+        if breaks_until and active_shift:
+            active_shift = active_shift.at(self.date)
 
         # Teams-presence attendance: hours = sum of presence sessions (gaps excluded)
         info = getattr(self, 'teams_info', None) if self.pk else None
@@ -1555,6 +1592,36 @@ class WFHRequest(models.Model):
     rejection_reason = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def place(self):
+        return 'office' if self.request_type == 'wfo' else 'home'
+
+    def move(self, to, text, by=None):
+        """Change where the person works and keep a record. The (#id) links the record to this request."""
+        e = self.employee
+        WorkLocationLog.objects.create(employee=e, from_location=e.work_location, to_location=to, changed_by=by, reason=f"{text} (#{self.pk}): {self.reason}")
+        e.work_location = to
+        e.save(update_fields=['work_location'])
+
+    @classmethod
+    def apply_due(cls, today=None):
+        """Start approved periods on their first day, and send people back after the last one."""
+        from django.utils import timezone as _tz
+        today, moved = today or _tz.localdate(), 0
+        recent = today - timedelta(days=60)
+        for r in cls.objects.filter(status='approved').filter(models.Q(to_date__gte=recent) | models.Q(to_date__isnull=True, from_date__gte=recent)).select_related('employee'):
+            mine = WorkLocationLog.objects.filter(employee=r.employee, reason__contains=f'(#{r.pk})')
+            last = WorkLocationLog.objects.filter(employee=r.employee).order_by('-id').first()
+            over = r.to_date and r.to_date < today
+            if over and mine.count() == 1 and last == mine.first() and 'period started' in last.reason and r.employee.work_location == r.place:
+                r.move(last.from_location, 'Approved period ended')  # only when nobody moved them since
+                moved += 1
+            elif not over and mine.filter(reason__startswith='Approved for later').count() == 1 and mine.count() == 1 and r.from_date <= today:
+                r.move(r.place, 'Approved period started')
+                mine.filter(reason__startswith='Approved for later').delete()
+                moved += 1
+        return moved
 
     def __str__(self):
         return f"WFH Request: {self.employee.full_name} ({self.status})"

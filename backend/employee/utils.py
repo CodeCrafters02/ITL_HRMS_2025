@@ -121,6 +121,17 @@ def calculate_effective_time(check_in, break_minutes=0, check_out=None, now=None
     }
 
 
+def sync_enrollment_progress(enrollment):
+    """Keep the saved progress and status in step with the finished lessons."""
+    from django.utils import timezone
+    total = enrollment.course.contents.count()
+    done = enrollment.lesson_progress.filter(is_completed=True).count()
+    enrollment.progress_percentage = min(100, round(done * 100 / total)) if total else 0
+    if done and enrollment.status == 'enrolled':
+        enrollment.status, enrollment.started_at = 'in_progress', enrollment.started_at or timezone.now()
+    enrollment.save(update_fields=['progress_percentage', 'status', 'started_at'])
+
+
 def issue_certificate_if_eligible(enrollment, request=None):
     """
     Auto-issue a course-completion Certificate once an employee has finished
@@ -131,29 +142,28 @@ def issue_certificate_if_eligible(enrollment, request=None):
     import uuid
     from django.core.files.base import ContentFile
     from django.utils import timezone
-    from .models import CourseContent, LessonProgress, Assessment, AssessmentAttempt, Certificate
+    from .models import CourseContent, LessonProgress, Assessment, AssessmentAttempt, Certificate, ComplianceAssignment
 
     course = enrollment.course
     employee = enrollment.employee
 
-    total_contents = CourseContent.objects.filter(course=course).count()
-    if total_contents == 0:
+    lessons = CourseContent.objects.filter(course=course).count()
+    quizzes = Assessment.objects.filter(course=course, questions__isnull=False).distinct()
+    if not lessons and not quizzes:
         return
-    completed = LessonProgress.objects.filter(enrollment=enrollment, is_completed=True).count()
-    if completed < total_contents:
+    if LessonProgress.objects.filter(enrollment=enrollment, is_completed=True).count() < lessons:
         return
-
-    for assessment in Assessment.objects.filter(course=course):
-        if not AssessmentAttempt.objects.filter(employee=employee, assessment=assessment, is_passed=True).exists():
-            return
-
-    if Certificate.objects.filter(employee=employee, course=course).exists():
+    passed = AssessmentAttempt.objects.filter(employee=employee, assessment__in=quizzes, is_passed=True).values('assessment').distinct().count()
+    if passed < len(quizzes):
         return
 
     if enrollment.status != 'completed':
-        enrollment.status = 'completed'
-        enrollment.completed_at = timezone.now()
-        enrollment.save(update_fields=['status', 'completed_at'])
+        enrollment.status, enrollment.completed_at, enrollment.progress_percentage = 'completed', timezone.now(), 100
+        enrollment.save(update_fields=['status', 'completed_at', 'progress_percentage'])
+    ComplianceAssignment.objects.filter(employee=employee, course=course).exclude(status='completed').update(status='completed', completed_at=timezone.now())
+
+    if Certificate.objects.filter(employee=employee, course=course).exists():
+        return
 
     from app.utils import generate_certificate_pdf
 

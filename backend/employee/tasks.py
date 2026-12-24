@@ -15,26 +15,25 @@ from notifications.models import UserNotification
 def sync_appraisal_cycle_statuses():
     """
     Runs every hour.
-    - draft/upcoming → active  when start_date <= today
-    - active         → completed when self_appraisal_deadline < now
+    - draft/upcoming -> active  on the start date, once the cycle has questions
+    - active -> completed  after the end date, when every deadline and approved extension has passed.
+      It stays open until the end date because HR writes the final appraisal after the last deadline.
     """
-    from .models import AppraisalCycle
+    from django.db.models import Q
+    from .models import AppraisalCycle, AppraisalExtension
     today = timezone.localdate()
     now   = timezone.now()
 
-    # Activate cycles whose start_date has arrived
     activated = AppraisalCycle.objects.filter(
-        status__in=['draft', 'upcoming'],
-        start_date__lte=today,
+        status__in=['draft', 'upcoming'], start_date__lte=today, end_date__gte=today,
+        pk__in=AppraisalCycle.objects.filter(questions__isnull=False).values('pk'),
     ).update(status='active')
 
-    # Complete cycles whose self_appraisal, manager_eval, and peer deadlines have all passed
-    from django.db.models import Q
     completed = AppraisalCycle.objects.filter(
-        Q(status='active') &
-        Q(self_appraisal_deadline__lt=now) &
-        Q(manager_eval_deadline__lt=now) &
-        (Q(peer_deadline__isnull=True) | Q(peer_deadline__lt=now))
+        Q(peer_deadline__isnull=True) | Q(peer_deadline__lt=now),
+        status='active', end_date__lt=today, self_appraisal_deadline__lt=now, manager_eval_deadline__lt=now,
+    ).exclude(
+        pk__in=AppraisalExtension.objects.filter(status='approved', extended_deadline__gt=now).values('cycle_id'),
     ).update(status='completed')
 
     return {'activated': activated, 'completed': completed}
@@ -124,11 +123,12 @@ def send_missing_checkout_alerts():
     now = timezone.now()
     today = timezone.localdate()
 
+    from employee.presence_engine import day_window, new_rule
     atts = Attendance.objects.filter(
-        date=today,
+        date__range=(today - timedelta(days=1), today),  # yesterday: shifts that end after midnight
         check_in__isnull=False,
         check_out__isnull=True,
-    ).select_related('employee', 'employee__shift_assigned', 'employee__user', 'employee__company').order_by('employee_id', 'id')
+    ).select_related('employee', 'employee__shift_assigned', 'employee__user', 'employee__company').order_by('employee_id', '-date', 'id')
 
     seen_employees: set = set()
     alerted = 0
@@ -137,12 +137,12 @@ def send_missing_checkout_alerts():
         emp = a.employee
 
         # One alert per employee per day regardless of duplicate rows
-        if emp.id in seen_employees:
+        if (emp.id, a.date) in seen_employees or (a.date < today and not new_rule(a.date)):
             continue
-        seen_employees.add(emp.id)
+        seen_employees.add((emp.id, a.date))
 
         from employee.presence_engine import is_working_day
-        if not is_working_day(emp, today):
+        if not is_working_day(emp, a.date):
             continue
 
         # Prefer employee's own assigned shift; fall back to any company shift
@@ -159,11 +159,12 @@ def send_missing_checkout_alerts():
             continue
 
         # Build shift checkout datetime; handle overnight shifts
-        checkout_dt = tz.localize(datetime.combine(today, shift.checkout))
-        if shift.checkin > shift.checkout:
+        shift = shift.at(a.date)
+        checkout_dt = tz.localize(datetime.combine(a.date, shift.checkout))
+        if shift.checkin >= shift.checkout:
             checkout_dt += timedelta(days=1)
 
-        if now < checkout_dt + timedelta(hours=2):
+        if now < (day_window(emp, a.date, now)[1] if new_rule(a.date) else checkout_dt + timedelta(hours=2)):
             continue
 
         # Stamp ALL duplicate rows for this employee+date so no row re-alerts
@@ -176,7 +177,7 @@ def send_missing_checkout_alerts():
         stamped_remarks = ' | '.join(existing_parts)
 
         Attendance.objects.filter(
-            employee=emp, date=today,
+            employee=emp, date=a.date,
             check_in__isnull=False, check_out__isnull=True,
         ).update(remarks=stamped_remarks)
 
@@ -184,8 +185,8 @@ def send_missing_checkout_alerts():
         shift_end_local = shift.checkout.strftime('%H:%M')
         title = "Checkout Reminder"
         message = (
-            f"Hi {emp.first_name}, you checked in today at {checkin_local} "
-            "but haven't checked out yet. Please check out before midnight or "
+            f"Hi {emp.first_name}, you checked in at {checkin_local} on {a.date:%d %b %Y} "
+            "but haven't checked out yet. Please check out now or "
             "your attendance will be marked as missing checkout."
         )
         _send_missing_checkout_fcm_and_inapp(emp, a, title, message)
@@ -193,7 +194,7 @@ def send_missing_checkout_alerts():
             emp, title, message,
             checkin_time=checkin_local,
             shift_end_time=shift_end_local,
-            attendance_date=today.strftime('%d %b %Y'),
+            attendance_date=a.date.strftime('%d %b %Y'),
         )
         alerted += 1
 
@@ -240,13 +241,14 @@ def send_late_checkout_morning_alert(employee_id, attendance_id):
 @shared_task
 def flag_missing_checkouts():
     """
-    Runs daily at 06:00 IST. Finds attendances from yesterday with check_in
-    but no check_out, marks MISSING_CHECKOUT in remarks, and sends in-app
+    Runs every 30 minutes. Finds attendances whose shift window has ended (2 hours
+    after the shift) with check_in but no check_out, marks MISSING_CHECKOUT in remarks, and sends in-app
     notification + FCM push + email to each affected employee.
     """
-    yesterday = timezone.localdate() - timedelta(days=1)
+    from employee.presence_engine import day_window, manual_locked
+    now, today = timezone.now(), timezone.localdate()
     atts = Attendance.objects.filter(
-        date=yesterday,
+        date__range=(today - timedelta(days=1), today),
         check_in__isnull=False,
         check_out__isnull=True,
     ).select_related('employee', 'employee__user')
@@ -254,10 +256,11 @@ def flag_missing_checkouts():
     count = 0
     for a in atts:
         note = 'MISSING_CHECKOUT'
-        if not a.remarks:
-            a.remarks = note
-        elif note not in (a.remarks or ''):
-            a.remarks = f"{a.remarks} | {note}"
+        if note in (a.remarks or ''):
+            continue  # already told
+        if now < day_window(a.employee, a.date, now)[1] or manual_locked(a.employee)[1]:
+            continue  # still running, or closed automatically from Teams
+        a.remarks = ' | '.join(p for p in (a.remarks, note) if p)
         a.save(update_fields=['remarks'])
 
         emp = a.employee

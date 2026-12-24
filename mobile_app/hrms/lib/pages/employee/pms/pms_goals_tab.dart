@@ -16,7 +16,6 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
   String _seg = 'mine';
   bool _loading = true;
   String? _error;
-  int? _me;
   List<Json> _kras = [], _kpis = [], _evals = [], _masters = [], _review = [];
   String _reviewFilter = 'all';
   String _search = '';
@@ -33,7 +32,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
       _loading = _kras.isEmpty && _masters.isEmpty;
       _error = null;
     });
-    _me = await PmsService.myEmployeeId();
+    await PmsService.myEmployeeId();
     final r = await Future.wait([
       PmsService.myKras(),
       PmsService.kpis(),
@@ -172,7 +171,6 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
     final kpis = _kpis
         .where((p) => p['kra_master'] != null && PmsService.n(p['kra_master']) == PmsService.n(k['kra_master']))
         .toList();
-    final isReviewer = k['reviewer'] != null && PmsService.n(k['reviewer']).toInt() == _me;
     final score = ev == null ? null : PmsService.n(ev['score']);
     return LmsCard(
       child: Column(
@@ -286,14 +284,6 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
               const SizedBox(height: 6),
               Text('"${ev['remarks']}"', style: Lc.body.copyWith(fontStyle: FontStyle.italic)),
             ],
-          ] else if (isReviewer) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => _evaluate(k, onDone: _load),
-              style: lmsSecondaryButton(height: 42).copyWith(foregroundColor: const WidgetStatePropertyAll(Pc.primary)),
-              icon: const Icon(Icons.rate_review_outlined, size: 18),
-              label: const Text('Evaluate this KRA'),
-            ),
           ],
         ],
       ),
@@ -367,13 +357,15 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                         ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Remove',
-                      onPressed: _busy == PmsService.n(k['id']).toInt() ? null : () => _unmap(k),
-                      icon: _busy == PmsService.n(k['id']).toInt()
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.delete_outline_rounded, color: Lc.danger),
-                    ),
+                    // The server only lets people remove KRAs they added themselves and that are not scored yet
+                    if (k['self_mapped'] == true && _evalFor(k) == null)
+                      IconButton(
+                        tooltip: 'Remove',
+                        onPressed: _busy == PmsService.n(k['id']).toInt() ? null : () => _unmap(k),
+                        icon: _busy == PmsService.n(k['id']).toInt()
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.delete_outline_rounded, color: Lc.danger),
+                      ),
                   ],
                 ),
               ),

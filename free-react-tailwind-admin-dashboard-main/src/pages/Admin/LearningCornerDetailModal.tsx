@@ -1,11 +1,6 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import IconFolder from '../../components/Icon/IconFolder';
-import IconMaximize from '../../components/Icon/IconMaximize';
-import IconArrowLeft from '../../components/Icon/IconArrowLeft';
-import IconArrowForward from '../../components/Icon/IconArrowForward';
+import { MasterModal, ModalBody } from '../../components/Master';
 
-import Button from '../../components/Common/Button';
 export type LearningCornerPreviewMedia = {
     id: number | null;
     url: string;
@@ -46,295 +41,80 @@ export function sanitizeLearningCornerLinks(links: LearningCornerLinkRow[] | nul
     return out;
 }
 
-type DetailFolder = 'images' | 'videos' | 'documents';
 
-type ImageGalleryPreview = {
-    title: string;
-    urls: string[];
-    index: number;
-};
-
-const mediaList = (r: LearningCornerPreviewResource) => r.media ?? [];
-
-const pickDefaultDetailFolder = (resource: LearningCornerPreviewResource): DetailFolder => {
-    const m = mediaList(resource);
-    if (m.some((x) => x.media_type === 'image')) return 'images';
-    if (m.some((x) => x.media_type === 'video')) return 'videos';
-    if (m.some((x) => x.media_type === 'document')) return 'documents';
-    return 'images';
-};
-
-const imageUrlsFromResource = (resource: LearningCornerPreviewResource): string[] =>
-    mediaList(resource)
-        .filter((x) => x.media_type === 'image')
-        .map((x) => x.url);
-
-type Props = {
+interface Props {
     resource: LearningCornerPreviewResource | null;
     onClose: () => void;
-};
+}
 
+const ROUND = 'absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-xl font-bold text-slate-800 shadow-lg hover:bg-white focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/40';
+
+/** Everything in a learning resource: images, videos, documents and links. */
 export default function LearningCornerDetailModal({ resource, onClose }: Props) {
-    const [detailFolder, setDetailFolder] = useState<DetailFolder>('images');
-    const [imageGallery, setImageGallery] = useState<ImageGalleryPreview | null>(null);
+    const [index, setIndex] = useState(0);
+    useEffect(() => setIndex(0), [resource?.id]);
 
-    useEffect(() => {
-        if (!resource) {
-            setImageGallery(null);
-            return;
-        }
-        setDetailFolder(pickDefaultDetailFolder(resource));
-    }, [resource?.id]);
-
-    if (!resource) return null;
-
-    const m = mediaList(resource);
-    const imgItems = m.filter((x) => x.media_type === 'image');
-    const vidItems = m.filter((x) => x.media_type === 'video');
-    const docItems = m.filter((x) => x.media_type === 'document');
-
-    const folderBtn = (id: DetailFolder, label: string, count: number) => (
-        <button
-            type="button"
-            key={id}
-            disabled={count === 0}
-            onClick={() => {
-                if (count > 0) setDetailFolder(id);
-            }}
-            className={`flex flex-col items-center justify-center gap-2 rounded-xl border p-4 text-center transition ${
-                count === 0
-                    ? 'opacity-40 cursor-not-allowed border-white-light dark:border-[#1b2e4b]'
-                    : detailFolder === id
-                      ? 'border-primary ring-2 ring-primary/40 bg-primary/5'
-                      : 'border-white-light dark:border-[#1b2e4b] hover:border-primary/50'
-            }`}
-        >
-            <IconFolder className="w-8 h-8 shrink-0 text-primary" />
-            <span className="font-semibold text-sm">{label}</span>
-            <span className="text-xs text-white-dark">
-                {count} file{count === 1 ? '' : 's'}
-            </span>
-        </button>
-    );
-
-    const detailBody = (
-        <div className="panel w-full max-w-3xl max-h-[92vh] overflow-auto dark:bg-[#0e1726]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start justify-between gap-4">
-                <div>
-                    <h3 className="text-xl font-bold">{resource.title}</h3>
-                    <p className="text-white-dark mt-1">{resource.description || 'No description provided.'}</p>
-                </div>
-                <Button variant="outline-danger" size="sm" type="button"  onClick={onClose}>
-                    Close
-                </Button>
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {folderBtn('images', 'Images', imgItems.length)}
-                {folderBtn('videos', 'Videos', vidItems.length)}
-                {folderBtn('documents', 'Documents', docItems.length)}
-            </div>
-
-            <div className="mt-5 min-h-[120px]">
-                {detailFolder === 'images' && (
-                    <div>
-                        {imgItems.length === 0 ? (
-                            <p className="text-sm text-white-dark">No images in this folder.</p>
-                        ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {imgItems.map((it) => {
-                                    const openGallery = () => {
-                                        const urls = imageUrlsFromResource(resource);
-                                        const idx = urls.indexOf(it.url);
-                                        setImageGallery({
-                                            title: resource.title,
-                                            urls,
-                                            index: idx >= 0 ? idx : 0,
-                                        });
-                                    };
-                                    return (
-                                        <div
-                                            key={it.id ?? it.url}
-                                            className="rounded-lg border-2 overflow-hidden bg-black/5 border-white-light dark:border-[#1b2e4b]"
-                                        >
-                                            <div className="relative">
-                                                <button type="button" className="block w-full text-left" onClick={openGallery}>
-                                                    <img src={it.url} alt={it.filename} className="w-full max-h-[240px] object-contain" />
-                                                </button>
-                                                <Button variant="outline" size="sm" className="absolute top-2 right-2 !p-2 rounded-md bg-[#0e1726]/90"
-                                                    type="button"
-                                                    
-                                                    aria-label="Open expanded preview"
-                                                    title="Expanded preview"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        openGallery();
-                                                    }}
-                                                >
-                                                    <IconMaximize className="w-4 h-4" />
-                                                </Button>
-                                            </div>
-                                            <span className="block text-xs text-white-dark truncate px-2 py-1">{it.filename || 'Image'}</span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {detailFolder === 'videos' && (
-                    <div>
-                        {vidItems.length === 0 ? (
-                            <p className="text-sm text-white-dark">No videos in this folder.</p>
-                        ) : (
-                            <div className="space-y-4">
-                                {vidItems.map((it) => (
-                                    <div
-                                        key={it.id ?? it.url}
-                                        className="rounded-lg border-2 p-3 bg-black/5 border-white-light dark:border-[#1b2e4b]"
-                                    >
-                                        <video src={it.url} controls className="w-full max-h-[320px] rounded-lg border border-white-light dark:border-[#1b2e4b] bg-black" />
-                                        <a
-                                            href={it.url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-success text-sm hover:underline inline-block mt-2"
-                                        >
-                                            Open in new tab ({it.filename || 'video'})
-                                        </a>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {detailFolder === 'documents' && (
-                    <div className="panel bg-[#f8f9fa] dark:bg-[#060818]">
-                        {docItems.length === 0 ? (
-                            <p className="text-sm text-white-dark">No documents in this folder.</p>
-                        ) : (
-                            <ul className="space-y-3 text-sm list-none p-0 m-0">
-                                {docItems.map((it) => (
-                                    <li
-                                        key={it.id ?? it.url}
-                                        className="flex items-center gap-3 rounded-md border px-3 py-2 border-white-light dark:border-[#1b2e4b] bg-white dark:bg-[#0e1726]"
-                                    >
-                                        <a href={it.url} target="_blank" rel="noreferrer" className="text-primary hover:underline truncate flex-1 min-w-0">
-                                            {it.filename || 'Open file'}
-                                        </a>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </div>
-                )}
-            </div>
-
-            {m.length === 0 && (
-                <p className="mt-4 text-sm text-white-dark">No uploaded files for this resource. Use external links below if available.</p>
-            )}
-
-            {(() => {
-                const externalLinks = sanitizeLearningCornerLinks(resource.links);
-                if (externalLinks.length === 0) return null;
-                return (
-                    <div className="mt-5 panel bg-warning-light/20 dark:bg-warning/10 border-warning/20">
-                        <h4 className="font-semibold mb-3 flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-warning"></span>
-                            External Resources
-                        </h4>
-                        <div className="flex flex-wrap gap-3">
-                            {externalLinks.map((link, idx) => (
-                                <a
-                                    key={`${link.url}-${idx}`}
-                                    href={link.url}
-                                    target="_blank"
-                                    rel="noreferrer noopener"
-                                    className="btn btn-sm btn-outline-warning bg-white dark:bg-[#060818] shadow-sm hover:scale-105 transition-transform"
-                                >
-                                    {link.title?.trim() || link.url}
-                                </a>
-                            ))}
-                        </div>
-                    </div>
-                );
-            })()}
-        </div>
-    );
+    const of = (type: LearningCornerPreviewMedia['media_type']) => (resource?.media || []).filter((m) => m.media_type === type);
+    const images = of('image');
+    const videos = of('video');
+    const documents = of('document');
+    const links = sanitizeLearningCornerLinks(resource?.links);
+    const image = images[index];
 
     return (
-        <>
-            {createPortal(
-                <div className="fixed inset-0 z-[9999] bg-black/60 p-4 flex items-center justify-center" onClick={onClose}>
-                    {detailBody}
-                </div>,
-                document.body
-            )}
-            {imageGallery &&
-                imageGallery.urls.length > 0 &&
-                createPortal(
-                    <div className="fixed inset-0 z-[10000] bg-black/70 p-4 flex items-center justify-center" onClick={() => setImageGallery(null)}>
-                        <div className="panel w-full max-w-4xl max-h-[92vh] overflow-auto dark:bg-[#0e1726]" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                    <h3 className="text-lg font-bold">{imageGallery.title}</h3>
-                                    {imageGallery.urls.length > 1 && (
-                                        <p className="text-xs text-white-dark mt-1">
-                                            Image {imageGallery.index + 1} of {imageGallery.urls.length}
-                                        </p>
-                                    )}
-                                </div>
-                                <Button variant="outline-danger" size="sm" type="button"  onClick={() => setImageGallery(null)}>
-                                    Close
-                                </Button>
-                            </div>
-                            <div className="mt-4 relative flex items-center justify-center min-h-[200px]">
-                                {imageGallery.urls.length > 1 && (
-                                    <Button variant="outline" className="absolute left-1 sm:left-2 top-1/2 z-10 -translate-y-1/2 !p-2.5 rounded-full bg-[#0e1726]/90 border-white-light"
-                                        type="button"
-                                        
-                                        aria-label="Previous image"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setImageGallery((prev) => {
-                                                if (!prev || prev.urls.length < 2) return prev;
-                                                const nextIndex = (prev.index - 1 + prev.urls.length) % prev.urls.length;
-                                                return { ...prev, index: nextIndex };
-                                            });
-                                        }}
-                                    >
-                                        <IconArrowLeft className="w-5 h-5" />
-                                    </Button>
-                                )}
-                                <img
-                                    src={imageGallery.urls[imageGallery.index]}
-                                    alt={`${imageGallery.title} (${imageGallery.index + 1})`}
-                                    className="w-full max-h-[72vh] object-contain rounded-lg border border-white-light dark:border-[#1b2e4b]"
-                                />
-                                {imageGallery.urls.length > 1 && (
-                                    <Button variant="outline" className="absolute right-1 sm:right-2 top-1/2 z-10 -translate-y-1/2 !p-2.5 rounded-full bg-[#0e1726]/90 border-white-light"
-                                        type="button"
-                                        
-                                        aria-label="Next image"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setImageGallery((prev) => {
-                                                if (!prev || prev.urls.length < 2) return prev;
-                                                const nextIndex = (prev.index + 1) % prev.urls.length;
-                                                return { ...prev, index: nextIndex };
-                                            });
-                                        }}
-                                    >
-                                        <IconArrowForward className="w-5 h-5" />
-                                    </Button>
+        <MasterModal open={!!resource} onClose={onClose} dismissible size="xl" title={resource?.title || ''}>
+            <ModalBody>
+                <div className="space-y-7">
+                    {image && (
+                        <div>
+                            <div className="relative overflow-hidden rounded-2xl bg-slate-100">
+                                <img src={image.url} alt={image.filename || `Image ${index + 1}`} className="mx-auto max-h-[60vh] w-full object-contain" />
+                                {images.length > 1 && (
+                                    <>
+                                        <button type="button" aria-label="Previous image" className={`${ROUND} left-3`} onClick={() => setIndex((index + images.length - 1) % images.length)}>
+                                            ‹
+                                        </button>
+                                        <button type="button" aria-label="Next image" className={`${ROUND} right-3`} onClick={() => setIndex((index + 1) % images.length)}>
+                                            ›
+                                        </button>
+                                    </>
                                 )}
                             </div>
+                            {images.length > 1 && (
+                                <p className="mt-2 text-center text-[13px] text-slate-500">
+                                    Image {index + 1} of {images.length}
+                                </p>
+                            )}
                         </div>
-                    </div>,
-                    document.body
-                )}
-        </>
+                    )}
+                    {resource?.description && <p className="max-w-prose whitespace-pre-wrap text-[15px] leading-relaxed text-slate-700">{resource.description}</p>}
+                    {videos.map((v) => (
+                        <figure key={v.id ?? v.url}>
+                            <video src={v.url} controls preload="metadata" className="max-h-[60vh] w-full rounded-2xl bg-black" />
+                            <figcaption className="mt-2 text-[13px] text-slate-500">{v.filename}</figcaption>
+                        </figure>
+                    ))}
+                    <LinkList title="Documents" items={documents.map((d) => ({ title: d.filename || 'Open document', url: d.url }))} />
+                    <LinkList title="Links" items={links} />
+                    {!images.length && !videos.length && !documents.length && !links.length && !resource?.description && <p className="py-10 text-center text-sm text-slate-500">Nothing has been added to this resource yet.</p>}
+                </div>
+            </ModalBody>
+        </MasterModal>
     );
 }
+
+const LinkList = ({ title, items }: { title: string; items: LearningCornerLinkRow[] }) =>
+    items.length ? (
+        <section>
+            <h3 className="mb-2 font-bold text-slate-900">{title}</h3>
+            <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200">
+                {items.map((l, i) => (
+                    <li key={`${l.url}-${i}`}>
+                        <a href={l.url} target="_blank" rel="noreferrer noopener" className="block break-words px-4 py-3 text-sm font-semibold text-brand hover:underline">
+                            {l.title || l.url}
+                        </a>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    ) : null;

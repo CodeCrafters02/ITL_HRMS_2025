@@ -1,485 +1,177 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { setPageTitle } from '../../../store/themeConfigSlice';
+import { useState } from 'react';
 import IconCalendar from '../../../components/Icon/IconCalendar';
-import PageHeader from '../../../components/Common/PageHeader';
-import Button from '../../../components/Common/Button';
-import DataTable, { Column } from '../../../components/Common/DataTable';
-import Modal from '../../../components/Common/Modal';
-import {
-    LeaveBalance,
-    LeaveDuration,
-    LeaveRequest,
-    LeaveStatus,
-    cancelLeaveRequest,
-    createLeaveRequest,
-    fetchLeaveBalances,
-    fetchMyLeaveRequests,
-} from './api';
+import { AdminPage, apiRequest, Badge, Button, Column, EmptyState, FilterSelect, formatDate, FormField, FormGrid, FormModal, Notice, notifyError, notifySuccess, SectionCard, ServerTable, usePage, useServerTable } from '../../../components/Master';
+import { count, dateSpan, daysBetween, isoDay, StatusCell, statusOptions, withdraw } from '../../../components/MyWork';
+import { LoadError, Loading, useFetch } from '../../../components/Performance';
+import type { LeaveBalance, LeaveRequest } from './api';
 
-type StatusFilter = 'all' | LeaveStatus;
-
-const statusStyleMap: Record<LeaveStatus, string> = {
-    Pending: 'bg-warning-light text-warning',
-    Approved: 'bg-success-light text-success',
-    Rejected: 'bg-danger-light text-danger',
-    Cancelled: 'bg-dark-light text-white-dark',
-};
-
-const formatDate = (date?: string) => {
-    if (!date) return '-';
-    const parsed = new Date(date);
-    if (Number.isNaN(parsed.getTime())) return date;
-    const day = String(parsed.getDate()).padStart(2, '0');
-    const month = String(parsed.getMonth() + 1).padStart(2, '0');
-    const year = parsed.getFullYear();
-    return `${day}/${month}/${year}`;
-};
-
-const dateDiff = (fromDate: string, toDate: string) => {
-    if (!fromDate || !toDate) return 0;
-    const from = new Date(fromDate);
-    const to = new Date(toDate);
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 0;
-    const diff = Math.floor((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    return Math.max(0, diff);
-};
-
-const getLocalTodayISO = (): string => {
-    const n = new Date();
-    return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-};
-
-/** Compare yyyy-mm-dd to local calendar "today" (avoids UTC midnight parsing issues). */
-const isLocalDateBeforeToday = (isoDate: string): boolean => {
-    const parts = isoDate.split('-').map(Number);
-    if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return false;
-    const [y, m, d] = parts;
-    const cand = new Date(y, m - 1, d);
-    cand.setHours(0, 0, 0, 0);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return cand.getTime() < today.getTime();
-};
-
-const formatLeaveDurationLabel = (d?: string) => (d === 'half_day' ? 'Half day' : 'Full day');
-
-const requestDayUnits = (fromDate: string, toDate: string, leaveDuration?: string) => {
-    const days = dateDiff(fromDate, toDate);
-    if (leaveDuration === 'half_day' && fromDate && toDate && fromDate === toDate) return 0.5;
-    return days;
-};
-
-const canCancelLeaveRequest = (request: LeaveRequest) => {
-    if (!(request.status === 'Pending' || request.status === 'Approved')) return false;
-    if (!request.from_date) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const from = new Date(request.from_date);
-    from.setHours(0, 0, 0, 0);
-    if (Number.isNaN(from.getTime())) return false;
-    // Allow cancellation only before leave starts, or on the start date.
-    return today.getTime() <= from.getTime();
-};
+const BLANK = { leave_type: '', from_date: '', to_date: '', reason: '', half: false };
+const days = (n: number) => count(Math.round(n * 2) / 2, 'day');
+/** Days that can still be asked for in the current month or year */
+export const daysLeft = (b: LeaveBalance) => Math.max(0, b.remaining_count - (b.pending_count || 0));
+const samePeriod = (b: LeaveBalance, iso: string) => iso.slice(0, b.accrual === 'monthly' ? 7 : 4) === isoDay().slice(0, b.accrual === 'monthly' ? 7 : 4);
+const lengthOf = (r: LeaveRequest) => (r.leave_duration === 'half_day' ? 'Half day' : days(daysBetween(r.from_date, r.to_date)));
 
 const ApplyLeave = () => {
-    const dispatch = useDispatch();
-    const [leaveBalances, setLeaveBalances] = useState<LeaveBalance[]>([]);
-    const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [submitting, setSubmitting] = useState(false);
-    const [cancellingId, setCancellingId] = useState<number | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [formError, setFormError] = useState<string | null>(null);
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-    const [search, setSearch] = useState('');
-    const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
-    const [showAllBalances, setShowAllBalances] = useState(false);
+    usePage('Leave');
+    const balances = useFetch<LeaveBalance[]>('/employee/leaves-list/?page_size=100', []);
+    const table = useServerTable<LeaveRequest>({ endpoint: '/employee/employee-leave-create/', filters: { status: '' } });
+    const [open, setOpen] = useState(false);
+    const [form, setForm] = useState(BLANK);
+    const [saving, setSaving] = useState(false);
+    const set = (patch: Partial<typeof BLANK>) => setForm((f) => ({ ...f, ...patch }));
+    const type = balances.data.find((b) => String(b.id) === form.leave_type);
+    const last = form.half ? form.from_date : form.to_date;
+    const asked = form.half && form.from_date ? 0.5 : Math.max(0, daysBetween(form.from_date, last));
 
-    // Pagination State
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
+    const over = !!type && !!form.from_date && samePeriod(type, form.from_date) && asked > daysLeft(type);
 
-    const [leaveType, setLeaveType] = useState<number | ''>('');
-    const [fromDate, setFromDate] = useState('');
-    const [toDate, setToDate] = useState('');
-    const [reason, setReason] = useState('');
-    const [leaveDuration, setLeaveDuration] = useState<LeaveDuration>('full_day');
-
-    const minLeaveDateStr = getLocalTodayISO();
-    const toDateInputMin =
-        leaveDuration === 'half_day' && fromDate
-            ? fromDate
-            : fromDate && fromDate >= minLeaveDateStr
-              ? fromDate
-              : minLeaveDateStr;
-
-    const loadData = useCallback(async () => {
-        setLoading(true);
-        setError(null);
-        try {
-            const [balances, requestsData] = await Promise.all([
-                fetchLeaveBalances(), 
-                fetchMyLeaveRequests({ 
-                    page, 
-                    page_size: pageSize, 
-                    search: search.trim(), 
-                    status: statusFilter 
-                })
-            ]);
-            setLeaveBalances(balances);
-            setLeaveRequests(requestsData.results);
-            setTotalCount(requestsData.count);
-            setTotalPages(requestsData.total_pages);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load leave data';
-            setError(message);
-        } finally {
-            setLoading(false);
-        }
-    }, [page, pageSize, search, statusFilter]);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Leave Application'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            loadData();
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [loadData]);
-
-    useEffect(() => {
-        if (leaveDuration === 'half_day' && fromDate) {
-            setToDate(fromDate);
-        }
-    }, [leaveDuration, fromDate]);
-
-    const totalBalance = useMemo(() => leaveBalances.reduce((sum, leave) => sum + (leave.period_total ?? leave.count), 0), [leaveBalances]);
-    const totalRemaining = useMemo(() => leaveBalances.reduce((sum, leave) => sum + leave.remaining_count, 0), [leaveBalances]);
-    const pendingCount = useMemo(() => leaveRequests.filter((request) => request.status === 'Pending').length, [leaveRequests]);
-    const approvedCount = useMemo(() => leaveRequests.filter((request) => request.status === 'Approved').length, [leaveRequests]);
-    const leaveBalancePreviewCount = 6;
-    const visibleLeaveBalances = useMemo(() => {
-        if (showAllBalances) return leaveBalances;
-        return leaveBalances.slice(0, leaveBalancePreviewCount);
-    }, [leaveBalances, showAllBalances]);
-
-    // Smart Pagination logic
-
-    const requestedDayUnits = useMemo(() => requestDayUnits(fromDate, toDate, leaveDuration), [fromDate, toDate, leaveDuration]);
-
-    const resetForm = () => {
-        setLeaveType('');
-        setFromDate('');
-        setToDate('');
-        setReason('');
-        setLeaveDuration('full_day');
-        setFormError(null);
+    const start = (id?: number) => {
+        setForm({ ...BLANK, leave_type: id ? String(id) : '' });
+        setOpen(true);
     };
-
-    const submitLeave = async (event: FormEvent) => {
-        event.preventDefault();
-        setFormError(null);
-
-        if (!leaveType) {
-            setFormError('Please select a leave type.');
-            return;
-        }
-        if (!fromDate || !toDate) {
-            setFormError('Please choose both from and to dates.');
-            return;
-        }
-        if (isLocalDateBeforeToday(fromDate)) {
-            setFormError('From date cannot be in the past.');
-            return;
-        }
-        if (isLocalDateBeforeToday(toDate)) {
-            setFormError('To date cannot be in the past.');
-            return;
-        }
-        if (new Date(fromDate).getTime() > new Date(toDate).getTime()) {
-            setFormError('From date cannot be after to date.');
-            return;
-        }
-        if (leaveDuration === 'half_day' && fromDate !== toDate) {
-            setFormError('Half day leave must use the same from and to date.');
-            return;
-        }
-
+    const send = async () => {
+        setSaving(true);
         try {
-            setSubmitting(true);
-            await createLeaveRequest({
-                leave_type: Number(leaveType),
-                from_date: fromDate,
-                to_date: toDate,
-                reason,
-                leave_duration: leaveDuration,
-            });
-            resetForm();
-            setIsApplyModalOpen(false);
-            setPage(1); // Reset to first page to see new request
-            await loadData();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to apply leave';
-            setFormError(message);
+            await apiRequest('/employee/employee-leave-create/', { method: 'POST', body: { leave_type: Number(form.leave_type), from_date: form.from_date, to_date: last, reason: form.reason.trim(), leave_duration: form.half ? 'half_day' : 'full_day' } });
+            notifySuccess('Leave request sent');
+            setOpen(false);
+            table.reload();
+            balances.reload();
+        } catch (e: any) {
+            notifyError(e.message, 'Your request was not sent');
         } finally {
-            setSubmitting(false);
+            setSaving(false);
         }
     };
-
-    const onCancelLeave = async (leaveId: number) => {
-        try {
-            setCancellingId(leaveId);
-            setError(null);
-            await cancelLeaveRequest(leaveId);
-            await loadData();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to cancel leave';
-            setError(message);
-        } finally {
-            setCancellingId(null);
-        }
+    const cancel = async (r: LeaveRequest) => {
+        const text = `${r.leave_type_name}, ${dateSpan(r.from_date, r.to_date)}. ${r.status === 'Approved' ? 'The days go back to your balance.' : 'Your manager will no longer see it.'}`;
+        if (!(await withdraw(`/employee/emp-leaves/${r.id}/cancel/`, 'Cancel this leave?', text, 'Cancel leave', 'Leave cancelled', 'POST'))) return;
+        table.reload();
+        balances.reload();
     };
-
     const columns: Column<LeaveRequest>[] = [
-        { key: 'leave_type_name', title: 'Leave Type', render: (v) => <span className="font-semibold">{v || '-'}</span> },
-        { key: 'leave_duration', title: 'Duration', hideBelow: 'md', render: (v) => formatLeaveDurationLabel(v) },
-        { key: 'from_date', title: 'From', render: (v) => formatDate(v) },
-        { key: 'to_date', title: 'To', render: (v) => formatDate(v) },
-        { key: 'days', title: 'Days', hideBelow: 'md', render: (_v, r) => requestDayUnits(r.from_date, r.to_date, r.leave_duration) },
-        { key: 'status', title: 'Status', render: (v) => <span className={`badge ${statusStyleMap[v as keyof typeof statusStyleMap]}`}>{v}</span> },
+        { key: 'type', header: 'Leave', render: (r) => <span className="font-semibold text-slate-900">{r.leave_type_name}</span> },
         {
-            key: 'reason', title: 'Reason', hideBelow: 'lg',
-            render: (_v, r) => (
-                <div className="max-w-[320px]">
-                    <p className="truncate" title={r.reason || ''}>{r.reason || '-'}</p>
-                    {r.status === 'Rejected' && r.rejection_reason && <p className="mt-1 whitespace-normal text-xs text-danger">Reason: {r.rejection_reason}</p>}
-                </div>
+            key: 'dates',
+            header: 'Dates',
+            render: (r) => (
+                <>
+                    <span className="block">{dateSpan(r.from_date, r.to_date)}</span>
+                    <span className="block text-[13px] text-slate-500">{lengthOf(r)}</span>
+                </>
             ),
         },
+        { key: 'reason', header: 'Reason', hideBelow: 'lg', render: (r) => <span className="line-clamp-2 max-w-sm break-words">{r.reason || 'Not given'}</span> },
+        { key: 'sent', header: 'Sent', hideBelow: 'xl', render: (r) => formatDate(r.created_at) },
+        { key: 'status', header: 'Status', render: (r) => <StatusCell status={r.status} reason={r.rejection_reason} /> },
         {
-            key: 'actions', title: 'Action', align: 'center',
-            render: (_v, r) =>
-                canCancelLeaveRequest(r) ? (
-                    <Button variant="outline-danger" size="sm" disabled={cancellingId === r.id} onClick={() => onCancelLeave(r.id)}>
-                        {cancellingId === r.id ? 'Cancelling...' : 'Cancel'}
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (r) =>
+                (r.status === 'Pending' || (r.status === 'Approved' && r.from_date >= isoDay())) && (
+                    <Button size="sm" variant="outline-danger" onClick={() => cancel(r)}>
+                        Cancel leave
                     </Button>
-                ) : (
-                    <span className="text-xs text-white-dark">-</span>
                 ),
         },
     ];
-
+    const ask = (
+        <Button onClick={() => start()} disabled={!balances.data.length}>
+            Ask for leave
+        </Button>
+    );
     return (
-        <div className="space-y-6 animate__animated animate__fadeIn">
-            <PageHeader
-                title="Leave Application"
-                subtitle="Apply for leave, track manager approvals, check your available leave balances, and review history."
-                icon={<IconCalendar />}
-                badge="Time Off & Leaves"
-                variant="primary"
-                actions={
-                    <Button className="w-full md:w-auto"
-                        type="button"
-                        
-                        onClick={() => {
-                            setLeaveDuration('full_day');
-                            setFormError(null);
-                            setIsApplyModalOpen(true);
-                        }}
-                    >
-                        Apply Leave
-                    </Button>
-                }
-            />
-
-            {error && (
-                <div className="panel border border-danger/30 bg-danger-light text-danger">
-                    <p className="font-semibold">{error}</p>
-                </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="panel">
-                    <p className="text-white-dark text-xs uppercase tracking-wide">Total Annual Balance</p>
-                    <p className="text-2xl font-bold mt-2">{totalBalance}</p>
-                </div>
-                <div className="panel">
-                    <p className="text-white-dark text-xs uppercase tracking-wide">Remaining Leaves</p>
-                    <p className="text-2xl font-bold mt-2 text-success">{totalRemaining}</p>
-                </div>
-                <div className="panel">
-                    <p className="text-white-dark text-xs uppercase tracking-wide">Pending Requests</p>
-                    <p className="text-2xl font-bold mt-2 text-warning">{pendingCount}</p>
-                </div>
-                <div className="panel">
-                    <p className="text-white-dark text-xs uppercase tracking-wide">Approved Requests</p>
-                    <p className="text-2xl font-bold mt-2 text-info">{approvedCount}</p>
-                </div>
-            </div>
-
-            <div className="panel">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-lg font-bold">Leave Balances</h3>
-                    {leaveBalances.length > leaveBalancePreviewCount && (
-                        <Button variant="outline" size="sm" type="button"  onClick={() => setShowAllBalances((prev) => !prev)}>
-                            {showAllBalances ? 'Show Less' : `Show All (${leaveBalances.length})`}
-                        </Button>
-                    )}
-                </div>
-                {loading && leaveBalances.length === 0 ? (
-                    <p className="text-white-dark">Loading balances...</p>
-                ) : leaveBalances.length === 0 ? (
-                    <p className="text-white-dark">No leave policies assigned yet.</p>
-                ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                        {visibleLeaveBalances.map((leave) => {
-                            const total = leave.period_total ?? leave.count;
-                            const percentUsed = total ? Math.min(100, Math.round((leave.used_count / total) * 100)) : 0;
+        <AdminPage description="See the days you have left, ask for time off, and follow your requests." actions={ask}>
+            <SectionCard title="Days you have left" description="Requests that wait for a decision are already taken off.">
+                {balances.error ? (
+                    <LoadError message={balances.error} onRetry={balances.reload} />
+                ) : balances.loading && !balances.data.length ? (
+                    <Loading rows={2} />
+                ) : balances.data.length ? (
+                    <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                        {balances.data.map((b) => {
+                            const total = b.period_total ?? b.count;
+                            const none = daysLeft(b) <= 0;
                             return (
-                                <div key={leave.id} className="rounded-md border border-white-light dark:border-[#1b2e4b] p-4 bg-white dark:bg-[#111c2d]">
-                                    <div className="mb-3 flex items-start justify-between gap-2">
-                                        <div>
-                                            <p className="font-semibold">{leave.leave_name}</p>
-                                            <p className="text-sm text-white-dark mt-1">{leave.remaining_count} / {total} remaining{leave.period_label ? ` (${leave.period_label})` : ''}</p>
-                                            {!!leave.carried_in && <p className="text-xs text-success mt-0.5">Includes {leave.carried_in} carried forward</p>}
-                                        </div>
-                                        <span className={`badge ${leave.is_paid ? 'bg-success-light text-success' : 'bg-dark-light text-white-dark'}`}>
-                                            {leave.is_paid ? 'Paid' : 'Unpaid'}
-                                        </span>
+                                <li key={b.id} className="flex min-w-0 flex-col rounded-2xl border border-slate-200 p-4">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <h3 className="min-w-0 break-words text-sm font-bold text-slate-800">{b.leave_name}</h3>
+                                        <Badge tone={b.is_paid ? 'success' : 'neutral'}>{b.is_paid ? 'Paid' : 'Unpaid'}</Badge>
                                     </div>
-                                    <div className="h-2 bg-[#ebedf2] dark:bg-[#1b2e4b] rounded-full overflow-hidden">
-                                        <div className="h-full bg-primary rounded-full" style={{ width: `${percentUsed}%` }} />
+                                    <p className="mt-3 flex items-baseline gap-1.5">
+                                        <span className={`text-3xl font-extrabold tabular-nums tracking-tight ${none ? 'text-slate-500' : 'text-slate-900'}`}>{daysLeft(b)}</span>
+                                        <span className="text-sm text-slate-600">of {days(total)}</span>
+                                    </p>
+                                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                                        <div className="h-full rounded-full bg-brand" style={{ width: `${total ? Math.max(0, Math.min(100, (daysLeft(b) / total) * 100)) : 0}%` }} />
                                     </div>
-                                    <div className="mt-3 flex items-center justify-between text-xs text-white-dark">
-                                        <span>Used: {leave.used_count}</span>
-                                        <span>{percentUsed}%</span>
-                                    </div>
-                                </div>
+                                    <p className="mb-3 mt-2 text-[13px] text-slate-500">
+                                        {b.period_label || (b.accrual === 'monthly' ? 'This month' : 'This year')}
+                                        {b.carried_in ? `, ${days(b.carried_in)} carried over` : ''}
+                                        {b.pending_count ? `, ${days(b.pending_count)} waiting for approval` : ''}
+                                    </p>
+                                    <Button size="sm" variant="outline" className="mt-auto" onClick={() => start(b.id)} aria-label={`Ask for ${b.leave_name}`}>
+                                        Ask for this leave
+                                    </Button>
+                                </li>
                             );
                         })}
-                    </div>
+                    </ul>
+                ) : (
+                    <EmptyState icon={<IconCalendar />} title="No leave types are set up for you" description="Ask HR to add a leave policy for your level." />
                 )}
-            </div>
-
-            <DataTable
-                title="My Leave Requests"
+            </SectionCard>
+            <ServerTable
+                table={table}
                 columns={columns}
-                data={leaveRequests}
-                loading={loading}
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={setPage}
-                onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(v) => { setSearch(v); setPage(1); }}
-                onRefresh={loadData}
-                searchPlaceholder="Search leave request..."
-                emptyMessage="No leave requests found"
-                entityLabel="requests"
-                filters={
-                    <select className="form-select h-10 w-44 rounded-xl" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}>
-                        <option value="all">All Statuses</option>
-                        <option value="Pending">Pending</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Rejected">Rejected</option>
-                        <option value="Cancelled">Cancelled</option>
-                    </select>
-                }
+                rowKey={(r) => r.id}
+                noun="requests"
+                title="My requests"
+                searchPlaceholder="Leave type or reason"
+                filters={<FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={statusOptions('Pending', 'Approved', 'Rejected', 'Cancelled')} />}
+                emptyIcon={<IconCalendar />}
+                emptyTitle="No leave requests yet"
+                emptyDescription="Your requests and your manager’s decision appear here."
             />
-
-            <Modal open={isApplyModalOpen} onClose={() => setIsApplyModalOpen(false)} title="Apply for Leave" size="2xl">
-                                {formError && (
-                                    <div className="mb-4 rounded-md border border-danger/30 bg-danger-light text-danger px-3 py-2 text-sm whitespace-pre-line">
-                                        {formError}
-                                    </div>
-                                )}
-                                <form className="space-y-4" onSubmit={submitLeave}>
-                                    <div>
-                                        <label className="form-label">Leave Type</label>
-                                        <select className="form-select" value={leaveType} onChange={(e) => setLeaveType(e.target.value ? Number(e.target.value) : '')} required>
-                                            <option value="">Select leave type</option>
-                                            {leaveBalances.map((leave) => (
-                                                <option key={leave.id} value={leave.id}>
-                                                    {leave.leave_name} ({leave.remaining_count} remaining)
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="form-label">Leave duration</label>
-                                        <div className="flex flex-wrap gap-4 mt-1">
-                                            <label className="flex items-center gap-2 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="leave_duration"
-                                                    className="form-radio"
-                                                    checked={leaveDuration === 'full_day'}
-                                                    onChange={() => setLeaveDuration('full_day')}
-                                                />
-                                                <span>Full day</span>
-                                            </label>
-                                            <label className="flex items-center gap-2 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="leave_duration"
-                                                    className="form-radio"
-                                                    checked={leaveDuration === 'half_day'}
-                                                    onChange={() => setLeaveDuration('half_day')}
-                                                />
-                                                <span>Half day (same from / to date)</span>
-                                            </label>
-                                        </div>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="form-label">From Date</label>
-                                            <input
-                                                type="date"
-                                                className="form-input"
-                                                min={minLeaveDateStr}
-                                                value={fromDate}
-                                                onChange={(e) => setFromDate(e.target.value)}
-                                                required
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="form-label">To Date</label>
-                                            <input
-                                                type="date"
-                                                className="form-input"
-                                                min={toDateInputMin}
-                                                value={toDate}
-                                                onChange={(e) => setToDate(e.target.value)}
-                                                disabled={leaveDuration === 'half_day'}
-                                                required
-                                            />
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label className="form-label">Reason</label>
-                                        <textarea
-                                            className="form-textarea min-h-[120px]"
-                                            value={reason}
-                                            onChange={(e) => setReason(e.target.value)}
-                                            placeholder="Enter leave reason..."
-                                            required
-                                        />
-                                    </div>
-                                    <div className="rounded-md bg-primary-light/20 text-primary px-3 py-2 text-sm">
-                                        Requested duration: <span className="font-bold">{requestedDayUnits || 0}</span> day(s)
-                                    </div>
-                                    <Button className="w-full" type="submit"  disabled={submitting}>
-                                        {submitting ? 'Submitting...' : 'Submit Leave Request'}
-                                    </Button>
-                                </form>
-            </Modal>
-        </div>
+            <FormModal open={open} onClose={() => setOpen(false)} title="Ask for leave" description="Your manager gets the request and decides." icon={<IconCalendar />} saving={saving} submitLabel="Send request" onSubmit={send}>
+                <FormGrid>
+                    <FormField label="Leave type" htmlFor="leave-type" required wide hint={type ? `${days(daysLeft(type))} left ${type.accrual === 'monthly' ? 'this month' : 'this year'}` : undefined}>
+                        <select id="leave-type" className="form-select" required value={form.leave_type} onChange={(e) => set({ leave_type: e.target.value })}>
+                            <option value="">Choose a leave type</option>
+                            {balances.data.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                    {b.leave_name}
+                                </option>
+                            ))}
+                        </select>
+                    </FormField>
+                    <FormField label={form.half ? 'Date' : 'First day'} htmlFor="leave-from" required wide={form.half}>
+                        <input id="leave-from" type="date" className="form-input" required min={isoDay()} value={form.from_date} onChange={(e) => set({ from_date: e.target.value, ...(form.to_date < e.target.value && { to_date: e.target.value }) })} />
+                    </FormField>
+                    {!form.half && (
+                        <FormField label="Last day" htmlFor="leave-to" required>
+                            <input id="leave-to" type="date" className="form-input" required min={form.from_date || isoDay()} value={form.to_date} onChange={(e) => set({ to_date: e.target.value })} />
+                        </FormField>
+                    )}
+                    <label className="flex min-h-[2.75rem] cursor-pointer items-center gap-3 text-sm font-semibold text-slate-800 sm:col-span-2">
+                        <input type="checkbox" className="form-checkbox" checked={form.half} onChange={(e) => set({ half: e.target.checked })} />
+                        Only half a day
+                    </label>
+                    <FormField label="Reason" htmlFor="leave-reason" required wide>
+                        <textarea id="leave-reason" className="form-textarea" rows={3} required maxLength={1000} value={form.reason} onChange={(e) => set({ reason: e.target.value })} />
+                    </FormField>
+                </FormGrid>
+                <div className="mt-4" aria-live="polite">
+                    {type && asked > 0 && (
+                        <Notice tone={over ? 'warning' : 'info'} title={asked === 0.5 ? 'You are asking for half a day' : `You are asking for ${days(asked)}`}>
+                            {!samePeriod(type, form.from_date) ? 'These days count against the balance of that month or year.' : over ? `You have ${days(daysLeft(type))} of ${type.leave_name} left. Every day from the first to the last counts, weekly offs and holidays included.` : `You will have ${days(daysLeft(type) - asked)} left.`}
+                        </Notice>
+                    )}
+                </div>
+            </FormModal>
+        </AdminPage>
     );
 };
 

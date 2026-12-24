@@ -1,3 +1,4 @@
+import 'package:hrms/config/api_config.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -910,7 +911,7 @@ class _MyTasksPageState extends State<MyTasksPage>
             ),
             child: CircleAvatar(
               radius: 10,
-              backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl, headers: StorageService.fileHeaders) : null,
+              backgroundImage: avatarUrl != null ? NetworkImage(ApiConfig.fileUrl(avatarUrl), headers: StorageService.fileHeaders) : null,
               backgroundColor: Colors.white,
               child: avatarUrl == null
                   ? Text(

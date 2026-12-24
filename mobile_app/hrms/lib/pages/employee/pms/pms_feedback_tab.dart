@@ -224,7 +224,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
           if (r == 'peer')
             ..._groupBy(
               byRole[r]!,
-              (a) => '${a['submitted_by_name'] ?? 'Reviewer #${a['submitted_by']}'}',
+              (a) => '${a['submitted_by_name'] ?? 'Colleague'}',
             ).entries.map((e) => _answerCard(r, e.value, title: e.key))
           else
             _answerCard(r, byRole[r]!),

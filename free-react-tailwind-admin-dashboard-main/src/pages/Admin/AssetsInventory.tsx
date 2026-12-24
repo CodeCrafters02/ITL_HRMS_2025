@@ -1,1676 +1,556 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { Tab } from '@headlessui/react';
-import { Dialog, Transition } from '@headlessui/react';
-import { useDispatch } from 'react-redux';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import Swal from 'sweetalert2';
-import IconX from '../../components/Icon/IconX';
+import { useCallback, useEffect, useState } from 'react';
+import IconPaperclip from '../../components/Icon/IconPaperclip';
 import IconPlus from '../../components/Icon/IconPlus';
-import IconPencil from '../../components/Icon/IconPencil';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
-import IconSearch from '../../components/Icon/IconSearch';
 import IconServer from '../../components/Icon/IconServer';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import PageHeader from '../../components/Common/PageHeader';
+import {
+    AdminPage, API_BASE_URL, apiRequest, Badge, Button, Column, confirmDanger, Decide, DetailGrid, EditDelete, fetchOptions, FilePicker, FilterSelect, formatDate, FormField, FormGrid, FormModal,
+    IconButton, Identity, MasterModal, ModalBody, notifyError, notifySuccess, Segmented, ServerTable, Tone, useCrud, usePage, useServerTable,
+} from '../../components/Master';
 
-import Button from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+type View = 'requests' | 'equipment' | 'supplies';
+type DocTarget = { field: 'fixed_asset' | 'supply_item'; id: number; label: string };
+type Props = { onDocs: (d: DocTarget) => void; tabs: JSX.Element };
+type Option = { value: string; label: string };
+const money = (v: any) => (v === null || v === undefined || v === '' ? 'Not set' : `₹${Number(v).toLocaleString('en-IN')}`);
+const opts = (map: Record<string, string>): Option[] => Object.entries(map).map(([value, label]) => ({ value, label }));
+const CATEGORY = { laptop: 'Laptop', monitor: 'Monitor', server: 'Server', furniture: 'Furniture', other: 'Other' } as Record<string, string>;
+const ASSET_STATUS: Record<string, [string, Tone]> = { available: ['Available', 'success'], in_use: ['In use', 'primary'], repair: ['In repair', 'warning'], scrapped: ['Scrapped', 'neutral'] };
+const KIND = { peripherals: 'Peripherals', stationery: 'Stationery', swag: 'Swag', cables: 'Cables', other: 'Other' } as Record<string, string>;
+const UNIT = { pcs: 'Pieces', box: 'Box', pack: 'Pack', meters: 'Metres' } as Record<string, string>;
+const DECISION: Record<string, [string, Tone]> = { pending: ['Waiting', 'warning'], approved: ['Approved', 'success'], rejected: ['Rejected', 'danger'], mixed: ['Partly decided', 'violet'] };
+const nameOf = (e: any) => [e.first_name, e.last_name].filter(Boolean).join(' ').trim() || e.employee_id || 'No name';
 
-type EmployeeOpt = { id: number; employee_id: string | null; first_name: string | null; last_name: string | null };
-
-type DocParent = { kind: 'fixed' | 'supply' | 'request'; id: number; label: string };
-
-const authJsonHeaders = (): HeadersInit => {
-    const token = localStorage.getItem('access_token');
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) h.Authorization = `Bearer ${token}`;
-    return h;
-};
-
-const authHeaders = (): HeadersInit => {
-    const token = localStorage.getItem('access_token');
-    const h: Record<string, string> = {};
-    if (token) h.Authorization = `Bearer ${token}`;
-    return h;
-};
-
-const parseList = async (res: Response) => {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.detail || res.statusText);
-    if (Array.isArray(data)) return { results: data, count: data.length };
-    return { results: data.results || [], count: data.count ?? 0 };
-};
-
-const empLabel = (e: EmployeeOpt) =>
-    `${(e.first_name || '').trim()} ${(e.last_name || '').trim()}`.trim() || e.employee_id || `#${e.id}`;
+const Select = ({ id, value, onChange, options, empty, ...rest }: { id: string; value: string; onChange: (v: string) => void; options: Option[]; empty?: string; required?: boolean }) => (
+    <select id={id} className="form-select" value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
+        {empty !== undefined && <option value="">{empty}</option>}
+        {options.map((o) => (
+            <option key={o.value} value={o.value}>
+                {o.label}
+            </option>
+        ))}
+    </select>
+);
 
 const AdminAssetsInventory = () => {
-    const dispatch = useDispatch();
-    const [employees, setEmployees] = useState<EmployeeOpt[]>([]);
-    /** Full variable (SKU) catalog for linking core assets + dropdowns */
-    const [supplyCatalog, setSupplyCatalog] = useState<{ id: number; item_code: string; item_name: string }[]>([]);
-
-    // Fixed assets
-    const [faList, setFaList] = useState<any[]>([]);
-    const [faPage, setFaPage] = useState(1);
-    const [faSearch, setFaSearch] = useState('');
-    const [faTotal, setFaTotal] = useState(0);
-    const [faLoading, setFaLoading] = useState(false);
-    const [faModal, setFaModal] = useState(false);
-    const [faEditId, setFaEditId] = useState<number | null>(null);
-    const [expandedFa, setExpandedFa] = useState<number[]>([]);
-    const [faForm, setFaForm] = useState({
-        asset_tag: '',
-        serial_number: '',
-        category: 'laptop',
-        model_brand: '',
-        purchase_date: '',
-        cost_price: '',
-        assigned_to: '' as string | number,
-        assignment_date: '',
-        warranty_expiry: '',
-        status: 'available',
-        notes: '',
-        variable_supply_item: '' as string | number,
-    });
-
-    // Supply
-    const [siList, setSiList] = useState<any[]>([]);
-    const [siPage, setSiPage] = useState(1);
-    const [siSearch, setSiSearch] = useState('');
-    const [siTotal, setSiTotal] = useState(0);
-    const [siLoading, setSiLoading] = useState(false);
-    const [siModal, setSiModal] = useState(false);
-    const [siEditId, setSiEditId] = useState<number | null>(null);
-    const [siForm, setSiForm] = useState({
-        item_code: '',
-        item_name: '',
-        sub_category: 'peripherals',
-        total_stock: 0,
-        available_quantity: 0,
-        reorder_level: 0,
-        unit_price: '',
-        last_restocked: '',
-        vendor_details: '',
-        unit_of_measure: 'pcs',
-        max_per_order: 10,
-        notes: '',
-    });
-    const [siImage, setSiImage] = useState<File | null>(null);
-
-    // Requests
-    const [arList, setArList] = useState<any[]>([]);
-    const [arPage, setArPage] = useState(1);
-    const [arSearch, setArSearch] = useState('');
-    const [arTotal, setArTotal] = useState(0);
-    const [arLoading, setArLoading] = useState(false);
-    const [arStatusFilter, setArStatusFilter] = useState('pending');
-    const [arModal, setArModal] = useState(false);
-    const [arEditId, setArEditId] = useState<number | null>(null);
-    const [arForm, setArForm] = useState({
-        requested_by: '' as string | number,
-        approval_status: 'pending',
-        remarks: '',
-        related_fixed_asset: '' as string | number,
-        related_supply_item: '' as string | number,
-    });
-    const [arImage, setArImage] = useState<File | null>(null);
-    const [approvalModal, setApprovalModal] = useState(false);
-    const [approvalData, setApprovalData] = useState({
-        batchId: '',
-        admin_action_type: 'repair',
-        employee_payment_amount: 0,
-    });
-
-    const [expandedBatches, setExpandedBatches] = useState<string[]>([]);
-
-    const toggleBatch = (bid: string) => {
-        setExpandedBatches((prev) => (prev.includes(bid) ? prev.filter((b) => b !== bid) : [...prev, bid]));
-    };
-
-    const processBatch = async (batchId: string, status: string, details?: any) => {
-        // If approving any asset request, we might need extra details (payment/action type)
-        if (status === 'approved' && !details) {
-            const batch = arList.filter(x => x.batch_id === batchId || String(x.id) === batchId);
-            const isCore = batch.some(x => x.related_fixed_asset);
-            const supplySubtotal = batch.reduce((acc, cur) => acc + (cur.related_supply_item ? (cur.requested_quantity * (cur.item_price || 0)) : 0), 0);
-            
-            setApprovalData({
-                batchId,
-                admin_action_type: isCore ? 'repair' : 'other',
-                employee_payment_amount: supplySubtotal, // Default to subtotal for supply items
-            });
-            setApprovalModal(true);
-            return;
-        }
-
-        try {
-            const body: any = { batch_id: batchId, status };
-            if (details) {
-                body.admin_action_type = details.admin_action_type;
-                body.employee_payment_amount = details.employee_payment_amount;
-            }
-
-            const res = await fetch(`${API_BASE_URL}/app/asset-requests/batch-action/`, {
-                method: 'POST',
-                headers: authJsonHeaders(),
-                body: JSON.stringify(body),
-            });
-            if (res.ok) {
-                Swal.fire('Success', `Batch ${batchId} updated to ${status}.`, 'success');
-                setApprovalModal(false);
-                fetchRequests();
-            } else {
-                const data = await res.json();
-                Swal.fire('Error', data.detail || 'Failed to update batch.', 'error');
-            }
-        } catch (e) {
-            Swal.fire('Error', 'An unexpected error occurred.', 'error');
-        }
-    };
-
-    // Documents
-    const [docParent, setDocParent] = useState<DocParent | null>(null);
-    const [docList, setDocList] = useState<any[]>([]);
-    const [docLoading, setDocLoading] = useState(false);
-    const [docTitle, setDocTitle] = useState('');
-    const [docFile, setDocFile] = useState<File | null>(null);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Assets & Inventory'));
-    }, [dispatch]);
-
-    const loadEmployees = useCallback(async () => {
-        try {
-            const url = new URL(`${API_BASE_URL}/app/employee/`);
-            url.searchParams.set('page_size', '500');
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results } = await parseList(res);
-            setEmployees(results as EmployeeOpt[]);
-        } catch {
-            setEmployees([]);
-        }
-    }, []);
-
-    useEffect(() => {
-        loadEmployees();
-    }, [loadEmployees]);
-
-    const loadSupplyCatalog = useCallback(async () => {
-        try {
-            const url = new URL(`${API_BASE_URL}/app/supply-items/`);
-            url.searchParams.set('page_size', '500');
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results } = await parseList(res);
-            setSupplyCatalog(
-                (results as any[]).map((r) => ({ id: r.id, item_code: r.item_code, item_name: r.item_name }))
-            );
-        } catch {
-            setSupplyCatalog([]);
-        }
-    }, []);
-
-    useEffect(() => {
-        loadSupplyCatalog();
-    }, [loadSupplyCatalog]);
-
-    const fetchFixed = useCallback(async () => {
-        setFaLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/fixed-assets/`);
-            url.searchParams.set('page', String(faPage));
-            url.searchParams.set('page_size', '10');
-            if (faSearch) url.searchParams.set('search', faSearch);
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results, count } = await parseList(res);
-            setFaList(results);
-            setFaTotal(count);
-        } catch (e) {
-            console.error(e);
-            setFaList([]);
-        } finally {
-            setFaLoading(false);
-        }
-    }, [faPage, faSearch]);
-
-    const fetchSupply = useCallback(async () => {
-        setSiLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/supply-items/`);
-            url.searchParams.set('page', String(siPage));
-            url.searchParams.set('page_size', '10');
-            if (siSearch) url.searchParams.set('search', siSearch);
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results, count } = await parseList(res);
-            setSiList(results);
-            setSiTotal(count);
-        } catch (e) {
-            console.error(e);
-            setSiList([]);
-        } finally {
-            setSiLoading(false);
-        }
-    }, [siPage, siSearch]);
-
-    const fetchRequests = useCallback(async () => {
-        setArLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/asset-requests/`);
-            url.searchParams.set('page', String(arPage));
-            url.searchParams.set('page_size', '10');
-            if (arSearch) url.searchParams.set('search', arSearch);
-            if (arStatusFilter) url.searchParams.set('approval_status', arStatusFilter);
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results, count } = await parseList(res);
-            setArList(results);
-            setArTotal(count);
-        } catch (e) {
-            console.error(e);
-            setArList([]);
-        } finally {
-            setArLoading(false);
-        }
-    }, [arPage, arSearch, arStatusFilter]);
-
-    useEffect(() => {
-        const t = setTimeout(fetchFixed, 300);
-        return () => clearTimeout(t);
-    }, [fetchFixed]);
-
-    useEffect(() => {
-        const t = setTimeout(fetchSupply, 300);
-        return () => clearTimeout(t);
-    }, [fetchSupply]);
-
-    useEffect(() => {
-        const t = setTimeout(fetchRequests, 300);
-        return () => clearTimeout(t);
-    }, [fetchRequests]);
-
-    const openDocs = async (p: DocParent) => {
-        setDocParent(p);
-        setDocTitle('');
-        setDocFile(null);
-        setDocLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/asset-documents/`);
-            if (p.kind === 'fixed') url.searchParams.set('fixed_asset', String(p.id));
-            if (p.kind === 'supply') url.searchParams.set('supply_item', String(p.id));
-            if (p.kind === 'request') url.searchParams.set('asset_request', String(p.id));
-            url.searchParams.set('page_size', '100');
-            const res = await fetch(url.toString(), { headers: authJsonHeaders() });
-            const { results } = await parseList(res);
-            setDocList(results);
-        } catch {
-            setDocList([]);
-        } finally {
-            setDocLoading(false);
-        }
-    };
-
-    const uploadDoc = async () => {
-        if (!docParent || !docFile) {
-            Swal.fire('Select a file', '', 'warning');
-            return;
-        }
-        const fd = new FormData();
-        fd.append('file', docFile);
-        if (docTitle) fd.append('title', docTitle);
-        if (docParent.kind === 'fixed') fd.append('fixed_asset', String(docParent.id));
-        if (docParent.kind === 'supply') fd.append('supply_item', String(docParent.id));
-        if (docParent.kind === 'request') fd.append('asset_request', String(docParent.id));
-        try {
-            const res = await fetch(`${API_BASE_URL}/app/asset-documents/`, {
-                method: 'POST',
-                headers: authHeaders(),
-                body: fd,
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data?.detail || 'Upload failed');
-            Swal.fire('Uploaded', '', 'success');
-            setDocFile(null);
-            setDocTitle('');
-            await openDocs(docParent);
-        } catch (e: any) {
-            Swal.fire('Error', e.message || 'Upload failed', 'error');
-        }
-    };
-
-    const deleteDoc = async (id: number) => {
-        const c = await Swal.fire({ title: 'Delete document?', showCancelButton: true, icon: 'question' });
-        if (!c.isConfirmed) return;
-        try {
-            const res = await fetch(`${API_BASE_URL}/app/asset-documents/${id}/`, { method: 'DELETE', headers: authHeaders() });
-            if (!res.ok) throw new Error();
-            if (docParent) await openDocs(docParent);
-        } catch {
-            Swal.fire('Error', 'Could not delete', 'error');
-        }
-    };
-
-    const resetFa = () => {
-        setFaEditId(null);
-        setFaForm({
-            asset_tag: '',
-            serial_number: '',
-            category: 'laptop',
-            model_brand: '',
-            purchase_date: '',
-            cost_price: '',
-            assigned_to: '',
-            assignment_date: '',
-            warranty_expiry: '',
-            status: 'available',
-            notes: '',
-            variable_supply_item: '',
-        });
-    };
-
-    const saveFa = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const body: any = {
-            asset_tag: faForm.asset_tag.trim(),
-            serial_number: faForm.serial_number.trim() || null,
-            category: faForm.category,
-            model_brand: faForm.model_brand.trim() || null,
-            purchase_date: faForm.purchase_date || null,
-            cost_price: faForm.cost_price ? Number(faForm.cost_price) : null,
-            assignment_date: faForm.assignment_date || null,
-            warranty_expiry: faForm.warranty_expiry || null,
-            status: faForm.status,
-            notes: faForm.notes.trim() || null,
-        };
-        if (faForm.assigned_to === '' || faForm.assigned_to === null) body.assigned_to = null;
-        else body.assigned_to = Number(faForm.assigned_to);
-        if (faForm.variable_supply_item !== '' && faForm.variable_supply_item !== null) {
-            body.variable_supply_item = Number(faForm.variable_supply_item);
-        }
-        try {
-            const url = faEditId ? `${API_BASE_URL}/app/fixed-assets/${faEditId}/` : `${API_BASE_URL}/app/fixed-assets/`;
-            const res = await fetch(url, {
-                method: faEditId ? 'PATCH' : 'POST',
-                headers: authJsonHeaders(),
-                body: JSON.stringify(body),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : JSON.stringify(data));
-            Swal.fire('Saved', '', 'success');
-            setFaModal(false);
-            resetFa();
-            fetchFixed();
-        } catch (err: any) {
-            Swal.fire('Error', err.message || 'Save failed', 'error');
-        }
-    };
-
-    const deleteFa = async (id: number) => {
-        const c = await Swal.fire({ title: 'Delete this fixed asset?', showCancelButton: true, icon: 'warning' });
-        if (!c.isConfirmed) return;
-        const res = await fetch(`${API_BASE_URL}/app/fixed-assets/${id}/`, { method: 'DELETE', headers: authJsonHeaders() });
-        if (res.ok) fetchFixed();
-        else Swal.fire('Error', 'Could not delete', 'error');
-    };
-
-    const resetSi = () => {
-        setSiEditId(null);
-        setSiImage(null);
-        setSiForm({
-            item_code: '',
-            item_name: '',
-            sub_category: 'peripherals',
-            total_stock: 0,
-            available_quantity: 0,
-            reorder_level: 0,
-            max_per_order: 10,
-            unit_price: '',
-            last_restocked: '',
-            vendor_details: '',
-            unit_of_measure: 'pcs',
-            notes: '',
-        });
-    };
-
-    const saveSi = async (e: React.FormEvent) => {
-        e.preventDefault();
-        try {
-            const url = siEditId ? `${API_BASE_URL}/app/supply-items/${siEditId}/` : `${API_BASE_URL}/app/supply-items/`;
-            let res: Response;
-            if (siEditId && !siImage) {
-                const body: any = {
-                    item_code: siForm.item_code.trim(),
-                    item_name: siForm.item_name.trim(),
-                    sub_category: siForm.sub_category,
-                    total_stock: Number(siForm.total_stock),
-                    available_quantity: Number(siForm.available_quantity),
-                    reorder_level: Number(siForm.reorder_level),
-                    max_per_order: Number(siForm.max_per_order),
-                    unit_price: siForm.unit_price ? Number(siForm.unit_price) : null,
-                    last_restocked: siForm.last_restocked || null,
-                    vendor_details: siForm.vendor_details.trim() || null,
-                    unit_of_measure: siForm.unit_of_measure,
-                    notes: siForm.notes.trim() || null,
-                };
-                res = await fetch(url, {
-                    method: 'PATCH',
-                    headers: authJsonHeaders(),
-                    body: JSON.stringify(body),
-                });
-            } else {
-                const fd = new FormData();
-                fd.append('item_code', siForm.item_code.trim());
-                fd.append('item_name', siForm.item_name.trim());
-                fd.append('sub_category', siForm.sub_category);
-                fd.append('total_stock', String(siForm.total_stock));
-                fd.append('available_quantity', String(siForm.available_quantity));
-                fd.append('reorder_level', String(siForm.reorder_level));
-                if (siForm.unit_price) fd.append('unit_price', String(siForm.unit_price));
-                if (siForm.last_restocked) fd.append('last_restocked', siForm.last_restocked);
-                if (siForm.vendor_details) fd.append('vendor_details', siForm.vendor_details.trim());
-                fd.append('unit_of_measure', siForm.unit_of_measure);
-                fd.append('max_per_order', String(siForm.max_per_order));
-                if (siForm.notes) fd.append('notes', siForm.notes.trim());
-                if (siImage) fd.append('image', siImage);
-
-                res = await fetch(url, {
-                    method: siEditId ? 'PATCH' : 'POST',
-                    headers: authHeaders(),
-                    body: fd,
-                });
-            }
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : JSON.stringify(data));
-            Swal.fire('Saved', '', 'success');
-            setSiModal(false);
-            resetSi();
-            fetchSupply();
-        } catch (err: any) {
-            Swal.fire('Error', err.message || 'Save failed', 'error');
-        }
-    };
-
-    const deleteSi = async (id: number) => {
-        const c = await Swal.fire({ title: 'Delete this supply item?', showCancelButton: true, icon: 'warning' });
-        if (!c.isConfirmed) return;
-        const res = await fetch(`${API_BASE_URL}/app/supply-items/${id}/`, { method: 'DELETE', headers: authJsonHeaders() });
-        if (res.ok) fetchSupply();
-        else Swal.fire('Error', 'Could not delete', 'error');
-    };
-
-    const resetAr = () => {
-        setArEditId(null);
-        setArImage(null);
-        setArForm({
-            requested_by: '',
-            approval_status: 'pending',
-            remarks: '',
-            related_fixed_asset: '',
-            related_supply_item: '',
-        });
-    };
-
-    const saveAr = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!arEditId && !arForm.requested_by) {
-            Swal.fire('Select employee', '', 'warning');
-            return;
-        }
-        try {
-            const url = arEditId ? `${API_BASE_URL}/app/asset-requests/${arEditId}/` : `${API_BASE_URL}/app/asset-requests/`;
-            let res: Response;
-            if (arEditId && !arImage) {
-                const body: Record<string, unknown> = {
-                    approval_status: arForm.approval_status,
-                    remarks: arForm.remarks || null,
-                };
-                if (arForm.related_fixed_asset === '' || arForm.related_fixed_asset === null) body.related_fixed_asset = null;
-                else body.related_fixed_asset = Number(arForm.related_fixed_asset);
-                if (arForm.related_supply_item === '' || arForm.related_supply_item === null) body.related_supply_item = null;
-                else body.related_supply_item = Number(arForm.related_supply_item);
-                res = await fetch(url, { method: 'PATCH', headers: authJsonHeaders(), body: JSON.stringify(body) });
-            } else {
-                const fd = new FormData();
-                if (!arEditId) fd.append('requested_by', String(arForm.requested_by));
-                fd.append('approval_status', arForm.approval_status);
-                if (arForm.remarks) fd.append('remarks', arForm.remarks);
-                if (arForm.related_fixed_asset) fd.append('related_fixed_asset', String(arForm.related_fixed_asset));
-                if (arForm.related_supply_item) fd.append('related_supply_item', String(arForm.related_supply_item));
-                if (arImage) fd.append('image', arImage);
-                res = await fetch(url, { method: arEditId ? 'PATCH' : 'POST', headers: authHeaders(), body: fd });
-            }
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : JSON.stringify(data));
-            Swal.fire('Saved', '', 'success');
-            setArModal(false);
-            resetAr();
-            fetchRequests();
-        } catch (err: any) {
-            Swal.fire('Error', err.message || 'Save failed', 'error');
-        }
-    };
-
-    const deleteAr = async (id: number) => {
-        const c = await Swal.fire({ title: 'Delete this request?', showCancelButton: true, icon: 'warning' });
-        if (!c.isConfirmed) return;
-        const res = await fetch(`${API_BASE_URL}/app/asset-requests/${id}/`, { method: 'DELETE', headers: authJsonHeaders() });
-        if (res.ok) fetchRequests();
-        else Swal.fire('Error', 'Could not delete', 'error');
-    };
-
-    const faColumns: Column<any>[] = [
-        {
-            key: 'asset_tag',
-            title: 'Tag',
-            sortable: true,
-            render: (_val, row) => (
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        className={`p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-transform ${expandedFa.includes(row.id) ? 'rotate-180' : ''}`}
-                        onClick={() => setExpandedFa((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
-                    >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                        </svg>
-                    </button>
-                    <span className="font-semibold text-gray-800 dark:text-white-light">{row.asset_tag}</span>
-                </div>
-            ),
-        },
-        {
-            key: 'category',
-            title: 'Category',
-            sortable: true,
-            render: (_val, row) => <span className="text-sm font-semibold">{row.category}</span>,
-        },
-        {
-            key: 'model_brand',
-            title: 'Model',
-            sortable: true,
-            render: (_val, row) => <span>{row.model_brand || '—'}</span>,
-        },
-        {
-            key: 'status',
-            title: 'Status',
-            sortable: true,
-            render: (_val, row) => (
-                <span className={`badge uppercase text-[9px] font-black ${
-                    row.status === 'available' ? 'badge-outline-success' :
-                    row.status === 'in_use' ? 'badge-outline-primary' :
-                    row.status === 'repair' ? 'badge-outline-warning' : 'badge-outline-danger'
-                }`}>{row.status}</span>
-            ),
-        },
-        {
-            key: 'assigned_to',
-            title: 'Assigned To',
-            render: (_val, row) => row.assigned_to_name ? (
-                <div className="flex flex-col">
-                    <span className="font-bold">{row.assigned_to_name}</span>
-                    <span className="text-[10px] text-gray-400 font-mono">ID: {row.assignee_emp_id || 'N/A'}</span>
-                </div>
-            ) : '—',
-        },
-        {
-            key: 'actions',
-            title: 'Actions',
-            align: 'right',
-            render: (_val, row) => (
-                <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm"
-                        type="button"
-                        
-                        onClick={() => openDocs({ kind: 'fixed', id: row.id, label: row.asset_tag })}
-                    >
-                        Docs
-                    </Button>
-                    <Button variant="outline" size="sm" className="!p-2"
-                        type="button"
-                        
-                        onClick={() => {
-                            setFaEditId(row.id);
-                            setFaForm({
-                                asset_tag: row.asset_tag || '',
-                                serial_number: row.serial_number || '',
-                                category: row.category || 'other',
-                                model_brand: row.model_brand || '',
-                                purchase_date: row.purchase_date || '',
-                                cost_price: row.cost_price != null ? String(row.cost_price) : '',
-                                assigned_to: row.assigned_to && typeof row.assigned_to === 'object' ? row.assigned_to.id : (row.assigned_to ?? ''),
-                                assignment_date: row.assignment_date || '',
-                                warranty_expiry: row.warranty_expiry || '',
-                                status: row.status || 'available',
-                                notes: row.notes || '',
-                                variable_supply_item: row.variable_supply_item && typeof row.variable_supply_item === 'object' ? row.variable_supply_item.id : (row.variable_supply_item ?? ''),
-                            });
-                            setFaModal(true);
-                        }}
-                    >
-                        <IconPencil className="w-4 h-4" />
-                    </Button>
-                    <Button variant="outline-danger" size="sm" className="!p-2"
-                        type="button"
-                        
-                        onClick={() => deleteFa(row.id)}
-                    >
-                        <IconTrashLines className="w-4 h-4" />
-                    </Button>
-                </div>
-            ),
-        },
-    ];
-
-    const siColumns: Column<any>[] = [
-        {
-            key: 'image',
-            title: 'Image',
-            width: '60px',
-            render: (_val, row) => (
-                <div className="py-1">
-                    {row.image ? (
-                        <div className="w-10 h-10 rounded-lg overflow-hidden border border-gray-100 dark:border-gray-800 shadow-sm">
-                            <img 
-                                src={row.image.startsWith('http') ? row.image : `${API_BASE_URL}${row.image}`} 
-                                className="w-full h-full object-cover" 
-                                alt={row.item_name}
-                            />
-                        </div>
-                    ) : (
-                        <div className="w-10 h-10 rounded-lg bg-gray-50 dark:bg-gray-900/50 flex items-center justify-center border border-dashed border-gray-200 dark:border-gray-700">
-                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-tighter">No Pic</span>
-                        </div>
-                    )}
-                </div>
-            ),
-        },
-        {
-            key: 'item_code',
-            title: 'Code',
-            sortable: true,
-            render: (_val, row) => <span className="font-mono text-xs font-semibold">{row.item_code}</span>,
-        },
-        {
-            key: 'item_name',
-            title: 'Name',
-            sortable: true,
-            render: (_val, row) => <span className="font-semibold text-gray-800 dark:text-white-light">{row.item_name}</span>,
-        },
-        {
-            key: 'sub_category',
-            title: 'Sub-category',
-            render: (_val, row) => <span className="text-xs uppercase">{row.sub_category || '—'}</span>,
-        },
-        {
-            key: 'available_quantity',
-            title: 'Avail / Total',
-            align: 'center',
-            render: (_val, row) => (
-                <span className="font-semibold">
-                    <span className={row.available_quantity <= (row.reorder_level || 0) ? 'text-red-500 font-bold' : 'text-green-600'}>
-                        {row.available_quantity ?? 0}
-                    </span>{' '}
-                    / {row.total_stock ?? 0}
-                    {row.reorder_level > 0 && row.available_quantity <= row.reorder_level ? (
-                        <span className="ml-2 badge badge-outline-warning text-[10px]">Low</span>
-                    ) : null}
-                </span>
-            ),
-        },
-        {
-            key: 'reorder_level',
-            title: 'Reorder',
-            align: 'center',
-            render: (_val, row) => <span>{row.reorder_level ?? 0}</span>,
-        },
-        {
-            key: 'unit_price',
-            title: 'Unit price',
-            render: (_val, row) => <span>{row.unit_price ? `₹${Number(row.unit_price).toLocaleString()}` : '—'}</span>,
-        },
-        {
-            key: 'last_restocked',
-            title: 'Last restocked',
-            render: (_val, row) => <span className="text-xs text-gray-500">{row.last_restocked || '—'}</span>,
-        },
-        {
-            key: 'vendor_details',
-            title: 'Vendor',
-            render: (_val, row) => (
-                <span className="max-w-[180px] truncate text-xs text-gray-600 dark:text-gray-400 block" title={row.vendor_details || ''}>
-                    {row.vendor_details || '—'}
-                </span>
-            ),
-        },
-        {
-            key: 'unit_of_measure',
-            title: 'UoM',
-            align: 'center',
-            render: (_val, row) => <span className="text-xs uppercase">{row.unit_of_measure || 'pcs'}</span>,
-        },
-        {
-            key: 'max_per_order',
-            title: 'Max/Ord',
-            align: 'center',
-            render: (_val, row) => <span className="font-bold text-red-600">{row.max_per_order || 10}</span>,
-        },
-        {
-            key: 'actions',
-            title: 'Actions',
-            align: 'right',
-            render: (_val, row) => (
-                <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm"
-                        type="button"
-                        
-                        onClick={() => openDocs({ kind: 'supply', id: row.id, label: row.item_code })}
-                    >
-                        Docs
-                    </Button>
-                    <Button variant="outline" size="sm" className="!p-2"
-                        type="button"
-                        
-                        onClick={() => {
-                            setSiEditId(row.id);
-                            setSiForm({
-                                item_code: row.item_code || '',
-                                item_name: row.item_name || '',
-                                sub_category: row.sub_category || 'other',
-                                total_stock: row.total_stock ?? 0,
-                                available_quantity: row.available_quantity ?? 0,
-                                reorder_level: row.reorder_level ?? 0,
-                                unit_price: row.unit_price != null ? String(row.unit_price) : '',
-                                last_restocked: row.last_restocked || '',
-                                vendor_details: row.vendor_details || '',
-                                unit_of_measure: row.unit_of_measure || 'pcs',
-                                max_per_order: row.max_per_order ?? 10,
-                                notes: row.notes || '',
-                            });
-                            setSiModal(true);
-                        }}
-                    >
-                        <IconPencil className="w-4 h-4" />
-                    </Button>
-                    <Button variant="outline-danger" size="sm" className="!p-2" type="button"  onClick={() => deleteSi(row.id)}>
-                        <IconTrashLines className="w-4 h-4" />
-                    </Button>
-                </div>
-            ),
-        },
-    ];
-
+    usePage('Assets and inventory');
+    const [view, setView] = useState<View>('requests');
+    const [docs, setDocs] = useState<DocTarget | null>(null);
+    const tabs = (
+        <Segmented
+            label="Show"
+            value={view}
+            onChange={setView}
+            options={[
+                { value: 'requests', label: 'Requests' },
+                { value: 'equipment', label: 'Equipment' },
+                { value: 'supplies', label: 'Supplies' },
+            ]}
+        />
+    );
+    const View = view === 'requests' ? Requests : view === 'equipment' ? Equipment : Supplies;
     return (
-        <div className="space-y-6 animate__animated animate__fadeIn">
-            <PageHeader
-                title="Assets & Inventory"
-                subtitle="Core (serialized) units, variable SKU catalog (supply stack), and employee procurement requests."
-                icon={<IconServer />}
-                badge="Facilities & IT Assets"
-                variant="cyan"
+        <>
+            <View tabs={tabs} onDocs={setDocs} />
+            {docs && <Documents target={docs} onClose={() => setDocs(null)} />}
+        </>
+    );
+};
+
+/* ───────── Equipment: things with a tag, given to one person ───────── */
+const BLANK_ASSET = { asset_tag: '', serial_number: '', category: 'laptop', model_brand: '', purchase_date: '', cost_price: '', assigned_to: '', assignment_date: '', warranty_expiry: '', status: 'available', notes: '' };
+
+const Equipment = ({ onDocs, tabs }: Props) => {
+    const ENDPOINT = '/app/fixed-assets/';
+    const table = useServerTable<any>({ endpoint: ENDPOINT });
+    const [people, setPeople] = useState<any[]>([]);
+    useEffect(() => {
+        fetchOptions('/app/employee/').then(setPeople);
+    }, []);
+    const crud = useCrud<any, typeof BLANK_ASSET>({
+        endpoint: ENDPOINT,
+        blank: BLANK_ASSET,
+        toForm: (r) => Object.fromEntries(Object.keys(BLANK_ASSET).map((k) => [k, String((k === 'assigned_to' && r[k] && typeof r[k] === 'object' ? r[k].id : r[k]) ?? '')])) as typeof BLANK_ASSET,
+        noun: 'equipment',
+        onSaved: table.reload,
+    });
+    const { form, set } = crud;
+    const save = () => {
+        if (form.status === 'in_use' && !form.assigned_to) return notifyError('Equipment that is in use needs a person. Choose who has it, or change the status.', 'Who is using it?');
+        return crud.save({ ...Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() || null])), cost_price: form.cost_price ? Number(form.cost_price) : null, assigned_to: form.assigned_to ? Number(form.assigned_to) : null });
+    };
+    const text = (key: keyof typeof BLANK_ASSET, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+        <FormField label={label} htmlFor={key} required={props.required}>
+            <input id={key} className="form-input" value={form[key]} onChange={(e) => set(key, e.target.value)} {...props} />
+        </FormField>
+    );
+    const add = (
+        <Button onClick={crud.add}>
+            <IconPlus /> Add equipment
+        </Button>
+    );
+    const columns: Column<any>[] = [
+        { key: 'tag', header: 'Equipment', sortKey: 'asset_tag', render: (r) => <Identity square name={r.model_brand || CATEGORY[r.category] || r.asset_tag} secondary={r.asset_tag} /> },
+        { key: 'category', header: 'Category', sortKey: 'category', render: (r) => CATEGORY[r.category] || r.category },
+        { key: 'status', header: 'Status', sortKey: 'status', render: (r) => <Badge tone={ASSET_STATUS[r.status]?.[1]}>{ASSET_STATUS[r.status]?.[0] || r.status}</Badge> },
+        {
+            key: 'person',
+            header: 'Given to',
+            render: (r) =>
+                r.assigned_to_name ? (
+                    <span>
+                        {r.assigned_to_name}
+                        {r.assignment_date && <span className="block text-[13px] text-slate-500">Since {formatDate(r.assignment_date)}</span>}
+                    </span>
+                ) : (
+                    'Nobody'
+                ),
+        },
+        { key: 'cost', header: 'Cost', hideBelow: 'xl', render: (r) => money(r.cost_price) },
+        { key: 'warranty', header: 'Warranty until', hideBelow: 'xl', render: (r) => formatDate(r.warranty_expiry) || 'Not set' },
+        { key: 'actions', header: 'Actions', align: 'right', render: (r) => <RowButtons name={r.asset_tag} onDocs={() => onDocs({ field: 'fixed_asset', id: r.id, label: r.asset_tag })} onEdit={() => crud.edit(r)} onDelete={() => crud.remove(r, r.asset_tag, 'Its documents are deleted too.')} /> },
+    ];
+    return (
+        <AdminPage description="Laptops, monitors, furniture and other items with their own tag." actions={<>{tabs}{add}</>}>
+            <ServerTable table={table} columns={columns} rowKey={(r) => r.id} noun="items" title="Equipment" searchPlaceholder="Tag, serial number or model" emptyIcon={<IconServer />} emptyTitle="No equipment yet" emptyDescription="Add the items your company owns and who is using them." emptyAction={add} />
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={crud.editing ? 'Edit equipment' : 'Add equipment'} saving={crud.saving} submitLabel={crud.editing ? 'Save changes' : 'Add equipment'} onSubmit={save}>
+                <FormGrid>
+                    {text('asset_tag', 'Tag', { required: true, autoFocus: true, placeholder: 'LAP-014' })}
+                    {text('serial_number', 'Serial number')}
+                    <FormField label="Category" htmlFor="category">
+                        <Select id="category" value={form.category} onChange={(v) => set('category', v)} options={opts(CATEGORY)} />
+                    </FormField>
+                    {text('model_brand', 'Model or brand')}
+                    <FormField label="Given to" htmlFor="assigned_to">
+                        <Select
+                            id="assigned_to"
+                            value={form.assigned_to}
+                            empty="Nobody"
+                            onChange={(v) => {
+                                set('assigned_to', v);
+                                // Repair and scrapped stay as they are
+                                if (['available', 'in_use'].includes(form.status)) set('status', v ? 'in_use' : 'available');
+                            }}
+                            options={people.map((p) => ({ value: String(p.id), label: nameOf(p) }))}
+                        />
+                    </FormField>
+                    {text('assignment_date', 'Given on', { type: 'date' })}
+                    <FormField label="Status" htmlFor="status">
+                        <Select id="status" value={form.status} onChange={(v) => set('status', v)} options={Object.entries(ASSET_STATUS).map(([value, [label]]) => ({ value, label }))} />
+                    </FormField>
+                    {text('cost_price', 'Cost in rupees', { type: 'number', min: 0, step: '0.01' })}
+                    {text('purchase_date', 'Bought on', { type: 'date' })}
+                    {text('warranty_expiry', 'Warranty until', { type: 'date' })}
+                    <FormField label="Notes" htmlFor="notes" wide>
+                        <textarea id="notes" className="form-textarea min-h-[80px]" value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+                    </FormField>
+                </FormGrid>
+            </FormModal>
+        </AdminPage>
+    );
+};
+
+/* ───────── Supplies: things counted in stock ───────── */
+const BLANK_SUPPLY = { item_code: '', item_name: '', sub_category: 'peripherals', total_stock: '0', available_quantity: '0', reorder_level: '0', max_per_order: '10', unit_price: '', unit_of_measure: 'pcs', last_restocked: '', vendor_details: '', notes: '' };
+
+const Supplies = ({ onDocs, tabs }: Props) => {
+    const ENDPOINT = '/app/supply-items/';
+    const table = useServerTable<any>({ endpoint: ENDPOINT });
+    const [image, setImage] = useState<File | null>(null);
+    const crud = useCrud<any, typeof BLANK_SUPPLY>({
+        endpoint: ENDPOINT,
+        blank: BLANK_SUPPLY,
+        toForm: (r) => Object.fromEntries(Object.keys(BLANK_SUPPLY).map((k) => [k, String(r[k] ?? '')])) as typeof BLANK_SUPPLY,
+        noun: 'item',
+        onSaved: table.reload,
+    });
+    const { form, set, editing } = crud;
+    const start = (open: () => void) => {
+        setImage(null);
+        open();
+    };
+    const save = async () => {
+        if (Number(form.available_quantity) > Number(form.total_stock)) return notifyError('The available number cannot be higher than the total stock.', 'Check the stock');
+        const data = new FormData();
+        Object.entries(form).forEach(([k, v]) => (v !== '' || editing) && data.append(k, v.trim()));
+        if (image) data.append('image', image);
+        return crud.save(data);
+    };
+    const text = (key: keyof typeof BLANK_SUPPLY, label: string, props: React.InputHTMLAttributes<HTMLInputElement> & { hint?: string } = {}) => {
+        const { hint, ...input } = props;
+        return (
+            <FormField label={label} htmlFor={key} required={input.required} hint={hint}>
+                <input id={key} className="form-input" value={form[key]} onChange={(e) => set(key, e.target.value)} {...input} />
+            </FormField>
+        );
+    };
+    const number = { type: 'number', min: 0, required: true } as const;
+    const add = (
+        <Button onClick={() => start(crud.add)}>
+            <IconPlus /> Add item
+        </Button>
+    );
+    const src = (r: any) => (r?.image ? new URL(r.image, API_BASE_URL).href : undefined);
+    const columns: Column<any>[] = [
+        { key: 'item', header: 'Item', sortKey: 'item_name', render: (r) => <Identity square name={r.item_name} secondary={r.item_code} src={src(r)} /> },
+        { key: 'kind', header: 'Category', sortKey: 'sub_category', render: (r) => KIND[r.sub_category] || r.sub_category },
+        {
+            key: 'stock',
+            header: 'In stock',
+            sortKey: 'available_quantity',
+            render: (r) => (
+                <span className="flex flex-wrap items-center gap-2">
+                    <span>
+                        <b className="text-slate-900">{r.available_quantity}</b> of {r.total_stock}
+                    </span>
+                    {r.available_quantity === 0 ? <Badge tone="danger">Out of stock</Badge> : r.reorder_level > 0 && r.available_quantity <= r.reorder_level && <Badge tone="warning">Running low</Badge>}
+                </span>
+            ),
+        },
+        { key: 'price', header: 'Unit price', render: (r) => money(r.unit_price) },
+        { key: 'max', header: 'Most per order', hideBelow: 'xl', render: (r) => r.max_per_order },
+        { key: 'restocked', header: 'Last restocked', hideBelow: 'xl', render: (r) => formatDate(r.last_restocked) || 'Not set' },
+        { key: 'actions', header: 'Actions', align: 'right', render: (r) => <RowButtons name={r.item_name} onDocs={() => onDocs({ field: 'supply_item', id: r.id, label: r.item_name })} onEdit={() => start(() => crud.edit(r))} onDelete={() => crud.remove(r, r.item_name, 'Its documents are deleted too.')} /> },
+    ];
+    return (
+        <AdminPage description="Items employees can order from stock." actions={<>{tabs}{add}</>}>
+            <ServerTable table={table} columns={columns} rowKey={(r) => r.id} noun="items" title="Supplies" searchPlaceholder="Code, name or vendor" emptyIcon={<IconServer />} emptyTitle="No supplies yet" emptyDescription="Add items such as headsets or notebooks so employees can order them." emptyAction={add} />
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={editing ? 'Edit item' : 'Add item'} saving={crud.saving} submitLabel={editing ? 'Save changes' : 'Add item'} onSubmit={save}>
+                <FormGrid>
+                    {text('item_name', 'Name', { required: true, autoFocus: true })}
+                    {text('item_code', 'Code', { required: true, placeholder: 'HS-01' })}
+                    <FormField label="Category" htmlFor="sub_category">
+                        <Select id="sub_category" value={form.sub_category} onChange={(v) => set('sub_category', v)} options={opts(KIND)} />
+                    </FormField>
+                    <FormField label="Counted in" htmlFor="unit_of_measure">
+                        <Select id="unit_of_measure" value={form.unit_of_measure} onChange={(v) => set('unit_of_measure', v)} options={opts(UNIT)} />
+                    </FormField>
+                    {text('total_stock', 'Total stock', number)}
+                    {text('available_quantity', 'Available now', number)}
+                    {text('reorder_level', 'Warn when stock falls to', number)}
+                    {text('max_per_order', 'Most per order', { ...number, min: 1 })}
+                    {text('unit_price', 'Unit price in rupees', { type: 'number', min: 0, step: '0.01' })}
+                    {text('last_restocked', 'Last restocked', { type: 'date' })}
+                    <FormField label="Vendor" htmlFor="vendor_details" wide>
+                        <textarea id="vendor_details" className="form-textarea min-h-[70px]" value={form.vendor_details} onChange={(e) => set('vendor_details', e.target.value)} />
+                    </FormField>
+                    <FormField label="Notes" htmlFor="notes" wide>
+                        <textarea id="notes" className="form-textarea min-h-[70px]" value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+                    </FormField>
+                    <FormField label="Picture" htmlFor="image" wide>
+                        <FilePicker id="image" accept="image/*" file={image} onPick={setImage} currentImage={src(editing)} />
+                    </FormField>
+                </FormGrid>
+            </FormModal>
+        </AdminPage>
+    );
+};
+
+/* ───────── Requests: everything ordered together is decided together ───────── */
+type Order = { id: string; batch: string | null; items: any[]; status: string; total: number };
+const BLANK_REQUEST = { requested_by: '', item: '', quantity: '1', remarks: '' };
+
+const Requests = ({ tabs }: Props) => {
+    // Orders are grouped here, so whole orders are paged: an order is never cut in two
+    const table = useServerTable<Order>({
+        endpoint: 'orders',
+        filters: { approval_status: 'pending' },
+        load: async ({ page, page_size, search, approval_status }, signal) => {
+            const data = await apiRequest('/app/asset-requests/', { params: { search, approval_status, page_size: 1000 }, signal });
+            const orders = new Map<string, any[]>();
+            (data.results || data).forEach((r: any) => {
+                const key = r.batch_id || String(r.id);
+                orders.set(key, [...(orders.get(key) || []), r]);
+            });
+            const all: Order[] = [...orders].map(([id, items]) => ({
+                id,
+                batch: items[0].batch_id,
+                items,
+                status: items.every((i) => i.approval_status === items[0].approval_status) ? items[0].approval_status : 'mixed',
+                total: items.reduce((sum, i) => sum + (i.item_price || 0) * (i.requested_quantity || 1), 0),
+            }));
+            const from = (Number(page) - 1) * Number(page_size);
+            return { count: all.length, results: all.slice(from, from + Number(page_size)) };
+        },
+    });
+    const [opened, setOpened] = useState<Order | null>(null);
+    const [approving, setApproving] = useState<Order | null>(null);
+    const [approval, setApproval] = useState({ admin_action_type: 'other', employee_payment_amount: '0' });
+    const [busy, setBusy] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const [form, setForm] = useState(BLANK_REQUEST);
+    const [image, setImage] = useState<File | null>(null);
+    const [people, setPeople] = useState<any[]>([]);
+    const [assets, setAssets] = useState<any[]>([]);
+    const [supplies, setSupplies] = useState<any[]>([]);
+    const who = (o: Order) => o.items[0].requested_by_name;
+
+    const run = async (work: () => Promise<unknown>, done: string, failed: string) => {
+        setBusy(true);
+        try {
+            await work();
+            notifySuccess(done);
+            setApproving(null);
+            setOpened(null);
+            setAdding(false);
+        } catch (e: any) {
+            notifyError(e.message, failed);
+        } finally {
+            setBusy(false);
+            table.reload();
+        }
+    };
+    const decide = (o: Order, status: string, extra = {}) => apiRequest('/app/asset-requests/batch-action/', { method: 'POST', body: { batch_id: o.id, status, ...extra } });
+    const approve = (o: Order) => {
+        setApproval({ admin_action_type: o.items.some((i) => i.related_fixed_asset) ? 'repair' : 'other', employee_payment_amount: String(o.total) });
+        setApproving(o);
+    };
+    const reject = async (o: Order) => {
+        if (await confirmDanger(`Reject the request of ${who(o)}?`, 'The items go back into stock.', 'Reject request')) run(() => decide(o, 'rejected'), 'Request rejected', 'Your decision was not saved');
+    };
+    const removeItem = async (item: any) => {
+        if (await confirmDanger(`Remove ${item.item_name} from this request?`, 'It goes back into stock unless it was rejected.', 'Remove item')) run(() => apiRequest(`/app/asset-requests/${item.id}/`, { method: 'DELETE' }), 'Item removed', 'The item was not removed');
+    };
+    const start = () => {
+        setForm(BLANK_REQUEST);
+        setImage(null);
+        setAdding(true);
+        if (people.length) return;
+        fetchOptions('/app/employee/').then(setPeople);
+        fetchOptions('/app/fixed-assets/').then(setAssets);
+        fetchOptions('/app/supply-items/').then(setSupplies);
+    };
+    const create = () => {
+        const [kind, id] = form.item.split(':');
+        const data = new FormData();
+        data.append('requested_by', form.requested_by);
+        if (id) data.append(kind, id);
+        data.append('requested_quantity', kind === 'related_supply_item' ? form.quantity : '1');
+        if (form.remarks.trim()) data.append('remarks', form.remarks.trim());
+        if (image) data.append('image', image);
+        run(() => apiRequest('/app/asset-requests/', { method: 'POST', body: data }), 'Request added', 'The request was not added');
+    };
+    const canDecide = (o: Order) => o.items.some((i) => i.approval_status === 'pending');
+    const buttons = (o: Order) => <Decide busy={busy} onApprove={() => approve(o)} onReject={() => reject(o)} />;
+
+    const add = (
+        <Button onClick={start}>
+            <IconPlus /> Add request
+        </Button>
+    );
+    const columns: Column<Order>[] = [
+        { key: 'who', header: 'Employee', render: (o) => <Identity name={who(o)} secondary={o.items[0].requester_emp_id} /> },
+        {
+            key: 'items',
+            header: 'Items',
+            render: (o) => (
+                <button type="button" className="text-left font-semibold text-brand hover:underline" onClick={() => setOpened(o)}>
+                    {o.items.length === 1 ? `${o.items[0].item_name}${o.items[0].requested_quantity > 1 ? `, ${o.items[0].requested_quantity}` : ''}` : `${o.items.length} items`}
+                </button>
+            ),
+        },
+        { key: 'total', header: 'Value', render: (o) => (o.total ? money(o.total) : 'Not priced') },
+        { key: 'note', header: 'Note', hideBelow: 'lg', render: (o) => <span className="line-clamp-2 max-w-xs">{o.items.find((i) => i.remarks)?.remarks || 'None'}</span> },
+        { key: 'date', header: 'Asked on', hideBelow: 'lg', render: (o) => <span className="whitespace-nowrap">{formatDate(o.items[0].created_at)}</span> },
+        { key: 'status', header: 'Status', render: (o) => <Badge tone={DECISION[o.status][1]}>{DECISION[o.status][0]}</Badge> },
+        { key: 'decision', header: 'Decision', align: 'right', render: (o) => (canDecide(o) ? buttons(o) : null) },
+    ];
+    return (
+        <AdminPage description="What employees have asked for. Items ordered together are decided together." actions={<>{tabs}{add}</>}>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(o) => o.id}
+                noun="requests"
+                title="Requests"
+                searchPlaceholder="Employee or note"
+                filters={
+                    <FilterSelect
+                        label="Status"
+                        allLabel="All statuses"
+                        value={table.filters.approval_status}
+                        onChange={(v) => table.setFilter('approval_status', v)}
+                        options={['pending', 'approved', 'rejected'].map((s) => ({ value: s, label: DECISION[s][0] }))}
+                    />
+                }
+                emptyIcon={<IconServer />}
+                emptyTitle="No requests are waiting"
+                emptyDescription="Requests from employees appear here for your decision."
             />
 
-            <div className="panel">
-                <Tab.Group>
-                    <Tab.List className="flex flex-wrap border-b border-white-light dark:border-[#191e3a]">
-                        {['Core assets', 'Variable (supply stack)', 'Requests'].map((label) => (
-                            <Tab key={label} as={Fragment}>
-                                {({ selected }) => (
-                                    <button
-                                        type="button"
-                                        className={`${
-                                            selected
-                                                ? '!border-white-light !border-b-white text-primary !outline-none dark:!border-[#191e3a] dark:!border-b-black'
-                                                : ''
-                                        } -mb-[1px] block border border-transparent p-3.5 py-2 hover:text-primary dark:hover:border-b-black`}
-                                    >
-                                        {label}
-                                    </button>
-                                )}
-                            </Tab>
-                        ))}
-                    </Tab.List>
-                    <Tab.Panels className="pt-5">
-                        <Tab.Panel>
-                            <DataTable
-                                columns={faColumns}
-                                data={faList}
-                                loading={faLoading}
-                                page={faPage}
-                                pageSize={10}
-                                totalCount={faTotal}
-                                onPageChange={(p) => setFaPage(p)}
-                                searchValue={faSearch}
-                                onSearchChange={(val) => {
-                                    setFaSearch(val);
-                                    setFaPage(1);
-                                }}
-                                searchPlaceholder="Search tag, serial, model..."
-                                onRefresh={fetchFixed}
-                                actionButton={
-                                    <Button
-                                        type="button"
-                                        
-                                        onClick={() => {
-                                            resetFa();
-                                            setFaModal(true);
-                                        }}
-                                    >
-                                        <IconPlus /> Add fixed asset
-                                    </Button>
-                                }
-                                renderSubRow={(row) => expandedFa.includes(row.id) ? (
-                                    <div className="bg-gray-50 dark:bg-white-dark/5 p-4 border-l-4 border-primary">
-                                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                                            <div>
-                                                <p className="text-[10px] uppercase font-black text-gray-400">Serial Number</p>
-                                                <p className="font-bold text-sm">{row.serial_number || '—'}</p>
-                                            </div>
-                                            <div>
-                                                <p className="text-[10px] uppercase font-black text-gray-400">Purchase Date</p>
-                                                <p className="font-bold text-sm">{row.purchase_date || '—'}</p>
-                                            </div>
-                                            <div>
-                                                <p className="text-[10px] uppercase font-black text-gray-400">Cost Price</p>
-                                                <p className="font-bold text-sm text-green-600">
-                                                    {row.cost_price ? `$${Number(row.cost_price).toLocaleString()}` : '—'}
-                                                </p>
-                                            </div>
-                                            <div>
-                                                <p className="text-[10px] uppercase font-black text-gray-400">Warranty Expiry</p>
-                                                <p className="font-bold text-sm text-orange-600">{row.warranty_expiry || '—'}</p>
-                                            </div>
-                                        </div>
-                                        <div className="mt-3">
-                                            <p className="text-[10px] uppercase font-black text-gray-400">Assignment Info</p>
-                                            <p className="text-sm">
-                                                Assigned on <span className="font-bold">{row.assignment_date || '—'}</span> 
-                                                {row.assigned_to_name && <> to <span className="font-bold text-primary">{row.assigned_to_name}</span></>}
-                                            </p>
-                                        </div>
-                                        <div className="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
-                                            <p className="text-[10px] uppercase font-black text-gray-400">Notes</p>
-                                            <p className="text-sm italic">{row.notes || 'No notes available'}</p>
-                                        </div>
+            <MasterModal open={!!opened} onClose={() => setOpened(null)} dismissible title={opened ? `Request of ${who(opened)}` : ''} description={opened ? `Asked on ${formatDate(opened.items[0].created_at)}${opened.batch ? `, order ${opened.batch}` : ''}` : undefined}>
+                {opened && (
+                    <ModalBody>
+                        <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200">
+                            {opened.items.map((i) => (
+                                <li key={i.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3.5">
+                                    <div className="min-w-0 flex-1">
+                                        <Identity square name={i.item_name} src={i.item_image || i.image_url} secondary={`${i.requested_quantity || 1} at ${i.item_price ? money(i.item_price) : 'no price'}`} />
+                                        {i.remarks && <p className="mt-1.5 text-sm text-slate-600">{i.remarks}</p>}
                                     </div>
-                                ) : null}
-                            />
-                        </Tab.Panel>
-
-                        <Tab.Panel>
-                            <DataTable
-                                columns={siColumns}
-                                data={siList}
-                                loading={siLoading}
-                                page={siPage}
-                                pageSize={10}
-                                totalCount={siTotal}
-                                onPageChange={(p) => setSiPage(p)}
-                                searchValue={siSearch}
-                                onSearchChange={(val) => {
-                                    setSiSearch(val);
-                                    setSiPage(1);
-                                }}
-                                searchPlaceholder="Search code, name, vendor..."
-                                onRefresh={fetchSupply}
-                                actionButton={
-                                    <Button
-                                        type="button"
-                                        
-                                        onClick={() => {
-                                            resetSi();
-                                            setSiModal(true);
-                                        }}
-                                    >
-                                        <IconPlus /> Add supply item
+                                    <Badge tone={DECISION[i.approval_status][1]}>{DECISION[i.approval_status][0]}</Badge>
+                                    <Button size="sm" variant="ghost" onClick={() => removeItem(i)}>
+                                        Remove
                                     </Button>
-                                }
+                                </li>
+                            ))}
+                        </ul>
+                        <div className="mt-5">
+                            <DetailGrid
+                                items={[
+                                    ['Total value', money(opened.total)],
+                                    ...(opened.status === 'approved' ? ([['Employee pays', money(opened.items.reduce((s, i) => s + Number(i.employee_payment_amount || 0), 0))]] as [string, string][]) : []),
+                                ]}
                             />
-                        </Tab.Panel>
+                        </div>
+                        {canDecide(opened) && <div className="mt-5 flex justify-end">{buttons(opened)}</div>}
+                    </ModalBody>
+                )}
+            </MasterModal>
 
-                        <Tab.Panel>
-                            <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-                                <div className="flex items-center gap-3 flex-1">
-                                    <div className="relative flex-1 max-w-md">
-                                        <input
-                                            className="form-input pl-10"
-                                            placeholder="Search remarks, status..."
-                                            value={arSearch}
-                                            onChange={(e) => {
-                                                setArSearch(e.target.value);
-                                                setArPage(1);
-                                            }}
-                                        />
-                                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-                                            <IconSearch className="w-4 h-4" />
-                                        </span>
-                                    </div>
-                                    <select 
-                                        className="form-select w-auto font-black uppercase text-[10px] italic tracking-tighter"
-                                        value={arStatusFilter}
-                                        onChange={(e) => {
-                                            setArStatusFilter(e.target.value);
-                                            setArPage(1);
-                                        }}
-                                    >
-                                        <option value="pending">Pending Orders</option>
-                                        <option value="approved">Approved History</option>
-                                        <option value="rejected">Rejected History</option>
-                                        <option value="">All Requests</option>
-                                    </select>
-                                </div>
-                                <Button
-                                    type="button"
-                                    
-                                    onClick={() => {
-                                        resetAr();
-                                        setArModal(true);
-                                    }}
-                                >
-                                    <IconPlus /> New request
+            <FormModal open={!!approving} onClose={() => setApproving(null)} title="Approve request" saving={busy} submitLabel="Approve request" onSubmit={() => run(() => decide(approving!, 'approved', { ...approval, employee_payment_amount: Number(approval.employee_payment_amount || 0) }), 'Request approved', 'Your decision was not saved')}>
+                <div className="space-y-4">
+                    <FormField label="What happens next" htmlFor="action">
+                        <Select
+                            id="action"
+                            value={approval.admin_action_type}
+                            onChange={(v) => setApproval({ ...approval, admin_action_type: v })}
+                            options={[
+                                { value: 'repair', label: 'The item is repaired' },
+                                { value: 'change', label: 'The item is replaced' },
+                                { value: 'other', label: 'Something else' },
+                            ]}
+                        />
+                    </FormField>
+                    <FormField label="The employee pays, in rupees" htmlFor="payment" hint="For the whole request. Enter 0 if the company pays.">
+                        <input id="payment" type="number" min={0} step="0.01" required className="form-input" value={approval.employee_payment_amount} onChange={(e) => setApproval({ ...approval, employee_payment_amount: e.target.value })} />
+                    </FormField>
+                </div>
+            </FormModal>
+
+            <FormModal open={adding} onClose={() => setAdding(false)} title="Add request" description="Record a request on behalf of an employee." saving={busy} submitLabel="Add request" onSubmit={create}>
+                <div className="space-y-4">
+                    <FormField label="Employee" htmlFor="requested_by" required>
+                        <Select id="requested_by" required empty="Choose an employee" value={form.requested_by} onChange={(v) => setForm({ ...form, requested_by: v })} options={people.map((p) => ({ value: String(p.id), label: nameOf(p) }))} />
+                    </FormField>
+                    <FormField label="Item" htmlFor="item">
+                        <select id="item" className="form-select" value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })}>
+                            <option value="">Not in the list</option>
+                            <optgroup label="Supplies">
+                                {supplies.map((s) => (
+                                    <option key={s.id} value={`related_supply_item:${s.id}`} disabled={!s.available_quantity}>
+                                        {s.item_name} ({s.available_quantity ? `${s.available_quantity} left` : 'out of stock'})
+                                    </option>
+                                ))}
+                            </optgroup>
+                            <optgroup label="Equipment">
+                                {assets.map((a) => (
+                                    <option key={a.id} value={`related_fixed_asset:${a.id}`}>
+                                        {[a.asset_tag, a.model_brand].filter(Boolean).join(', ')}
+                                    </option>
+                                ))}
+                            </optgroup>
+                        </select>
+                    </FormField>
+                    {form.item.startsWith('related_supply_item') && (
+                        <FormField label="How many" htmlFor="quantity" required>
+                            <input id="quantity" type="number" min={1} required className="form-input" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+                        </FormField>
+                    )}
+                    <FormField label="Note" htmlFor="remarks" required={!form.item} hint={form.item ? undefined : 'Describe what they need.'}>
+                        <textarea id="remarks" required={!form.item} className="form-textarea min-h-[90px]" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} />
+                    </FormField>
+                    <FormField label="Picture" htmlFor="request-image">
+                        <FilePicker id="request-image" accept="image/*" file={image} onPick={setImage} />
+                    </FormField>
+                </div>
+            </FormModal>
+        </AdminPage>
+    );
+};
+
+/* ───────── Shared ───────── */
+const RowButtons = ({ name, onDocs, onEdit, onDelete }: { name: string; onDocs: () => void; onEdit: () => void; onDelete: () => void }) => (
+    <div className="flex justify-end">
+        <IconButton label={`Documents of ${name}`} onClick={onDocs}>
+            <IconPaperclip />
+        </IconButton>
+        <EditDelete name={name} onEdit={onEdit} onDelete={onDelete} />
+    </div>
+);
+
+const Documents = ({ target, onClose }: { target: DocTarget; onClose: () => void }) => {
+    const ENDPOINT = '/app/asset-documents/';
+    const [list, setList] = useState<any[] | null>(null);
+    const [title, setTitle] = useState('');
+    const [file, setFile] = useState<File | null>(null);
+    const [busy, setBusy] = useState(false);
+    const load = useCallback(() => {
+        fetchOptions(ENDPOINT, { [target.field]: target.id }).then(setList);
+    }, [target]);
+    useEffect(load, [load]);
+    const upload = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!file) return notifyError('Choose the file to upload.', 'No file chosen');
+        const data = new FormData();
+        data.append('file', file);
+        if (title.trim()) data.append('title', title.trim());
+        data.append(target.field, String(target.id));
+        setBusy(true);
+        try {
+            await apiRequest(ENDPOINT, { method: 'POST', body: data });
+            notifySuccess('Document uploaded');
+            setTitle('');
+            setFile(null);
+            load();
+        } catch (err: any) {
+            notifyError(err.message, 'The document was not uploaded');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const remove = async (d: any) => {
+        if (!(await confirmDanger(`Delete ${d.title || 'this document'}?`, 'The file cannot be recovered.', 'Delete document'))) return;
+        try {
+            await apiRequest(`${ENDPOINT}${d.id}/`, { method: 'DELETE' });
+            load();
+        } catch (err: any) {
+            notifyError(err.message, 'The document was not deleted');
+        }
+    };
+    return (
+        <MasterModal open onClose={onClose} title="Documents" description={target.label}>
+            <ModalBody>
+                {!list ? (
+                    <p className="py-6 text-center text-sm text-slate-500">Loading documents…</p>
+                ) : list.length ? (
+                    <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200">
+                        {list.map((d) => (
+                            <li key={d.id} className="flex items-center justify-between gap-3 py-1.5 pl-4 pr-2">
+                                <a className="min-w-0 truncate text-sm font-semibold text-brand hover:underline" href={d.file_url} target="_blank" rel="noreferrer">
+                                    {d.title || String(d.file || 'Document').split('/').pop()?.split('?')[0]}
+                                </a>
+                                <Button size="sm" variant="ghost" onClick={() => remove(d)}>
+                                    Delete
                                 </Button>
-                            </div>
-                            <div className="table-responsive">
-                                <table className="table-hover">
-                                    <thead>
-                                        <tr>
-                                            <th>Employee / Order ID</th>
-                                            <th className="text-center">Order Summary</th>
-                                            <th className="text-center">Overall Status</th>
-                                            <th>Note Preview</th>
-                                            <th className="text-end">Batch Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {arLoading ? (
-                                            <tr>
-                                                <td colSpan={5} className="text-center py-8">Loading…</td>
-                                            </tr>
-                                        ) : arList.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={5} className="text-center py-8 text-gray-500">No requests.</td>
-                                            </tr>
-                                        ) : (() => {
-                                            // Grouping arList into batches in the UI
-                                            const groups: any[] = [];
-                                            const seen = new Set();
-                                            arList.forEach(item => {
-                                                if (item.batch_id && !seen.has(item.batch_id)) {
-                                                    seen.add(item.batch_id);
-                                                    const items = arList.filter(x => x.batch_id === item.batch_id);
-                                                    groups.push({ ...item, type: 'batch', id: item.batch_id, items });
-                                                } else if (!item.batch_id) {
-                                                    groups.push({ type: 'single', data: item });
-                                                }
-                                            });
-
-                                            return groups.map((g) => {
-                                                if (g.type === 'single') {
-                                                    const row = g.data;
-                                                    return (
-                                                        <tr key={row.id}>
-                                                            <td>
-                                                                <div className="flex flex-col">
-                                                                    <span className="font-bold">{row.requested_by_name || row.requested_by}</span>
-                                                                    <span className="text-[10px] text-gray-400 font-mono">ID: {row.requester_emp_id || 'N/A'}</span>
-                                                                    <span className="text-[10px] text-gray-300 font-normal italic">(Direct Asset Request)</span>
-                                                                </div>
-                                                            </td>
-                                                            <td className="text-center font-black">1</td>
-                                                            <td className="text-center">
-                                                                <span className={`badge uppercase text-[9px] font-black ${
-                                                                    row.approval_status === 'approved' ? 'badge-outline-success' : 
-                                                                    row.approval_status === 'rejected' ? 'badge-outline-danger' : 'badge-outline-warning'
-                                                                }`}>{row.approval_status}</span>
-                                                            </td>
-                                                            <td className="text-xs italic text-gray-500 truncate max-w-[200px]">{row.remarks || '—'}</td>
-                                                            <td className="text-end">
-                                                                <div className="flex justify-end gap-1">
-                                                                    <Button variant="outline-success" size="sm" className="!p-1 font-black" onClick={() => processBatch(row.batch_id || String(row.id), 'approved')} >Approve</Button>
-                                                                    <Button variant="outline-danger" size="sm" className="!p-1 font-black" onClick={() => processBatch(row.batch_id || String(row.id), 'rejected')} >Reject</Button>
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                }
-
-                                                const isExpanded = expandedBatches.includes(g.id);
-                                                const overallStatus = g.items.every((i: any) => i.approval_status === 'approved') ? 'approved' : 
-                                                                    g.items.every((i: any) => i.approval_status === 'rejected') ? 'rejected' : 'pending';
-
-                                                return (
-                                                    <Fragment key={g.id}>
-                                                        <tr 
-                                                            className={`cursor-pointer transition-colors ${isExpanded ? 'bg-brand-50/50 dark:bg-brand-900/10' : 'hover:bg-gray-50 dark:hover:bg-gray-800/30'}`}
-                                                            onClick={() => toggleBatch(g.id)}
-                                                        >
-                                                            <td className="font-bold flex items-center gap-3">
-                                                                <div className={`p-1 rounded bg-brand-100 text-brand-600 transition-transform ${isExpanded ? 'rotate-180' : ''}`}>
-                                                                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M19 9l-7 7-7-7" /></svg>
-                                                                </div>
-                                                                <div className="flex flex-col">
-                                                                    <span className="text-sm font-black text-brand-600 uppercase tracking-tighter">{g.requested_by_name || g.requested_by}</span>
-                                                                    <div className="flex gap-2 items-center">
-                                                                        <span className="text-[9px] font-bold text-gray-400 font-mono italic">Order: {g.id}</span>
-                                                                        <span className="text-[9px] font-bold text-brand-400 font-mono">ID: {g.requester_emp_id || 'N/A'}</span>
-                                                                    </div>
-                                                                </div>
-                                                            </td>
-                                                            <td className="text-center font-black text-xs text-gray-500 italic">{g.items.length} Items</td>
-                                                            <td className="text-center">
-                                                                <span className={`badge uppercase text-[9px] font-black ${
-                                                                    overallStatus === 'approved' ? 'badge-outline-success bg-green-50' : 
-                                                                    overallStatus === 'rejected' ? 'badge-outline-danger bg-red-50' : 'badge-outline-warning bg-amber-50'
-                                                                }`}>{overallStatus}</span>
-                                                            </td>
-                                                            <td className="text-xs italic text-gray-500 truncate max-w-[200px]">{g.items[0]?.remarks || '—'}</td>
-                                                            <td className="text-end">
-                                                                <div className="flex justify-end gap-2" onClick={e => e.stopPropagation()}>
-                                                                    <Button variant="success" size="sm" className="!px-3 !py-1 text-[9px] font-black italic" 
-                                                                        onClick={() => processBatch(g.id, 'approved')}
-                                                                        
-                                                                    >Approve Order</Button>
-                                                                    <Button variant="danger" size="sm" className="!px-3 !py-1 text-[9px] font-black italic" 
-                                                                        onClick={() => processBatch(g.id, 'rejected')}
-                                                                        
-                                                                    >Reject Order</Button>
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                        {isExpanded && (
-                                                            <tr className="animate__animated animate__fadeIn">
-                                                                <td colSpan={5} className="p-0">
-                                                                    <div className="bg-white dark:bg-gray-900 border-x border-b border-brand-100 dark:border-brand-900/30 p-4 shadow-inner">
-                                                                        <table className="table-sm w-full">
-                                                                            <thead className="bg-gray-50 dark:bg-gray-800">
-                                                                                <tr>
-                                                                                    <th className="text-[10px] uppercase font-black">Item Preview</th>
-                                                                                    <th className="text-[10px] uppercase font-black">Catalog Name</th>
-                                                                                    <th className="text-[10px] uppercase font-black text-center">Unit Price</th>
-                                                                                    <th className="text-[10px] uppercase font-black text-center">Qty</th>
-                                                                                    <th className="text-[10px] uppercase font-black text-center">Subtotal</th>
-                                                                                    <th className="text-[10px] uppercase font-black text-center">Individual Status</th>
-                                                                                    <th className="text-end text-[10px] uppercase font-black pr-4">Item Action</th>
-                                                                                </tr>
-                                                                            </thead>
-                                                                            <tbody>
-                                                                                {g.items.map((it: any) => (
-                                                                                    <tr key={it.id} className="border-b border-gray-50 dark:border-gray-800">
-                                                                                        <td className="py-2">
-                                                                                            <div className="w-10 h-10 rounded-lg overflow-hidden border border-gray-100 dark:border-gray-800">
-                                                                                                {it.item_image ? <img src={it.item_image} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-[7px] font-black opacity-30">NO IMAGE</div>}
-                                                                                            </div>
-                                                                                        </td>
-                                                                                        <td>
-                                                                                            <p className="text-xs font-bold text-gray-700 dark:text-gray-300">{it.item_name}</p>
-                                                                                            <p className="text-[9px] font-bold text-gray-400 uppercase italic leading-none">{it.remarks || '—'}</p>
-                                                                                        </td>
-                                                                                        <td className="text-center text-xs font-bold text-gray-400 italic">₹{(it.item_price || 0).toLocaleString()}</td>
-                                                                                        <td className="text-center font-black italic text-brand-600">x{it.requested_quantity || 1}</td>
-                                                                                        <td className="text-center text-xs font-black text-emerald-600 italic">₹{((it.item_price || 0) * (it.requested_quantity || 1)).toLocaleString()}</td>
-                                                                                        <td className="text-center">
-                                                                                            <span className={`badge uppercase text-[8px] font-black ${it.approval_status === 'approved' ? 'text-green-500' : it.approval_status === 'rejected' ? 'text-red-500' : 'text-amber-500'}`}>
-                                                                                                {it.approval_status}
-                                                                                            </span>
-                                                                                        </td>
-                                                                                        <td className="text-end pr-4">
-                                                                                            <button 
-                                                                                                onClick={() => deleteAr(it.id)}
-                                                                                                className="text-red-400 hover:text-red-600 transition-colors"
-                                                                                            ><IconTrashLines className="w-4 h-4" /></button>
-                                                                                        </td>
-                                                                                    </tr>
-                                                                                ))}
-                                                                            </tbody>
-                                                                            <tfoot className="bg-emerald-50/50 dark:bg-emerald-900/5">
-                                                                                <tr>
-                                                                                    <td colSpan={4} className="text-right py-3 pr-4 text-[10px] font-black uppercase text-gray-400 italic">Combined Order Total:</td>
-                                                                                    <td className="text-center py-3 text-sm font-black italic text-emerald-600 tracking-tighter">
-                                                                                        ₹{g.items.reduce((acc: number, cur: any) => acc + (cur.item_price || 0) * (cur.requested_quantity || 1), 0).toLocaleString()}
-                                                                                    </td>
-                                                                                    <td colSpan={2}></td>
-                                                                                </tr>
-                                                                            </tfoot>
-                                                                        </table>
-                                                                    </div>
-                                                                </td>
-                                                            </tr>
-                                                        )}
-                                                    </Fragment>
-                                                );
-                                            });
-                                        })()}
-                                    </tbody>
-                                </table>
-                            </div>
-                            <div className="flex items-center justify-between mt-4 text-sm text-gray-500">
-                                <span>
-                                    Total: {arTotal} — Page {arPage} / {Math.max(1, Math.ceil(arTotal / 10))}
-                                </span>
-                                <div className="flex gap-2">
-                                    <Button variant="outline" size="sm" type="button"  disabled={arPage <= 1} onClick={() => setArPage((p) => p - 1)}>
-                                        Prev
-                                    </Button>
-                                    <Button variant="outline" size="sm"
-                                        type="button"
-                                        
-                                        disabled={arPage>= Math.max(1, Math.ceil(arTotal / 10))}
-                                        onClick={() => setArPage((p) => p + 1)}
-                                    >
-                                        Next
-                                    </Button>
-                                </div>
-                            </div>
-                        </Tab.Panel>
-                    </Tab.Panels>
-                </Tab.Group>
-            </div>
-
-            {/* Fixed asset modal */}
-            <Transition show={faModal} as={Fragment}>
-                <Dialog as="div" className="relative z-50" onClose={() => setFaModal(false)}>
-                    <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="ease-in duration-200" leaveFrom="opacity-100" leaveTo="opacity-0">
-                        <div className="fixed inset-0 bg-[black]/60" />
-                    </Transition.Child>
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center px-4 py-8">
-                            <Transition.Child
-                                as={Fragment}
-                                enter="ease-out duration-300"
-                                enterFrom="opacity-0 scale-95"
-                                enterTo="opacity-100 scale-100"
-                                leave="ease-in duration-200"
-                                leaveFrom="opacity-100 scale-100"
-                                leaveTo="opacity-0 scale-95"
-                            >
-                                <Dialog.Panel className="panel w-full max-w-lg overflow-hidden rounded-lg p-0 text-black dark:text-white-dark">
-                                    <div className="flex items-center justify-between bg-[#fbfbfb] px-5 py-3 dark:bg-[#121c2c]">
-                                        <h5 className="text-lg font-bold">{faEditId ? 'Edit' : 'Add'} fixed asset</h5>
-                                        <button type="button" className="text-gray-400 hover:text-gray-800" onClick={() => setFaModal(false)}>
-                                            <IconX />
-                                        </button>
-                                    </div>
-                                    <form onSubmit={saveFa} className="p-5 space-y-3">
-                                        <div>
-                                            <label className="form-label">Asset tag</label>
-                                            <input className="form-input" required value={faForm.asset_tag} onChange={(e) => setFaForm({ ...faForm, asset_tag: e.target.value })} />
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Serial</label>
-                                                <input className="form-input" value={faForm.serial_number} onChange={(e) => setFaForm({ ...faForm, serial_number: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Category</label>
-                                                <select className="form-select" value={faForm.category} onChange={(e) => setFaForm({ ...faForm, category: e.target.value })}>
-                                                    {['laptop', 'monitor', 'server', 'furniture', 'other'].map((c) => (
-                                                        <option key={c} value={c}>
-                                                            {c}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Model / brand</label>
-                                            <input className="form-input" value={faForm.model_brand} onChange={(e) => setFaForm({ ...faForm, model_brand: e.target.value })} />
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Purchase date</label>
-                                                <input type="date" className="form-input" value={faForm.purchase_date} onChange={(e) => setFaForm({ ...faForm, purchase_date: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Cost</label>
-                                                <input type="number" step="0.01" className="form-input" value={faForm.cost_price} onChange={(e) => setFaForm({ ...faForm, cost_price: e.target.value })} />
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Warranty expiry</label>
-                                                <input type="date" className="form-input" value={faForm.warranty_expiry} onChange={(e) => setFaForm({ ...faForm, warranty_expiry: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Status</label>
-                                                <select className="form-select" value={faForm.status} onChange={(e) => setFaForm({ ...faForm, status: e.target.value })}>
-                                                    {['available', 'in_use', 'repair', 'scrapped'].map((s) => (
-                                                        <option key={s} value={s}>
-                                                            {s}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Assigned to</label>
-                                            <select
-                                                className="form-select"
-                                                value={faForm.assigned_to === '' ? '' : String(faForm.assigned_to)}
-                                                onChange={(e) => {
-                                                    const val = e.target.value ? Number(e.target.value) : '';
-                                                    const newStatus = val ? 'in_use' : 'available';
-                                                    setFaForm({ ...faForm, assigned_to: val, status: newStatus });
-                                                }}
-                                            >
-                                                <option value="">— None —</option>
-                                                {employees.map((em) => (
-                                                    <option key={em.id} value={em.id}>
-                                                        {empLabel(em)}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Assignment date</label>
-                                            <input type="date" className="form-input" value={faForm.assignment_date} onChange={(e) => setFaForm({ ...faForm, assignment_date: e.target.value })} />
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Notes</label>
-                                            <textarea className="form-textarea" rows={2} value={faForm.notes} onChange={(e) => setFaForm({ ...faForm, notes: e.target.value })} />
-                                        </div>
-                                        <div className="flex justify-end gap-2 pt-2">
-                                            <Button variant="outline-danger" type="button"  onClick={() => setFaModal(false)}>
-                                                Cancel
-                                            </Button>
-                                            <Button type="submit">
-                                                Save
-                                            </Button>
-                                        </div>
-                                    </form>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="rounded-2xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-600">No documents yet. Add a bill, warranty card or manual.</p>
+                )}
+                <form onSubmit={upload} className="master-form mt-6 space-y-4 border-t border-slate-100 pt-5">
+                    <FormField label="Name" htmlFor="doc-title">
+                        <input id="doc-title" className="form-input" placeholder="Warranty card" value={title} onChange={(e) => setTitle(e.target.value)} />
+                    </FormField>
+                    <FilePicker id="doc-file" accept="*" file={file} onPick={setFile} hint="Choose a file" />
+                    <div className="flex justify-end">
+                        <Button type="submit" loading={busy}>
+                            Upload document
+                        </Button>
                     </div>
-                </Dialog>
-            </Transition>
-
-            {/* Supply modal */}
-            <Transition show={siModal} as={Fragment}>
-                <Dialog as="div" className="relative z-50" onClose={() => setSiModal(false)}>
-                    <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="ease-in duration-200" leaveFrom="opacity-100" leaveTo="opacity-0">
-                        <div className="fixed inset-0 bg-[black]/60" />
-                    </Transition.Child>
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center px-4 py-8">
-                            <Transition.Child
-                                as={Fragment}
-                                enter="ease-out duration-300"
-                                enterFrom="opacity-0 scale-95"
-                                enterTo="opacity-100 scale-100"
-                                leave="ease-in duration-200"
-                                leaveFrom="opacity-100 scale-100"
-                                leaveTo="opacity-0 scale-95"
-                            >
-                                <Dialog.Panel className="panel w-full max-w-lg overflow-hidden rounded-lg p-0 text-black dark:text-white-dark">
-                                    <div className="flex items-center justify-between bg-[#fbfbfb] px-5 py-3 dark:bg-[#121c2c]">
-                                        <h5 className="text-lg font-bold">{siEditId ? 'Edit' : 'Add'} supply item</h5>
-                                        <button type="button" className="text-gray-400 hover:text-gray-800" onClick={() => setSiModal(false)}>
-                                            <IconX />
-                                        </button>
-                                    </div>
-                                    <form onSubmit={saveSi} className="p-5 space-y-3">
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Item code</label>
-                                                <input className="form-input" required value={siForm.item_code} onChange={(e) => setSiForm({ ...siForm, item_code: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Sub-category</label>
-                                                <select className="form-select" value={siForm.sub_category} onChange={(e) => setSiForm({ ...siForm, sub_category: e.target.value })}>
-                                                    {['peripherals', 'stationery', 'swag', 'cables', 'other'].map((c) => (
-                                                        <option key={c} value={c}>
-                                                            {c}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Item name</label>
-                                            <input className="form-input" required value={siForm.item_name} onChange={(e) => setSiForm({ ...siForm, item_name: e.target.value })} />
-                                        </div>
-                                        <div className="grid grid-cols-3 gap-3">
-                                            <div>
-                                                <label className="form-label">Total stock</label>
-                                                <input type="number" min={0} className="form-input" value={siForm.total_stock} onChange={(e) => setSiForm({ ...siForm, total_stock: Number(e.target.value) })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Available</label>
-                                                <input
-                                                    type="number"
-                                                    min={0}
-                                                    className="form-input"
-                                                    value={siForm.available_quantity}
-                                                    onChange={(e) => setSiForm({ ...siForm, available_quantity: Number(e.target.value) })}
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Reorder at</label>
-                                                <input type="number" min={0} className="form-input" value={siForm.reorder_level} onChange={(e) => setSiForm({ ...siForm, reorder_level: Number(e.target.value) })} />
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Unit price</label>
-                                                <input type="number" step="0.01" className="form-input" value={siForm.unit_price} onChange={(e) => setSiForm({ ...siForm, unit_price: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">UoM</label>
-                                                <select className="form-select" value={siForm.unit_of_measure} onChange={(e) => setSiForm({ ...siForm, unit_of_measure: e.target.value })}>
-                                                    {['pcs', 'box', 'pack', 'meters'].map((u) => (
-                                                        <option key={u} value={u}>
-                                                            {u}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Last restocked</label>
-                                                <input type="date" className="form-input" value={siForm.last_restocked} onChange={(e) => setSiForm({ ...siForm, last_restocked: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label className="form-label text-red-600 font-bold tracking-tighter uppercase text-[10px]">Max Qty Per Order</label>
-                                                <input type="number" min={1} className="form-input border-red-100" value={siForm.max_per_order} onChange={(e) => setSiForm({ ...siForm, max_per_order: Number(e.target.value) })} />
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Vendor</label>
-                                            <textarea className="form-textarea" rows={2} value={siForm.vendor_details} onChange={(e) => setSiForm({ ...siForm, vendor_details: e.target.value })} />
-                                        </div>
-                                        <div>
-                                            <label className="form-label text-brand-600 font-bold">Item Image (Optional)</label>
-                                            <div className="flex items-center gap-4">
-                                                <input 
-                                                    type="file" 
-                                                    className="form-input flex-1 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100 cursor-pointer" 
-                                                    accept="image/*" 
-                                                    onChange={(e) => setSiImage(e.target.files?.[0] || null)} 
-                                                />
-                                                {siImage && (
-                                                    <div className="w-12 h-12 rounded-lg overflow-hidden border border-brand-200">
-                                                        <img src={URL.createObjectURL(siImage)} className="w-full h-full object-cover" alt="Preview" />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Notes</label>
-                                            <textarea className="form-textarea" rows={2} value={siForm.notes} onChange={(e) => setSiForm({ ...siForm, notes: e.target.value })} />
-                                        </div>
-                                        <div className="flex justify-end gap-2 pt-2">
-                                            <Button variant="outline-danger" type="button"  onClick={() => setSiModal(false)}>
-                                                Cancel
-                                            </Button>
-                                            <Button type="submit">
-                                                Save
-                                            </Button>
-                                        </div>
-                                    </form>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
-                    </div>
-                </Dialog>
-            </Transition>
-
-            {/* Request modal */}
-            <Transition show={arModal} as={Fragment}>
-                <Dialog as="div" className="relative z-50" onClose={() => setArModal(false)}>
-                    <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="ease-in duration-200" leaveFrom="opacity-100" leaveTo="opacity-0">
-                        <div className="fixed inset-0 bg-[black]/60" />
-                    </Transition.Child>
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center px-4 py-8">
-                            <Transition.Child
-                                as={Fragment}
-                                enter="ease-out duration-300"
-                                enterFrom="opacity-0 scale-95"
-                                enterTo="opacity-100 scale-100"
-                                leave="ease-in duration-200"
-                                leaveFrom="opacity-100 scale-100"
-                                leaveTo="opacity-0 scale-95"
-                            >
-                                <Dialog.Panel className="panel w-full max-w-lg overflow-hidden rounded-lg p-0 text-black dark:text-white-dark">
-                                    <div className="flex items-center justify-between bg-[#fbfbfb] px-5 py-3 dark:bg-[#121c2c]">
-                                        <h5 className="text-lg font-bold">{arEditId ? 'Edit' : 'New'} request</h5>
-                                        <button type="button" className="text-gray-400 hover:text-gray-800" onClick={() => setArModal(false)}>
-                                            <IconX />
-                                        </button>
-                                    </div>
-                                    <form onSubmit={saveAr} className="p-5 space-y-3">
-                                        <div>
-                                            <label className="form-label">Requested by</label>
-                                            <select
-                                                className="form-select"
-                                                required
-                                                disabled={!!arEditId}
-                                                value={arForm.requested_by === '' ? '' : String(arForm.requested_by)}
-                                                onChange={(e) => setArForm({ ...arForm, requested_by: Number(e.target.value) })}
-                                            >
-                                                <option value="">Select employee</option>
-                                                {employees.map((em) => (
-                                                    <option key={em.id} value={em.id}>
-                                                        {empLabel(em)}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Approval status</label>
-                                            <select className="form-select" value={arForm.approval_status} onChange={(e) => setArForm({ ...arForm, approval_status: e.target.value })}>
-                                                {['pending', 'approved', 'rejected'].map((s) => (
-                                                    <option key={s} value={s}>
-                                                        {s}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="form-label">Remarks</label>
-                                            <textarea className="form-textarea" rows={3} value={arForm.remarks} onChange={(e) => setArForm({ ...arForm, remarks: e.target.value })} />
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <label className="form-label">Related fixed asset id</label>
-                                                <input
-                                                    type="number"
-                                                    className="form-input"
-                                                    placeholder="optional"
-                                                    value={arForm.related_fixed_asset === '' ? '' : String(arForm.related_fixed_asset)}
-                                                    onChange={(e) =>
-                                                        setArForm({
-                                                            ...arForm,
-                                                            related_fixed_asset: e.target.value ? Number(e.target.value) : '',
-                                                        })
-                                                    }
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="form-label">Related supply item id</label>
-                                                <input
-                                                    type="number"
-                                                    className="form-input"
-                                                    placeholder="optional"
-                                                    value={arForm.related_supply_item === '' ? '' : String(arForm.related_supply_item)}
-                                                    onChange={(e) =>
-                                                        setArForm({
-                                                            ...arForm,
-                                                            related_supply_item: e.target.value ? Number(e.target.value) : '',
-                                                        })
-                                                    }
-                                                />
-                                            </div>
-                                        </div>
-                                        {!arEditId ? (
-                                            <div>
-                                                <label className="form-label">Image (optional)</label>
-                                                <input type="file" accept="image/*" className="form-input" onChange={(e) => setArImage(e.target.files?.[0] || null)} />
-                                            </div>
-                                        ) : null}
-                                        <div className="flex justify-end gap-2 pt-2">
-                                            <Button variant="outline-danger" type="button"  onClick={() => setArModal(false)}>
-                                                Cancel
-                                            </Button>
-                                            <Button type="submit">
-                                                Save
-                                            </Button>
-                                        </div>
-                                    </form>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
-                    </div>
-                </Dialog>
-            </Transition>
-
-            {/* Documents modal */}
-            <Transition show={!!docParent} as={Fragment}>
-                <Dialog as="div" className="relative z-[60]" onClose={() => setDocParent(null)}>
-                    <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="ease-in duration-200" leaveFrom="opacity-100" leaveTo="opacity-0">
-                        <div className="fixed inset-0 bg-[black]/60" />
-                    </Transition.Child>
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center px-4 py-8">
-                            <Transition.Child
-                                as={Fragment}
-                                enter="ease-out duration-300"
-                                enterFrom="opacity-0 scale-95"
-                                enterTo="opacity-100 scale-100"
-                                leave="ease-in duration-200"
-                                leaveFrom="opacity-100 scale-100"
-                                leaveTo="opacity-0 scale-95"
-                            >
-                                <Dialog.Panel className="panel w-full max-w-lg overflow-hidden rounded-lg p-0 text-black dark:text-white-dark">
-                                    <div className="flex items-center justify-between bg-[#fbfbfb] px-5 py-3 dark:bg-[#121c2c]">
-                                        <h5 className="text-lg font-bold">Documents — {docParent?.label}</h5>
-                                        <button type="button" className="text-gray-400 hover:text-gray-800" onClick={() => setDocParent(null)}>
-                                            <IconX />
-                                        </button>
-                                    </div>
-                                    <div className="p-5 space-y-4">
-                                        <div className="flex flex-wrap gap-2 items-end">
-                                            <div className="flex-1 min-w-[140px]">
-                                                <label className="form-label">Title (optional)</label>
-                                                <input className="form-input" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} />
-                                            </div>
-                                            <div className="flex-1 min-w-[140px]">
-                                                <label className="form-label">File</label>
-                                                <input type="file" className="form-input" onChange={(e) => setDocFile(e.target.files?.[0] || null)} />
-                                            </div>
-                                            <Button className="mb-0.5" type="button"  onClick={uploadDoc}>
-                                                Upload
-                                            </Button>
-                                        </div>
-                                        <div className="border-t border-gray-100 dark:border-[#191e3a] pt-3">
-                                            {docLoading ? (
-                                                <p className="text-gray-500">Loading…</p>
-                                            ) : docList.length === 0 ? (
-                                                <p className="text-gray-500 text-sm">No documents yet.</p>
-                                            ) : (
-                                                <ul className="space-y-2">
-                                                    {docList.map((d) => (
-                                                        <li key={d.id} className="flex items-center justify-between gap-2 text-sm border border-gray-100 dark:border-[#191e3a] rounded p-2">
-                                                            <a href={d.file_url || '#'} className="text-primary hover:underline truncate" target="_blank" rel="noreferrer">
-                                                                {d.title || d.file || 'file'}
-                                                            </a>
-                                                            <Button variant="outline-danger" size="xs" className="!p-1" type="button"  onClick={() => deleteDoc(d.id)}>
-                                                                <IconTrashLines className="w-3 h-3" />
-                                                            </Button>
-                                                        </li>
-                                                    ))}
-                                                </ul>
-                                            )}
-                                        </div>
-                                    </div>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
-                    </div>
-                </Dialog>
-            </Transition>
-            {/* Approval Modal for Core Assets */}
-            <Transition appear show={approvalModal} as={Fragment}>
-                <Dialog as="div" open={approvalModal} onClose={() => setApprovalModal(false)} className="relative z-[100]">
-                    <Transition.Child
-                        as={Fragment}
-                        enter="ease-out duration-300"
-                        enterFrom="opacity-0"
-                        enterTo="opacity-100"
-                        leave="ease-in duration-200"
-                        leaveFrom="opacity-100"
-                        leaveTo="opacity-0"
-                    >
-                        <div className="fixed inset-0 bg-black/60" />
-                    </Transition.Child>
-
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center p-4">
-                            <Transition.Child
-                                as={Fragment}
-                                enter="ease-out duration-300"
-                                enterFrom="opacity-0 scale-95"
-                                enterTo="opacity-100 scale-100"
-                                leave="ease-in duration-200"
-                                leaveFrom="opacity-100 scale-100"
-                                leaveTo="opacity-0 scale-95"
-                            >
-                                <Dialog.Panel className="panel w-full max-w-lg overflow-hidden dark:bg-[#0e1726] shadow-2xl border-0 p-0">
-                                    <div className="bg-brand-600 p-6">
-                                        <h3 className="text-xl font-black text-white italic uppercase tracking-tighter">Asset Approval Details</h3>
-                                        <p className="text-brand-100 text-[10px] font-bold uppercase tracking-widest mt-1 opacity-80">Specifying action type and employee payment for this request</p>
-                                    </div>
-                                    <div className="p-6 space-y-5">
-                                        <div>
-                                            <label className="text-xs font-black uppercase text-gray-500 mb-2 block tracking-widest">Admin Action Type</label>
-                                            <select 
-                                                className="form-select font-bold text-gray-800"
-                                                value={approvalData.admin_action_type}
-                                                onChange={(e) => setApprovalData({ ...approvalData, admin_action_type: e.target.value })}
-                                            >
-                                                <option value="repair">REPAIR (Maintenance)</option>
-                                                <option value="change">CHANGE (Replacement)</option>
-                                                <option value="other">OTHER (Consult Remarks)</option>
-                                            </select>
-                                        </div>
-
-                                        <div>
-                                            <label className="text-xs font-black uppercase text-gray-500 mb-2 block tracking-widest">Employee Payment (if any)</label>
-                                            <div className="relative">
-                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 font-black text-gray-400">₹</span>
-                                                <input 
-                                                    type="number"
-                                                    className="form-input pl-8 font-black text-brand-600"
-                                                    placeholder="0.00"
-                                                    value={approvalData.employee_payment_amount}
-                                                    onChange={(e) => setApprovalData({ ...approvalData, employee_payment_amount: Number(e.target.value) })}
-                                                />
-                                            </div>
-                                            <p className="text-[10px] text-gray-400 mt-2 italic font-medium">Leave 0 if the company covers the full cost.</p>
-                                        </div>
-
-                                        <div className="flex gap-3 pt-4">
-                                            <button 
-                                                type="button" 
-                                                className="btn btn-outline-dark flex-1 uppercase font-black text-xs" 
-                                                onClick={() => setApprovalModal(false)}
-                                            >
-                                                Cancel
-                                            </button>
-                                            <Button className="flex-1 font-black text-xs italic shadow-brand-500/20" 
-                                                type="button" 
-                                                
-                                                onClick={() => processBatch(approvalData.batchId, 'approved', approvalData)}
-                                            >
-                                                Confirm & Approve
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
-                    </div>
-                </Dialog>
-            </Transition>
-        </div>
+                </form>
+            </ModalBody>
+        </MasterModal>
     );
 };
 

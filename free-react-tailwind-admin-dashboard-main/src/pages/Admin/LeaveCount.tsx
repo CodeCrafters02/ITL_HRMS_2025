@@ -1,19 +1,8 @@
-import { Fragment, useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconX from '../../components/Icon/IconX';
-import IconPlus from '../../components/Icon/IconPlus';
-import IconPencil from '../../components/Icon/IconPencil';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
-import DataTable, { Column } from '../../components/Common/DataTable';
-
-import PageHeader from '../../components/Common/PageHeader';
+import { useCallback, useEffect, useState } from 'react';
 import IconCalendar from '../../components/Icon/IconCalendar';
-import Modal from '../../components/Common/Modal';
-import Button, { IconButton } from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/app/leaves/`;
+import IconPlus from '../../components/Icon/IconPlus';
+import { localISO } from '../../utils/dates';
+import { AdminPage, Badge, Button, Column, EditDelete, fetchOptions, formatDate, FormField, FormGrid, FormModal, Notice, ServerTable, ToggleRow, useCrud, usePage, useServerTable } from '../../components/Master';
 
 type Leave = {
     id: number;
@@ -28,340 +17,145 @@ type Leave = {
     carry_forward_max?: number | null;
     effective_from?: string | null;
 };
-type Dept = { id: number; department_name: string };
-const BLANK: Partial<Leave> = { leave_name: '', count: 0, is_paid: false, departments: [], accrual: 'yearly', carry_forward_month: false, carry_forward_year: false, carry_forward_max: null };
+type Form = { leave_name: string; count: string; is_paid: boolean; departments: number[]; accrual: 'yearly' | 'monthly'; nextMonth: boolean; nextYear: boolean; max: string; from: string };
+const ENDPOINT = '/app/leaves/';
+const BLANK: Form = { leave_name: '', count: '', is_paid: true, departments: [], accrual: 'yearly', nextMonth: false, nextYear: false, max: '', from: '' };
+
+const carry = (l: Leave) => {
+    const to = [l.accrual === 'monthly' && l.carry_forward_month && 'next month', l.carry_forward_year && 'next year'].filter(Boolean).join(' and ');
+    return to ? `To ${to}${l.carry_forward_max != null ? `, up to ${l.carry_forward_max} days` : ''}` : 'Not carried forward';
+};
 
 const AdminLeaveCount = () => {
-    const dispatch = useDispatch();
-    const [items, setItems] = useState<Leave[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [search, setSearch] = useState('');
-    const [modalOpen, setModalOpen] = useState(false);
-    const [form, setForm] = useState<Partial<Leave> & { new_effective_from?: string }>(BLANK);
-    const [departments, setDepartments] = useState<Dept[]>([]);
-    const [coverage, setCoverage] = useState<{ all: boolean; ids: Set<number> } | null>(null);
+    usePage('Leave policies');
+    const table = useServerTable<Leave>({ endpoint: ENDPOINT });
+    const [departments, setDepartments] = useState<{ id: number; department_name: string }[]>([]);
+    const [uncovered, setUncovered] = useState<string[]>([]);
 
-    useEffect(() => {
-        dispatch(setPageTitle('Leave Count'));
-    }, [dispatch]);
-
-    const headers = (): Record<string, string> => {
-        const token = localStorage.getItem('access_token');
-        const h: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) h.Authorization = `Bearer ${token}`;
-        return h;
-    };
-
-    useEffect(() => {
-        fetch(`${API_BASE_URL}/app/departments/?page_size=1000`, { headers: headers() })
-            .then((x) => x.json())
-            .then((d) => setDepartments(Array.isArray(d) ? d : d?.results || []))
-            .catch(() => {});
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+    const loadCoverage = useCallback(() => {
+        Promise.all([fetchOptions<{ id: number; department_name: string }>('/app/departments/'), fetchOptions<Leave>(ENDPOINT)]).then(([depts, leaves]) => {
+            setDepartments(depts);
+            const covered = new Set(leaves.flatMap((l) => l.departments || []));
+            setUncovered(leaves.some((l) => !l.departments?.length) ? [] : depts.filter((d) => !covered.has(d.id)).map((d) => d.department_name));
+        });
     }, []);
+    useEffect(loadCoverage, [loadCoverage]);
 
-    const fetchAll = async () => {
-        setLoading(true);
-        try {
-            fetch(`${API_URL}?page_size=1000`, { headers: headers() })
-                .then((x) => x.json())
-                .then((d) => {
-                    const list: Leave[] = Array.isArray(d) ? d : d?.results || [];
-                    setCoverage({ all: list.some((l) => !(l.departments || []).length), ids: new Set(list.flatMap((l) => l.departments || [])) });
-                })
-                .catch(() => {});
-            const url = new URL(API_URL);
-            url.searchParams.append('page', String(page));
-            url.searchParams.append('page_size', String(pageSize));
-            if (search.trim()) url.searchParams.append('search', search.trim());
+    const crud = useCrud<Leave, Form>({
+        endpoint: ENDPOINT,
+        blank: BLANK,
+        toForm: (l) => ({
+            leave_name: l.leave_name,
+            count: String(l.count),
+            is_paid: l.is_paid,
+            departments: l.departments || [],
+            accrual: l.accrual || 'yearly',
+            nextMonth: !!l.carry_forward_month,
+            nextYear: !!l.carry_forward_year,
+            max: l.carry_forward_max == null ? '' : String(l.carry_forward_max),
+            from: localISO(),
+        }),
+        noun: 'leave type',
+        onSaved: () => {
+            table.reload();
+            loadCoverage();
+        },
+    });
+    const { form, set, editing } = crud;
+    const monthly = form.accrual === 'monthly';
 
-            const resp = await fetch(url.toString(), { headers: headers() });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || 'Failed to load');
-            if (data.results) {
-                setItems(data.results);
-                setTotalCount(data.count ?? 0);
-            } else {
-                const arr = Array.isArray(data) ? data : [];
-                setItems(arr);
-                setTotalCount(arr.length);
-            }
-        } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to load', 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const save = () =>
+        crud.save({
+            leave_name: form.leave_name.trim(),
+            count: Number(form.count || 0),
+            is_paid: form.is_paid,
+            departments: form.departments,
+            accrual: form.accrual,
+            carry_forward_month: monthly && form.nextMonth,
+            carry_forward_year: form.nextYear,
+            carry_forward_max: form.max === '' ? null : Number(form.max),
+            ...(editing && form.from ? { effective_from: form.from } : {}),
+        });
 
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchAll();
-        }, 300);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, pageSize, search]);
-
-    const openAdd = () => {
-        setForm(BLANK);
-        setModalOpen(true);
-    };
-    const openEdit = (l: Leave) => {
-        setForm({ ...l, new_effective_from: new Date().toLocaleDateString('en-CA') });
-        setModalOpen(true);
-    };
-
-    const save = async () => {
-        try {
-            const payload = {
-                leave_name: (form.leave_name || '').trim(),
-                count: Number(form.count || 0),
-                is_paid: !!form.is_paid,
-                departments: form.departments || [],
-                accrual: form.accrual || 'yearly',
-                carry_forward_month: form.accrual === 'monthly' && !!form.carry_forward_month,
-                carry_forward_year: !!form.carry_forward_year,
-                carry_forward_max: form.carry_forward_max === null || form.carry_forward_max === undefined || (form.carry_forward_max as any) === '' ? null : Number(form.carry_forward_max),
-                effective_from: form.id && form.new_effective_from ? form.new_effective_from : undefined,
-            };
-            if (!payload.leave_name) {
-                Swal.fire('Required', 'Leave name is required.', 'warning');
-                return;
-            }
-            const isEdit = !!form.id;
-            const resp = await fetch(isEdit ? `${API_URL}${form.id}/` : API_URL, {
-                method: isEdit ? 'PUT' : 'POST',
-                headers: headers(),
-                body: JSON.stringify(payload),
-            });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || Object.values(data || {}).flat().join(' ') || 'Failed to save');
-            setModalOpen(false);
-            await fetchAll();
-            Swal.fire('Success', isEdit ? 'Leave updated.' : 'Leave added.', 'success');
-        } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to save', 'error');
-        }
-    };
-
-    const del = async (l: Leave) => {
-        const ok = await Swal.fire({ title: `Delete "${l.leave_name}"?`, showCancelButton: true, confirmButtonText: 'Delete' });
-        if (!ok.isConfirmed) return;
-        try {
-            const resp = await fetch(`${API_URL}${l.id}/`, { method: 'DELETE', headers: headers() });
-            if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                throw new Error(data?.detail || 'Failed to delete');
-            }
-            await fetchAll();
-        } catch (e: any) {
-            Swal.fire('Error', e?.message || 'Failed to delete', 'error');
-        }
-    };
-
+    const add = (
+        <Button onClick={crud.add}>
+            <IconPlus /> Add leave type
+        </Button>
+    );
     const columns: Column<Leave>[] = [
-        {
-            key: 'id',
-            label: '#',
-            width: '60px',
-            align: 'center',
-            render: (_val, _row, idx) => <span className="font-semibold text-gray-500">{(idx ?? 0) + 1}</span>,
-        },
-        {
-            key: 'leave_name',
-            label: 'Leave Name',
-            sortable: true,
-            render: (_val, row) => <span className="font-semibold text-gray-800 dark:text-white-light">{row.leave_name}</span>,
-        },
+        { key: 'name', header: 'Leave type', sortKey: 'leave_name', render: (l) => <span className="font-semibold text-slate-900">{l.leave_name}</span> },
         {
             key: 'count',
-            label: 'Total Days Allowed',
-            sortable: true,
-            render: (_val, row) => <span className="badge bg-primary/10 text-primary font-bold px-3 py-1 rounded-full">{row.count} days</span>,
-        },
-        {
-            key: 'departments',
-            label: 'Departments',
-            render: (_val, row) => <span className="text-sm">{row.department_names?.length ? row.department_names.join(', ') : 'All Departments'}</span>,
-        },
-        {
-            key: 'accrual',
-            label: 'Carry Forward',
-            render: (_val, row) => {
-                const tags = [row.accrual === 'monthly' ? 'Per month' : 'Per year'];
-                if (row.accrual === 'monthly' && row.carry_forward_month) tags.push('→ next month');
-                if (row.carry_forward_year) tags.push('→ next year');
-                if ((row.carry_forward_month || row.carry_forward_year) && row.carry_forward_max != null) tags.push(`max ${row.carry_forward_max}`);
-                return <span className="text-sm">{tags.join(' · ')}</span>;
-            },
-        },
-        {
-            key: 'is_paid',
-            label: 'Type',
-            sortable: true,
-            render: (_val, row) => (
-                <span className={`badge ${row.is_paid ? 'badge-outline-success text-success bg-success/10' : 'badge-outline-danger text-danger bg-danger/10'}`}>
-                    {row.is_paid ? 'Paid Leave' : 'Unpaid Leave'}
+            header: 'Allowance',
+            sortKey: 'count',
+            render: (l) => (
+                <span className="whitespace-nowrap">
+                    <b className="font-bold text-slate-900">{l.count}</b> days a {l.accrual === 'monthly' ? 'month' : 'year'}
                 </span>
             ),
         },
-        {
-            key: 'actions',
-            label: 'Actions',
-            align: 'center',
-            width: '120px',
-            render: (_val, row) => (
-                <div className="flex items-center justify-center gap-2">
-                    <IconButton tone="primary"
-                        type="button"
-                        
-                        onClick={() => openEdit(row)}
-                        title="Edit Leave"
-                    >
-                        <IconPencil className="w-4 h-4" />
-                    </IconButton>
-                    <IconButton tone="danger"
-                        type="button"
-                        
-                        onClick={() => del(row)}
-                        title="Delete Leave"
-                    >
-                        <IconTrashLines className="w-4 h-4" />
-                    </IconButton>
-                </div>
-            ),
-        },
+        { key: 'carry', header: 'Unused days', hideBelow: 'lg', render: carry },
+        { key: 'departments', header: 'Applies to', render: (l) => <span className="line-clamp-2 max-w-xs">{l.department_names?.length ? l.department_names.join(', ') : 'All departments'}</span> },
+        { key: 'paid', header: 'Pay', render: (l) => <Badge tone={l.is_paid ? 'success' : 'neutral'}>{l.is_paid ? 'Paid' : 'Unpaid'}</Badge> },
+        { key: 'actions', header: 'Actions', align: 'right', render: (l) => <EditDelete name={l.leave_name} onEdit={() => crud.edit(l)} onDelete={() => crud.remove(l, l.leave_name, 'A leave type can only be deleted when no request uses it.')} /> },
     ];
 
     return (
-        <div className="space-y-6">
-            {/* Gradient Banner Header */}
-            <PageHeader
-                icon={<IconCalendar />}
-                title="Leave Count"
-                subtitle="Configure leave types and counts."
-            />
-
-            {coverage && !coverage.all && departments.some((d) => !coverage.ids.has(d.id)) && (
-                <div className="rounded border border-warning bg-warning-light text-warning p-3 text-sm">
-                    <strong>Leaves not defined</strong> for: {departments.filter((d) => !coverage.ids.has(d.id)).map((d) => d.department_name).join(', ')}. Employees in these departments have no leave types to apply for.
+        <AdminPage description="How many days of each leave employees get, and what happens to unused days." actions={add}>
+            {uncovered.length > 0 && <Notice title="Some departments have no leave types">{uncovered.join(', ')}. Employees there cannot apply for leave until you add one.</Notice>}
+            <ServerTable table={table} columns={columns} rowKey={(l) => l.id} noun="leave types" title="Leave types" searchPlaceholder="Search leave types" emptyIcon={<IconCalendar />} emptyTitle="No leave types yet" emptyDescription="Add casual, sick or earned leave so employees can apply." emptyAction={add} />
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={editing ? 'Edit leave type' : 'Add leave type'} saving={crud.saving} submitLabel={editing ? 'Save changes' : 'Add leave type'} onSubmit={save}>
+                <div className="space-y-6">
+                    <FormGrid>
+                        <FormField label="Leave name" htmlFor="leave_name" required wide>
+                            <input id="leave_name" className="form-input" required autoFocus placeholder="Casual leave" value={form.leave_name} onChange={(e) => set('leave_name', e.target.value)} />
+                        </FormField>
+                        <FormField label="Days allowed" htmlFor="count" required>
+                            <input id="count" type="number" min={0} step="any" className="form-input" required value={form.count} onChange={(e) => set('count', e.target.value)} />
+                        </FormField>
+                        <FormField label="Every" htmlFor="accrual">
+                            <select id="accrual" className="form-select" value={form.accrual} onChange={(e) => set('accrual', e.target.value as Form['accrual'])}>
+                                <option value="yearly">Year</option>
+                                <option value="monthly">Month</option>
+                            </select>
+                        </FormField>
+                        {editing && (
+                            <FormField label="Change applies from" htmlFor="from" wide hint={`Balances before this date stay as they were.${editing.effective_from ? ` The current rule started on ${formatDate(editing.effective_from)}.` : ''}`}>
+                                <input id="from" type="date" className="form-input" value={form.from} onChange={(e) => set('from', e.target.value)} />
+                            </FormField>
+                        )}
+                    </FormGrid>
+                    <div className="space-y-2.5">
+                        <ToggleRow title="Paid leave" text="Days taken are not deducted from salary." checked={form.is_paid} onChange={(v) => set('is_paid', v)} />
+                        <ToggleRow title="Carry unused days to next year" text="Otherwise the balance starts again each year." checked={form.nextYear} onChange={(v) => set('nextYear', v)} />
+                        {monthly && <ToggleRow title="Carry unused days to next month" text="Otherwise the balance starts again each month." checked={form.nextMonth} onChange={(v) => set('nextMonth', v)} />}
+                    </div>
+                    {(form.nextYear || (monthly && form.nextMonth)) && (
+                        <FormField label="Most days that can be carried" htmlFor="max" hint="Leave empty for no limit.">
+                            <input id="max" type="number" min={0} className="form-input" value={form.max} onChange={(e) => set('max', e.target.value)} />
+                        </FormField>
+                    )}
+                    <fieldset>
+                        <legend className="mb-2 text-[13px] font-semibold text-slate-700">Applies to</legend>
+                        <div className="flex flex-wrap gap-2">
+                            <Choice label="All departments" checked={!form.departments.length} onChange={() => set('departments', [])} />
+                            {departments.map((d) => (
+                                <Choice key={d.id} label={d.department_name} checked={form.departments.includes(d.id)} onChange={(on) => set('departments', on ? [...form.departments, d.id] : form.departments.filter((x) => x !== d.id))} />
+                            ))}
+                        </div>
+                    </fieldset>
                 </div>
-            )}
-
-            <DataTable
-                columns={columns}
-                data={items}
-                loading={loading}
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={(p) => setPage(p)}
-                onPageSizeChange={(sz) => {
-                    setPageSize(sz);
-                    setPage(1);
-                }}
-                searchValue={search}
-                onSearchChange={(val) => {
-                    setSearch(val);
-                    setPage(1);
-                }}
-                onRefresh={fetchAll}
-                searchPlaceholder="Search leave policies..."
-                actionButton={
-                    <Button type="button"  onClick={openAdd}>
-                        <IconPlus className="w-4 h-4" /> Add Leave
-                    </Button>
-                }
-            />
-
-            <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={form.id ? 'Edit Leave' : 'Add Leave'} size="lg">
-                <div className="space-y-4">
-                                                        <div>
-                                                            <label className="font-semibold">Leave Name</label>
-                                                            <input className="form-input" value={form.leave_name || ''} onChange={(e) => setForm({ ...form, leave_name: e.target.value })} />
-                                                        </div>
-                                                        <div>
-                                                            <label className="font-semibold">Applicable Departments</label>
-                                                            <div className="flex flex-wrap gap-3 mt-2">
-                                                                <label className="flex items-center gap-2">
-                                                                    <input type="checkbox" className="form-checkbox" checked={!(form.departments || []).length} onChange={() => setForm({ ...form, departments: [] })} />
-                                                                    All Departments
-                                                                </label>
-                                                                {departments.map((d) => (
-                                                                    <label key={d.id} className="flex items-center gap-2">
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            className="form-checkbox"
-                                                                            checked={(form.departments || []).includes(d.id)}
-                                                                            onChange={(e) => setForm({ ...form, departments: e.target.checked ? [...(form.departments || []), d.id] : (form.departments || []).filter((x) => x !== d.id) })}
-                                                                        />
-                                                                        {d.department_name}
-                                                                    </label>
-                                                                ))}
-                                                            </div>
-                                                        </div>
-                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                            <div>
-                                                                <label className="font-semibold">Count</label>
-                                                                <input className="form-input" type="number" min={0} value={Number(form.count || 0)} onChange={(e) => setForm({ ...form, count: Number(e.target.value) })} />
-                                                            </div>
-                                                            <div>
-                                                                <label className="font-semibold">Count Is</label>
-                                                                <select className="form-select" value={form.accrual || 'yearly'} onChange={(e) => setForm({ ...form, accrual: e.target.value as 'yearly' | 'monthly' })}>
-                                                                    <option value="yearly">Per year</option>
-                                                                    <option value="monthly">Per month</option>
-                                                                </select>
-                                                            </div>
-                                                        </div>
-                                                        <div className="space-y-2">
-                                                            <label className="flex items-center gap-2">
-                                                                <input type="checkbox" className="form-checkbox" disabled={form.accrual !== 'monthly'} checked={form.accrual === 'monthly' && !!form.carry_forward_month} onChange={(e) => setForm({ ...form, carry_forward_month: e.target.checked })} />
-                                                                Carry forward remaining leaves to next month {form.accrual !== 'monthly' && <span className="text-xs text-white-dark">(needs "Per month")</span>}
-                                                            </label>
-                                                            <label className="flex items-center gap-2">
-                                                                <input type="checkbox" className="form-checkbox" checked={!!form.carry_forward_year} onChange={(e) => setForm({ ...form, carry_forward_year: e.target.checked })} />
-                                                                Carry forward remaining leaves to next year
-                                                            </label>
-                                                            {(form.carry_forward_month || form.carry_forward_year) && (
-                                                                <div>
-                                                                    <label className="font-semibold">Max days carried (optional)</label>
-                                                                    <input className="form-input" type="number" min={0} placeholder="No limit" value={form.carry_forward_max ?? ''} onChange={(e) => setForm({ ...form, carry_forward_max: e.target.value === '' ? null : Number(e.target.value) })} />
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                        {form.id && (
-                                                            <div>
-                                                                <label className="font-semibold">Effective From</label>
-                                                                <input className="form-input" type="date" value={form.new_effective_from || ''} onChange={(e) => setForm({ ...form, new_effective_from: e.target.value })} />
-                                                                <div className="text-xs text-white-dark mt-1">
-                                                                    Count/carry-forward changes apply from this date (defaults to today); earlier balances stay as they were.
-                                                                    {form.effective_from ? ` Current version started ${form.effective_from}.` : ''}
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        <div>
-                                                            <label className="font-semibold">Paid?</label>
-                                                            <select className="form-select" value={form.is_paid ? 'true' : 'false'} onChange={(e) => setForm({ ...form, is_paid: e.target.value === 'true' })}>
-                                                                <option value="true">Yes</option>
-                                                                <option value="false">No</option>
-                                                            </select>
-                                                        </div>
-                                                        <div className="flex justify-end gap-3 pt-2">
-                                                            <Button variant="outline-danger" type="button"  onClick={() => setModalOpen(false)}>
-                                                                Cancel
-                                                            </Button>
-                                                            <Button type="button"  onClick={save}>
-                                                                Save
-                                                            </Button>
-                                                        </div>
-
-                </div>
-            </Modal>
-        </div>
+            </FormModal>
+        </AdminPage>
     );
 };
 
-export default AdminLeaveCount;
+/** Selectable pill */
+export const Choice = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) => (
+    <label className={`mb-0 inline-flex min-h-[40px] cursor-pointer items-center rounded-xl border px-3.5 text-[13px] font-semibold transition-colors focus-within:ring-4 focus-within:ring-brand/20 ${checked ? 'border-brand bg-brand/10 text-brand' : 'border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+        <input type="checkbox" className="sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        {label}
+    </label>
+);
 
+export default AdminLeaveCount;

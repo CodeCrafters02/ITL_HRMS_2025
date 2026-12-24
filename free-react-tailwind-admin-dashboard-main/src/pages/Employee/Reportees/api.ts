@@ -1,4 +1,5 @@
 import { authFetch } from '../../../utils/authFetch';
+import type { TeamsPresenceFields } from '../../../utils/teamsPresence';
 
 export interface Reportee {
     id: number;
@@ -6,6 +7,7 @@ export interface Reportee {
     full_name: string;
     status: string;
     teams_status?: string | null;
+    teams_presence?: TeamsPresenceFields | null;
     department_name: string | null;
     designation_name: string | null;
     photo: string | null;

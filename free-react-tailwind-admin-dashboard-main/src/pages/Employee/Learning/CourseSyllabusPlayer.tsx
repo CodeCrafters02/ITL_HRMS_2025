@@ -1,1204 +1,577 @@
-import { useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
-import { useParams, Link } from 'react-router-dom';
-import Swal from 'sweetalert2';
-import { setPageTitle, setQuizActive } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
-import IconPlus from '../../../components/Icon/IconPlus';
-import IconOpenBook from '../../../components/Icon/IconOpenBook';
-import IconMenuCalendar from '../../../components/Icon/Menu/IconMenuCalendar';
-import IconX from '../../../components/Icon/IconX';
+import { Link, useParams } from 'react-router-dom';
+import IconAward from '../../../components/Icon/IconAward';
+import IconBook from '../../../components/Icon/IconBook';
+import IconCircleCheck from '../../../components/Icon/IconCircleCheck';
+import IconClock from '../../../components/Icon/IconClock';
+import IconListCheck from '../../../components/Icon/IconListCheck';
+import IconLock from '../../../components/Icon/IconLock';
+import IconPlayCircle from '../../../components/Icon/IconPlayCircle';
+import { Certificate, Enrollment, Lesson, lessonType, minutes, plural, Quiz } from '../../../components/Learning';
+import { AdminPage, apiRequest, Button, confirmAction, EmptyState, FilePicker, FormField, FormModal, formatDate, MASTER_CARD, MASTER_FOCUS, masterButton, Notice, notifyError, notifySuccess, SectionCard, usePage } from '../../../components/Master';
+import { formatDateTime, LoadError, Loading, ProgressBar, useFetch } from '../../../components/Performance';
+import { setQuizActive } from '../../../store/themeConfigSlice';
+import { LEARN, StarInput } from './shared';
 
-import Button from '../../../components/Common/Button';
-import { buttonClasses } from '../../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const ENROLLMENT_DETAIL_API = (id: string) => `${API_BASE_URL}/employee/enrollments/${id}/`;
-const CONTENTS_API = `${API_BASE_URL}/employee/course-contents/`;
-const PROGRESS_API = `${API_BASE_URL}/employee/lesson-progresses/`;
-const ASSESSMENTS_API = `${API_BASE_URL}/employee/assessments/`;
-const QUESTIONS_API = `${API_BASE_URL}/employee/assessment-questions/`;
-const ATTEMPTS_API = `${API_BASE_URL}/employee/assessment-attempts/`;
-const ASSIGNMENTS_API = `${API_BASE_URL}/employee/assignments/`;
-const SUBMISSIONS_API = `${API_BASE_URL}/employee/assignment-submissions/`;
+type Answer = { id: number; question: number; question_text: string; answer_text: string; is_correct: boolean; correct_answer: string | null };
+type Attempt = { id: number; assessment: number; attempt_number: number; score: string; is_passed: boolean; submitted_at: string | null; answers: Answer[] };
+type Question = { id: number; question_text: string; question_type: string; options: string[]; marks: number };
+type Task = { id: number; title: string; description: string; due_date: string; max_marks: number };
+type HandIn = { id: number; assignment: number; submitted_file_url: string | null; status: string; marks_obtained: number | null; trainer_comments: string };
+type Active = { type: 'lesson' | 'quiz' | 'task' | 'finish'; id: number };
+const HAND_IN: Record<string, string> = { submitted: 'Handed in', late: 'Handed in late', graded: 'Graded', resubmit_requested: 'Hand in again' };
+const linkButton = masterButton('outline', 'md');
 
-const REVIEWS_API = `${API_BASE_URL}/employee/course-reviews/`;
-const CERTIFICATES_API = `${API_BASE_URL}/employee/certificates/`;
-
-type ContentType = {
-    id: number;
-    title: string;
-    description?: string;
-    content_type: 'video' | 'pdf' | 'ppt' | 'audio' | 'scorm' | 'link' | 'document';
-    file_path?: string | null;
-    file_path_url?: string | null;
-    external_url?: string;
-    order: number;
+/** The player address of a YouTube or Vimeo link, or null when it can only be opened */
+const embedUrl = (url: string) => {
+    try {
+        const u = new URL(url);
+        const host = u.hostname.replace(/^(www|m)\./, '');
+        const parts = u.pathname.split('/').filter(Boolean);
+        const id = host === 'youtu.be' ? parts[0] : host === 'youtube.com' ? u.searchParams.get('v') || (['embed', 'shorts', 'live'].includes(parts[0]) ? parts[1] : '') : '';
+        if (id && /^[\w-]+$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+        if (host === 'vimeo.com' && /^\d+$/.test(parts[0] || '')) return `https://player.vimeo.com/video/${parts[0]}`;
+    } catch {
+        // not a full address
+    }
+    return null;
 };
 
-type ProgressType = {
-    content: number;
+/** The file server does not allow being shown inside a page, so the PDF is loaded first and shown from memory */
+const PdfView = ({ url, title }: { url: string; title: string }) => {
+    const [src, setSrc] = useState('');
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        const stop = new AbortController();
+        let local = '';
+        setSrc('');
+        setFailed(false);
+        fetch(url, { signal: stop.signal, headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}` } })
+            .then((r) => (r.ok ? r.blob() : Promise.reject()))
+            .then((b) => setSrc((local = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })))))
+            .catch(() => !stop.signal.aborted && setFailed(true));
+        return () => {
+            stop.abort();
+            if (local) URL.revokeObjectURL(local);
+        };
+    }, [url]);
+    if (failed) return <p className="p-6 text-sm text-slate-700">This document can’t be shown here. Open it in a new tab.</p>;
+    return src ? <iframe src={src} title={title} className="h-[70vh] min-h-[420px] w-full border-0" /> : <Loading rows={4} />;
 };
 
-type AssessmentType = {
-    id: number;
-    title: string;
-    assessment_type: string;
-    pass_marks: number;
-    time_limit_minutes?: number | null;
-    max_attempts: number;
-    questions_count: number;
+const LessonView = ({ lesson }: { lesson: Lesson }) => {
+    const { file_url: file, external_url: link, content_type: type, title } = lesson;
+    const embed = !file && link ? embedUrl(link) : null;
+    const target = file || link;
+    const frame = 'overflow-hidden rounded-2xl border border-slate-200 bg-slate-50';
+    if (type === 'video' && file) return <video key={lesson.id} src={file} controls playsInline preload="metadata" className="max-h-[70vh] w-full rounded-2xl bg-black" aria-label={title} />;
+    if (embed)
+        return (
+            <div className={`${frame} aspect-video`}>
+                <iframe src={embed} title={title} className="h-full w-full border-0" allow="accelerometer; encrypted-media; fullscreen; picture-in-picture" allowFullScreen />
+            </div>
+        );
+    if (type === 'audio' && file) return <audio key={lesson.id} src={file} controls className="w-full" aria-label={title} />;
+    if (type === 'pdf' && file)
+        return (
+            <div className="space-y-3">
+                <div className={frame}>
+                    <PdfView url={file} title={title} />
+                </div>
+                <a href={file} target="_blank" rel="noreferrer" className={linkButton}>
+                    Open in a new tab
+                </a>
+            </div>
+        );
+    return (
+        <div className={frame}>
+            <EmptyState
+                icon={<IconBook />}
+                title={target ? lessonType(type) : 'Nothing to open yet'}
+                description={target ? 'It opens in a new tab. Come back here when you are done.' : 'Ask your admin to add the file for this lesson.'}
+                action={
+                    target ? (
+                        <a href={target} target="_blank" rel="noreferrer" className={masterButton('primary', 'md')}>
+                            Open lesson
+                        </a>
+                    ) : undefined
+                }
+            />
+        </div>
+    );
 };
 
-type QuestionType = {
-    id: number;
-    question_text: string;
-    question_type: 'mcq' | 'true_false' | 'short_answer';
-    options: string[];
-    correct_answer: string;
-    marks: number;
+const Result = ({ attempt }: { attempt: Attempt }) => (
+    <ol className="divide-y divide-slate-100">
+        {attempt.answers.map((a, i) => (
+            <li key={a.id} className="py-4 first:pt-0 last:pb-0">
+                <p className="whitespace-pre-line text-pretty text-sm font-bold text-slate-900">
+                    {i + 1}. {a.question_text}
+                </p>
+                <p className={`mt-1 text-sm ${a.is_correct ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    <b className="font-semibold">{a.is_correct ? 'Correct' : 'Wrong'}:</b> {a.answer_text || 'No answer'}
+                </p>
+                {!a.is_correct && a.correct_answer && <p className="mt-0.5 text-sm text-slate-700">Right answer: {a.correct_answer}</p>}
+            </li>
+        ))}
+    </ol>
+);
+
+const QuizView = ({ quiz, joined, attempts, onDone }: { quiz: Quiz; joined: number; attempts: Attempt[]; onDone: () => void }) => {
+    const dispatch = useDispatch();
+    const [questions, setQuestions] = useState<Question[] | null>(null);
+    const [answers, setAnswers] = useState<Record<number, string>>({});
+    const [until, setUntil] = useState(0);
+    const [left, setLeft] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const last = attempts[0];
+    const passed = attempts.some((a) => a.is_passed);
+    const remaining = Math.max(0, quiz.max_attempts - attempts.length);
+    const running = !!questions;
+
+    useEffect(() => {
+        dispatch(setQuizActive(running));
+        const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+        if (running) window.addEventListener('beforeunload', warn);
+        return () => {
+            dispatch(setQuizActive(false));
+            window.removeEventListener('beforeunload', warn);
+        };
+    }, [running, dispatch]);
+
+    const start = async () => {
+        setBusy(true);
+        try {
+            const d = await apiRequest<any>(`/employee/assessment-questions/?assessment_id=${quiz.id}`);
+            const rows: Question[] = Array.isArray(d) ? d : d.results || [];
+            if (!rows.length) throw new Error('This quiz has no questions yet.');
+            setAnswers({});
+            setQuestions(rows);
+            setUntil(quiz.time_limit_minutes ? Date.now() + quiz.time_limit_minutes * 60000 : 0);
+            setLeft(quiz.time_limit_minutes ? quiz.time_limit_minutes * 60 : 0);
+        } catch (e: any) {
+            notifyError(e?.message, 'The quiz did not open');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const send = useCallback(
+        async (timeUp: boolean) => {
+            if (!questions) return;
+            setBusy(true);
+            try {
+                const r = await apiRequest<Attempt>('/employee/assessment-attempts/', { method: 'POST', body: { assessment: quiz.id, enrollment: joined, answers: questions.map((q) => ({ question: q.id, answer: answers[q.id] || '' })) } });
+                setUntil(0);
+                setQuestions(null);
+                if (timeUp) notifyError(`Your answers were handed in. You scored ${Math.round(Number(r.score))}%.`, 'Time is up');
+                else notifySuccess(r.is_passed ? 'You passed the quiz' : 'Quiz handed in');
+                onDone();
+            } catch (e: any) {
+                setUntil(0); // keep the answers on screen so they can be handed in again
+                notifyError(e?.message, 'The quiz was not handed in');
+            } finally {
+                setBusy(false);
+            }
+        },
+        [questions, answers, quiz.id, joined, onDone]
+    );
+    const submit = useRef(send);
+    submit.current = send;
+    useEffect(() => {
+        if (!until) return;
+        const tick = window.setInterval(() => {
+            const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+            setLeft(s);
+            if (!s) {
+                window.clearInterval(tick);
+                submit.current(true);
+            }
+        }, 500);
+        return () => window.clearInterval(tick);
+    }, [until]);
+
+    if (questions) {
+        const open = questions.filter((q) => !(answers[q.id] || '').trim()).length;
+        return (
+            <SectionCard title={quiz.title} description={`${questions.length - open} of ${questions.length} answered`}>
+                {until > 0 && (
+                    <p role="timer" className={`sticky top-20 z-10 mb-5 flex w-fit items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold tabular-nums ${left <= 60 ? 'bg-rose-100 text-rose-800' : 'bg-brand-50 text-brand-700'}`}>
+                        <IconClock className="h-4 w-4" /> {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left
+                    </p>
+                )}
+                <form
+                    onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!open || (await confirmAction(`${plural(open, 'question')} without an answer`, 'Questions without an answer count as wrong.', 'Hand in anyway'))) send(false);
+                    }}
+                >
+                    <ol className="space-y-8">
+                        {questions.map((q, i) => {
+                            const options = q.question_type === 'true_false' && !q.options?.length ? ['True', 'False'] : q.options || [];
+                            const pick = (v: string) => setAnswers((a) => ({ ...a, [q.id]: v }));
+                            return (
+                                <li key={q.id}>
+                                    {options.length ? (
+                                        <fieldset>
+                                            <legend className="whitespace-pre-line text-pretty text-[15px] font-bold text-slate-900">
+                                                {i + 1}. {q.question_text}
+                                            </legend>
+                                            <div className="mt-3 grid gap-2">
+                                                {options.map((o) => (
+                                                    <label key={o} className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border px-4 py-2 text-[15px] ${answers[q.id] === o ? 'border-brand bg-brand-50 font-semibold text-slate-900' : 'border-slate-200 text-slate-800 hover:bg-slate-50'}`}>
+                                                        <input type="radio" name={`q${q.id}`} className="form-radio h-5 w-5 shrink-0" checked={answers[q.id] === o} onChange={() => pick(o)} />
+                                                        {o}
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </fieldset>
+                                    ) : (
+                                        <>
+                                            <label htmlFor={`q${q.id}`} className="whitespace-pre-line text-pretty text-[15px] font-bold text-slate-900">
+                                                {i + 1}. {q.question_text}
+                                            </label>
+                                            <input id={`q${q.id}`} autoComplete="off" className="form-input mt-3" value={answers[q.id] || ''} onChange={(e) => pick(e.target.value)} />
+                                        </>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ol>
+                    <div className="mt-8 flex flex-wrap justify-end gap-2.5 border-t border-slate-100 pt-5 max-sm:[&>button]:flex-1">
+                        <Button variant="secondary" disabled={busy} onClick={async () => (await confirmAction('Leave this quiz?', 'Your answers are lost. It does not use up an attempt.', 'Leave quiz')) && (setUntil(0), setQuestions(null))}>
+                            Leave quiz
+                        </Button>
+                        <Button type="submit" loading={busy}>
+                            Hand in quiz
+                        </Button>
+                    </div>
+                </form>
+            </SectionCard>
+        );
+    }
+    return (
+        <SectionCard title={quiz.title}>
+            <ul className="space-y-1.5 text-[15px] text-slate-700">
+                <li>{plural(quiz.questions_count, 'question')}</li>
+                <li>{quiz.pass_marks}% to pass</li>
+                <li>{quiz.time_limit_minutes ? `${minutes(quiz.time_limit_minutes)}. It is handed in by itself when time is up.` : 'No time limit'}</li>
+                {!passed && <li>{remaining ? `${plural(remaining, 'attempt')} left` : 'No attempts left'}</li>}
+            </ul>
+            {last && (
+                <div className="mt-6 border-t border-slate-100 pt-5">
+                    <p className="mb-4 text-lg font-extrabold text-slate-900">
+                        {passed ? 'You passed' : 'Not passed yet'}
+                        <span className="block text-sm font-normal text-slate-600">
+                            Your last attempt scored {Math.round(Number(last.score))}%{last.submitted_at ? ` on ${formatDate(last.submitted_at)}` : ''}.
+                        </span>
+                    </p>
+                    <Result attempt={last} />
+                </div>
+            )}
+            {!passed && !remaining && <p className="mt-5 text-sm text-slate-700">You have used every attempt. Ask your admin to allow another one.</p>}
+            {!passed && remaining > 0 && (
+                <Button className="mt-6 w-full sm:w-auto" loading={busy} onClick={start}>
+                    {last ? 'Try again' : 'Start quiz'}
+                </Button>
+            )}
+        </SectionCard>
+    );
 };
 
-type AssignmentType = {
-    id: number;
-    title: string;
-    description: string;
-    due_date: string;
-    max_marks: number;
-};
-
-type SubmissionType = {
-    id: number;
-    assignment: number;
-    submitted_file?: string | null;
-    submitted_file_url?: string | null;
-    status: 'submitted' | 'late' | 'graded' | 'resubmit_requested';
-    marks_obtained?: number | null;
-    trainer_comments?: string;
+const TaskView = ({ task, work, onDone }: { task: Task; work?: HandIn; onDone: () => void }) => {
+    const [file, setFile] = useState<File | null>(null);
+    const [busy, setBusy] = useState(false);
+    const send = async () => {
+        if (!file) return;
+        const d = new FormData();
+        d.append('assignment', String(task.id));
+        d.append('submitted_file', file);
+        setBusy(true);
+        try {
+            await apiRequest(`/employee/assignment-submissions/${work ? `${work.id}/` : ''}`, { method: work ? 'PATCH' : 'POST', body: d });
+            notifySuccess('Work handed in');
+            setFile(null);
+            onDone();
+        } catch (e: any) {
+            notifyError(e?.message, 'The work was not handed in');
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <SectionCard title={task.title} description={`Hand in by ${formatDateTime(task.due_date)}. Up to ${plural(task.max_marks, 'mark')}.`}>
+            {task.description && <p className="mb-5 max-w-3xl whitespace-pre-line text-pretty text-[15px] text-slate-800">{task.description}</p>}
+            {work && (
+                <div className="mb-5 rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">
+                    <p className="font-bold text-slate-900">
+                        {HAND_IN[work.status] || work.status}
+                        {work.marks_obtained !== null && `, ${work.marks_obtained} of ${task.max_marks} marks`}
+                    </p>
+                    {work.trainer_comments && <p className="mt-1 whitespace-pre-line">{work.trainer_comments}</p>}
+                    {work.submitted_file_url && (
+                        <a href={work.submitted_file_url} target="_blank" rel="noreferrer" className="mt-2 inline-block font-bold text-brand hover:underline">
+                            Open your file
+                        </a>
+                    )}
+                </div>
+            )}
+            {work?.status !== 'graded' && (
+                <div className="space-y-4">
+                    <FilePicker id="task_file" accept="" file={file} onPick={setFile} hint={work ? 'Replaces the file you handed in' : 'The file with your work'} />
+                    <Button loading={busy} disabled={!file} onClick={send}>
+                        {work ? 'Replace file' : 'Hand in work'}
+                    </Button>
+                </div>
+            )}
+        </SectionCard>
+    );
 };
 
 const CourseSyllabusPlayer = () => {
-    const dispatch = useDispatch();
-    const { id: enrollmentId } = useParams<{ id: string }>();
+    const { id = '' } = useParams<{ id: string }>();
+    const joined = useFetch<Enrollment | null>(`/employee/enrollments/${id}/`, null);
+    const course = joined.data?.course;
+    usePage(joined.data?.course_title || 'Course');
+    const at = (path: string) => (course ? `/employee/${path}` : '');
+    const lessons = useFetch<Lesson[]>(at(`course-contents/?course_id=${course}`), []);
+    const progress = useFetch<{ content: number; is_completed: boolean }[]>(at(`lesson-progresses/?enrollment=${id}`), []);
+    const allQuizzes = useFetch<Quiz[]>(at(`assessments/?course=${course}&limit=100`), []);
+    const attempts = useFetch<Attempt[]>(at('assessment-attempts/'), []);
+    const tasks = useFetch<Task[]>(at(`assignments/?course=${course}`), []);
+    const work = useFetch<HandIn[]>(at('assignment-submissions/'), []);
+    const certificate = useFetch<Certificate[]>(at(`certificates/?mine=true&course=${course}`), []);
+    const review = useFetch<{ id: number }[]>(at(`course-reviews/?mine=true&course_id=${course}`), []);
+    const [active, setActive] = useState<Active | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [reviewing, setReviewing] = useState(false);
+    const [form, setForm] = useState({ rating: 0, text: '' });
+    const top = useRef<HTMLDivElement>(null);
 
-    const [enrollment, setEnrollment] = useState<any>(null);
-    const [contents, setContents] = useState<ContentType[]>([]);
-    const [completedLessons, setCompletedLessons] = useState<number[]>([]);
-    const [quizzes, setQuizzes] = useState<AssessmentType[]>([]);
-    const [assignments, setAssignments] = useState<AssignmentType[]>([]);
-    const [attempts, setAttempts] = useState<any[]>([]);
-    
-    // Submissions map
-    const [submissions, setSubmissions] = useState<Record<number, SubmissionType>>({});
+    const parts = [lessons, progress, allQuizzes, attempts, tasks, work];
+    const error = joined.error || parts.find((p) => p.error)?.error;
+    // Reloading after an action must not blank the page, so only the first load counts
+    const [ready, setReady] = useState(false);
+    const loading = !course || parts.some((p) => p.loading);
+    useEffect(() => {
+        if (!loading) setReady(true);
+    }, [loading]);
 
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-
-    // Sidebar selectors
-    const [activeItem, setActiveItem] = useState<{
-        type: 'lecture' | 'quiz' | 'assignment';
-        id: number;
-    } | null>(null);
-
-    // Quiz evaluation states
-    const [quizQuestions, setQuizQuestions] = useState<QuestionType[]>([]);
-    const [quizAnswers, setQuizAnswers] = useState<Record<number, string>>({});
-    const [quizSubmitted, setQuizSubmitted] = useState(false);
-    const [quizResult, setQuizResult] = useState<{ score: number; passed: boolean } | null>(null);
-
-    // Assignment Upload states
-    const [uploadFile, setUploadFile] = useState<File | null>(null);
-
-    // Course Review state
-    const [reviewed, setReviewed] = useState(false);
-    const [reviewRating, setReviewRating] = useState(5);
-    const [reviewComments, setReviewComments] = useState('');
-
-    // Auto-generated completion certificate
-    const [certificate, setCertificate] = useState<{ id: number; certificate_file_url: string | null } | null>(null);
+    const quizzes = allQuizzes.data.filter((q) => q.questions_count > 0);
+    const done = new Set(progress.data.filter((p) => p.is_completed).map((p) => p.content));
+    const lessonsDone = lessons.data.filter((l) => done.has(l.id)).length;
+    const allLessons = lessonsDone === lessons.data.length;
+    const passed = (q: Quiz) => attempts.data.some((a) => a.assessment === q.id && a.is_passed);
+    const allPassed = quizzes.every(passed);
+    const finished = lessons.data.length > 0 && allLessons && allPassed;
+    const nextLesson = lessons.data.find((l) => !done.has(l.id));
+    const nextQuiz = quizzes.find((q) => !passed(q));
+    const following = (): Active => (nextLesson ? { type: 'lesson', id: nextLesson.id } : nextQuiz ? { type: 'quiz', id: nextQuiz.id } : { type: 'finish', id: 0 });
 
     useEffect(() => {
-        dispatch(setPageTitle('Course Syllabus Player'));
-        if (enrollmentId) {
-            loadSyllabusData();
-        }
-    }, [enrollmentId, dispatch]);
+        if (ready && !active) setActive(following());
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready]);
 
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {};
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
+    const open = (a: Active) => {
+        setActive(a);
+        top.current?.scrollIntoView({ block: 'start' });
     };
+    const lesson = active?.type === 'lesson' ? lessons.data.find((l) => l.id === active.id) : undefined;
+    const quiz = active?.type === 'quiz' ? quizzes.find((q) => q.id === active.id) : undefined;
+    const task = active?.type === 'task' ? tasks.data.find((t) => t.id === active.id) : undefined;
 
-    const loadSyllabusData = async () => {
-        setLoading(true);
+    const complete = async (l: Lesson) => {
+        setBusy(true);
         try {
-            // 1. Fetch enrollment metadata
-            const enrRes = await authFetch(ENROLLMENT_DETAIL_API(enrollmentId!), { headers: getHeaders() });
-            if (!enrRes.ok) throw new Error('Enrollment fetch failed');
-            const enrData = await enrRes.json();
-            setEnrollment(enrData);
-
-            const courseId = enrData.course;
-
-            // 2. Fetch course contents, progress logs, assessments, assignments, active submissions, and reviews in parallel
-            const headers = getHeaders();
-            const [contentsRes, progressRes, quizRes, assRes, subRes, reviewsRes, attemptsRes] = await Promise.all([
-                authFetch(`${CONTENTS_API}?course_id=${courseId}`, { headers }),
-                authFetch(`${PROGRESS_API}?enrollment_id=${enrollmentId}`, { headers }),
-                authFetch(`${ASSESSMENTS_API}?course_id=${courseId}`, { headers }),
-                authFetch(`${ASSIGNMENTS_API}?course_id=${courseId}`, { headers }),
-                authFetch(SUBMISSIONS_API, { headers }),
-                authFetch(`${REVIEWS_API}?course_id=${courseId}`, { headers }),
-                authFetch(ATTEMPTS_API, { headers }),
-            ]);
-            if (contentsRes.ok) {
-                const contentsData = await contentsRes.json();
-                const mappedContents = (contentsData.results || contentsData || []).map((c: any) => {
-                    let fileUrl = c.file_url || c.file || null;
-                    // Ensure absolute URL for media files served from Django backend
-                    if (fileUrl && !fileUrl.startsWith('http')) {
-                        fileUrl = `${API_BASE_URL}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`;
-                    }
-                    return {
-                        id: c.id,
-                        title: c.title,
-                        description: c.description,
-                        content_type: c.content_type,
-                        file_path: c.file || null,
-                        file_path_url: fileUrl,
-                        external_url: c.external_url,
-                        order: c.sequence || 0,
-                    };
-                });
-                const sorted = mappedContents.sort((a: any, b: any) => a.order - b.order);
-                setContents(sorted);
-                // Pre-select first syllabus item
-                if (sorted.length > 0) {
-                    setActiveItem({ type: 'lecture', id: sorted[0].id });
-                }
+            await apiRequest('/employee/lesson-progresses/', { method: 'POST', body: { enrollment: Number(id), content: l.id } });
+            const i = lessons.data.findIndex((x) => x.id === l.id);
+            const open2 = [...lessons.data.slice(i + 1), ...lessons.data.slice(0, i)].find((x) => !done.has(x.id));
+            progress.reload();
+            if (!open2) {
+                joined.reload();
+                certificate.reload();
             }
-
-            if (progressRes.ok) {
-                const progressData = await progressRes.json();
-                setCompletedLessons((progressData.results || progressData || []).map((p: ProgressType) => p.content));
-            }
-
-            if (quizRes.ok) {
-                const quizData = await quizRes.json();
-                setQuizzes(quizData.results || quizData || []);
-            }
-
-            if (assRes.ok) {
-                const assData = await assRes.json();
-                setAssignments(assData.results || assData || []);
-            }
-
-            if (subRes.ok) {
-                const subData = await subRes.json();
-                const subMap: Record<number, SubmissionType> = {};
-                (subData.results || subData || []).forEach((s: SubmissionType) => {
-                    subMap[s.assignment] = s;
-                });
-                setSubmissions(subMap);
-            }
-
-            if (reviewsRes.ok) {
-                const reviewsData = await reviewsRes.json();
-                const myReview = (reviewsData.results || reviewsData || []).find((r: any) => r.employee_name === enrData.employee_name);
-                if (myReview) {
-                    setReviewed(true);
-                }
-            }
-
-            if (attemptsRes.ok) {
-                const attemptsData = await attemptsRes.json();
-                setAttempts(attemptsData.results || attemptsData || []);
-            }
-
-        } catch (error) {
-            console.error('Error fetching syllabus data:', error);
-            Swal.fire('Error!', 'Could not load syllabus files.', 'error');
+            open(open2 ? { type: 'lesson', id: open2.id } : nextQuiz ? { type: 'quiz', id: nextQuiz.id } : { type: 'finish', id: 0 });
+        } catch (e: any) {
+            notifyError(e?.message, 'The lesson was not saved');
         } finally {
-            setLoading(false);
+            setBusy(false);
         }
     };
-
-    // Calculate dynamic progress
-    const computedProgress = useMemo(() => {
-        if (contents.length === 0) return 0;
-        return Math.round((completedLessons.length / contents.length) * 100);
-    }, [contents, completedLessons]);
-
-    // Quiz unlocks only once every lecture/document/link is marked complete
-    const allLessonsDone = contents.length > 0 && completedLessons.length === contents.length;
-
-    const fetchCertificateData = async () => {
-        if (!enrollment?.course) return;
+    const afterQuiz = useCallback(() => {
+        attempts.reload();
+        certificate.reload();
+        joined.reload();
+    }, [attempts.reload, certificate.reload, joined.reload]);
+    const sendReview = async () => {
+        if (!form.rating) return notifyError('Choose 1 to 5 stars.', 'No rating chosen');
+        setBusy(true);
         try {
-            const headers = { Authorization: `Bearer ${localStorage.getItem('access_token')}` };
-            const response = await authFetch(`${CERTIFICATES_API}?course=${enrollment.course}&mine=true`, { headers });
-            if (response.ok) {
-                const data = await response.json();
-                const list = data.results || data || [];
-                if (list.length > 0) setCertificate(list[0]);
-            }
-        } catch (error) {
-            console.error('Error checking for completion certificate:', error);
-        }
-    };
-
-    // Certificate is auto-generated server-side once the course is fully complete
-    // (all lessons + quiz, if any) — check for it once progress hits 100%.
-    useEffect(() => {
-        if (computedProgress === 100 && enrollment?.course && !certificate) {
-            fetchCertificateData();
-        }
-    }, [computedProgress, enrollment, certificate]);
-
-    // Active item objects
-    const activeLecture = useMemo(() => {
-        if (activeItem?.type !== 'lecture') return null;
-        return contents.find((c) => c.id === activeItem.id) || null;
-    }, [contents, activeItem]);
-
-    const activeQuiz = useMemo(() => {
-        if (activeItem?.type !== 'quiz') return null;
-        return quizzes.find((q) => q.id === activeItem.id) || null;
-    }, [quizzes, activeItem]);
-
-    const activeAssignment = useMemo(() => {
-        if (activeItem?.type !== 'assignment') return null;
-        return assignments.find((a) => a.id === activeItem.id) || null;
-    }, [assignments, activeItem]);
-
-    const isQuizInProgress = useMemo(() => {
-        if (activeItem?.type !== 'quiz' || !activeQuiz) return false;
-        const quizAttempts = attempts.filter((att: any) => att.assessment === activeQuiz.id);
-        const attemptCount = quizAttempts.length;
-        const maxAttempts = activeQuiz.max_attempts || 1;
-        const hasReachedMax = attemptCount >= maxAttempts;
-        const hasPassed = quizAttempts.some((att: any) => att.is_passed);
-        
-        return !quizSubmitted && !hasReachedMax && !hasPassed && quizQuestions.length > 0;
-    }, [activeItem, activeQuiz, quizSubmitted, attempts, quizQuestions]);
-
-    useEffect(() => {
-        dispatch(setQuizActive(isQuizInProgress));
-        return () => {
-            dispatch(setQuizActive(false));
-        };
-    }, [isQuizInProgress, dispatch]);
-
-    // Triggers when a lecture/quiz/assignment is clicked in sidebar
-    const handleSelectNavItem = (type: 'lecture' | 'quiz' | 'assignment', id: number) => {
-        if (type === 'quiz' && !allLessonsDone) return;
-        setActiveItem({ type, id });
-        if (type === 'quiz') {
-            // Load questions
-            setQuizQuestions([]);
-            setQuizAnswers({});
-            setQuizSubmitted(false);
-            setQuizResult(null);
-            fetchQuizQuestions(id);
-        }
-    };
-
-    const fetchQuizQuestions = async (assessmentId: number) => {
-        try {
-            const response = await authFetch(`${QUESTIONS_API}?assessment_id=${assessmentId}`, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setQuizQuestions(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Could not load quiz questions:', error);
-        }
-    };
-
-    // Mark content item completed
-    const handleMarkComplete = async (contentId: number) => {
-        if (completedLessons.includes(contentId)) return;
-
-        setSaving(true);
-        try {
-            const response = await authFetch(PROGRESS_API, {
-                method: 'POST',
-                headers: {
-                    ...getHeaders(),
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    enrollment: Number(enrollmentId),
-                    content: contentId,
-                }),
-            });
-
-            if (response.ok) {
-                setCompletedLessons((prev) => [...prev, contentId]);
-                // Refresh progress percentage metrics in enrollment view
-                const enrRes = await authFetch(ENROLLMENT_DETAIL_API(enrollmentId!), { headers: getHeaders() });
-                if (enrRes.ok) {
-                    const enrData = await enrRes.json();
-                    setEnrollment(enrData);
-                }
-            }
-        } catch {
-            Swal.fire('Error!', 'Could not mark lesson complete.', 'error');
+            await apiRequest('/employee/course-reviews/', { method: 'POST', body: { course, rating: form.rating, review_text: form.text.trim() } });
+            notifySuccess('Review posted');
+            setReviewing(false);
+            review.reload();
+        } catch (e: any) {
+            notifyError(e?.message, 'The review was not posted');
         } finally {
-            setSaving(false);
+            setBusy(false);
         }
     };
 
-    const fetchAttempts = async () => {
-        try {
-            const response = await authFetch(ATTEMPTS_API, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setAttempts(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Error refreshing attempts:', error);
-        }
+    const back = (
+        <Link to={`${LEARN}/my-learning`} className={masterButton('secondary', 'md')}>
+            My courses
+        </Link>
+    );
+    if (error || !ready)
+        return (
+            <AdminPage actions={back}>
+                {error ? (
+                    <SectionCard>
+                        <LoadError
+                            message={error}
+                            onRetry={() => {
+                                joined.reload();
+                                parts.forEach((p) => p.reload());
+                            }}
+                        />
+                    </SectionCard>
+                ) : (
+                    <Loading rows={5} />
+                )}
+            </AdminPage>
+        );
+
+    const step = (a: Active, icon: ReactNode, title: string, text: string, locked = false) => {
+        const on = active?.type === a.type && active.id === a.id;
+        return (
+            <li key={`${a.type}${a.id}`}>
+                <button type="button" disabled={locked} aria-current={on ? 'step' : undefined} onClick={() => open(a)} className={`flex min-h-[48px] w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left disabled:cursor-not-allowed ${MASTER_FOCUS} ${on ? 'bg-brand-50' : 'enabled:hover:bg-slate-50'}`}>
+                    <span className="mt-0.5 shrink-0 [&_svg]:h-5 [&_svg]:w-5">{icon}</span>
+                    <span className="min-w-0">
+                        <span className={`block text-pretty text-sm font-semibold ${on ? 'text-brand-700' : locked ? 'text-slate-600' : 'text-slate-900'}`}>{title}</span>
+                        <span className="block text-[13px] text-slate-600">{text}</span>
+                    </span>
+                </button>
+            </li>
+        );
     };
-
-    // Evaluation sheet submit
-    const handleSubmitQuiz = async () => {
-        if (!activeQuiz) return;
-
-        // Check if all answered
-        const unanswered = quizQuestions.filter((q) => !quizAnswers[q.id]);
-        if (unanswered.length > 0) {
-            Swal.fire('Error!', 'Please answer all questions before submitting.', 'error');
-            return;
-        }
-
-        // Calculate marks
-        let scoreObtained = 0;
-        let totalMarks = 0;
-
-        quizQuestions.forEach((q) => {
-            totalMarks += q.marks;
-            const chosen = (quizAnswers[q.id] || '').trim().toLowerCase();
-            const correct = q.correct_answer.trim().toLowerCase();
-            if (chosen === correct) {
-                scoreObtained += q.marks;
-            }
-        });
-
-        const pct = totalMarks > 0 ? Math.round((scoreObtained / totalMarks) * 100) : 100;
-        const passed = pct >= activeQuiz.pass_marks;
-
-        setSaving(true);
-        try {
-            const response = await authFetch(ATTEMPTS_API, {
-                method: 'POST',
-                headers: {
-                    ...getHeaders(),
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    assessment: activeQuiz.id,
-                    enrollment: Number(enrollmentId),
-                    score: pct,
-                    is_passed: passed,
-                }),
-            });
-
-            if (response.ok) {
-                setQuizResult({ score: pct, passed });
-                setQuizSubmitted(true);
-                fetchAttempts();
-                if (passed) {
-                    fetchCertificateData();
-                }
-
-                Swal.fire({
-                    title: passed ? 'Passed!' : 'Failed!',
-                    text: `You scored ${pct}% in the quiz assessment.`,
-                    icon: passed ? 'success' : 'warning',
-                });
-            } else {
-                Swal.fire('Error!', 'Could not submit attempt.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Connection failure.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    // Upload Assignment Submission file
-    const handleUploadAssignment = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        if (!activeAssignment || !uploadFile) return;
-
-        setSaving(true);
-        const formData = new FormData();
-        formData.append('assignment', String(activeAssignment.id));
-        formData.append('submitted_file', uploadFile);
-
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {};
-        if (token) headers.Authorization = `Bearer ${token}`;
-
-        try {
-            const url = submissions[activeAssignment.id]
-                ? `${SUBMISSIONS_API}${submissions[activeAssignment.id].id}/`
-                : SUBMISSIONS_API;
-            const method = submissions[activeAssignment.id] ? 'PATCH' : 'POST';
-
-            const response = await authFetch(url, {
-                method: method,
-                headers: headers,
-                body: formData,
-            });
-
-            if (response.ok) {
-                const sub = await response.json();
-                setSubmissions((prev) => ({ ...prev, [activeAssignment.id]: sub }));
-                setUploadFile(null);
-                Swal.fire('Submitted!', 'Project files uploaded successfully.', 'success');
-            } else {
-                Swal.fire('Error!', 'File upload failed.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Server communication failed.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleSaveReview = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setSaving(true);
-        try {
-            const response = await authFetch(REVIEWS_API, {
-                method: 'POST',
-                headers: {
-                    ...getHeaders(),
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    course: enrollment.course,
-                    rating: reviewRating,
-                    review_text: reviewComments,
-                }),
-            });
-            if (response.ok) {
-                setReviewed(true);
-                Swal.fire('Thank you!', 'Your feedback review has been recorded.', 'success');
-            } else {
-                Swal.fire('Error!', 'Failed to save review.', 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Connection failure.', 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
+    const tick = <IconCircleCheck className="text-emerald-600" />;
+    const heading = 'mb-1 mt-5 px-3 text-[13px] font-semibold text-slate-600';
+    const cert = certificate.data[0];
     return (
-        <div className="flex flex-col lg:flex-row gap-6 min-h-[calc(var(--app-vh)_-_160px)]">
-            {/* Left Panel: Course Curriculum Checklists */}
-            <div className="w-full lg:w-80 panel border border-[#e0e6ed] dark:border-[#1b2e4b] p-4 flex flex-col justify-between h-auto lg:h-[calc(var(--app-vh)_-_160px)] overflow-y-auto bg-white dark:bg-[#0e1726]/40">
-                <div>
-                    <div className="pb-4 border-b border-[#ebedf2] dark:border-[#1b2e4b] mb-4">
-                        {isQuizInProgress ? (
-                            <span className="text-xs text-gray-400 font-bold block mb-2 cursor-not-allowed" title="Finish the quiz to navigate back">
-                                ← Back to Dashboard (Locked)
-                            </span>
-                        ) : (
-                            <Link to="/employee/learning-management/my-learning" className="text-xs text-primary hover:underline font-bold block mb-2">
-                                ← Back to Dashboard
-                            </Link>
-                        )}
-                        <h2 className="text-base font-extrabold text-gray-800 dark:text-white-light leading-snug line-clamp-2">
-                            {enrollment?.course_title || 'Course Player'}
-                        </h2>
-                        <div className="flex items-center justify-between text-[10px] text-gray-400 font-bold mt-3 mb-1">
-                            <span>Syllabus Completed</span>
-                            <span>{computedProgress}%</span>
-                        </div>
-                        <div className="w-full bg-gray-100 dark:bg-gray-850 rounded-full h-1.5">
-                            <div className="bg-primary h-1.5 rounded-full" style={{ width: `${computedProgress}%` }}></div>
-                        </div>
-                        {certificate && (
-                            <a
-                                href={certificate.certificate_file_url || '#'}
-                                target="_blank"
-                                rel="noreferrer"
-                                download
-                                className={buttonClasses('success', 'sm', 'w-full mt-4 flex items-center justify-center gap-1.5')}
-                            >
-                                🎓 Download Certificate
-                            </a>
-                        )}
+        <AdminPage>
+            <section className={`${MASTER_CARD} flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:p-6`}>
+                <div className="min-w-0 flex-1">
+                    <h2 className="text-pretty text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">{joined.data?.course_title}</h2>
+                    <div className="mt-3 max-w-md">
+                        <ProgressBar value={lessons.data.length ? (lessonsDone / lessons.data.length) * 100 : 0} label="Lessons finished" />
+                        <p className="mt-1.5 text-sm text-slate-600">
+                            {lessonsDone} of {plural(lessons.data.length, 'lesson')} finished
+                            {quizzes.length > 0 && `, ${quizzes.filter(passed).length} of ${plural(quizzes.length, 'quiz', 'quizzes')} passed`}
+                        </p>
                     </div>
-
-                    {loading ? (
-                        <div className="text-center py-5 text-gray-400 animate-pulse text-xs">Loading structure...</div>
-                    ) : (
-                        <div className="space-y-6">
-                            {/* Lectures List */}
-                            <div>
-                                <h4 className="font-extrabold text-[10px] uppercase text-gray-400 tracking-wider mb-2">Lectures & Media</h4>
-                                {contents.length === 0 ? (
-                                    <div className="text-xs text-gray-400 italic">No lectures uploaded.</div>
+                </div>
+                {back}
+            </section>
+            <div ref={top} className="grid scroll-mt-24 items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+                <div className="min-w-0 space-y-4 sm:space-y-6">
+                    {lesson && (
+                        <SectionCard title={lesson.title} description={`${lessonType(lesson.content_type)}${lesson.duration_minutes ? `, ${minutes(lesson.duration_minutes)}` : ''}`}>
+                            <LessonView lesson={lesson} />
+                            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
+                                <p className="text-sm text-slate-600">{done.has(lesson.id) ? 'You finished this lesson.' : 'Mark it as finished when you are done.'}</p>
+                                {done.has(lesson.id) ? (
+                                    <Button variant="outline" onClick={() => open(following())}>
+                                        {nextLesson ? 'Next lesson' : nextQuiz ? 'Go to the quiz' : 'See your result'}
+                                    </Button>
                                 ) : (
-                                    <ul className="space-y-1.5 text-xs">
-                                        {contents.map((item) => {
-                                            const done = completedLessons.includes(item.id);
-                                            const active = activeItem?.type === 'lecture' && activeItem.id === item.id;
-                                            return (
-                                                <li key={item.id}>
-                                                    <button
-                                                        type="button"
-                                                        disabled={isQuizInProgress}
-                                                        className={`w-full text-left p-2.5 rounded-lg border transition-all duration-300 flex items-center justify-between ${
-                                                            isQuizInProgress
-                                                                ? 'border-transparent opacity-50 cursor-not-allowed text-gray-400'
-                                                                : active
-                                                                ? 'border-primary bg-primary/5 text-primary font-bold'
-                                                                : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-850 text-gray-650 dark:text-gray-355'
-                                                        }`}
-                                                        onClick={() => handleSelectNavItem('lecture', item.id)}
-                                                    >
-                                                        <div className="flex items-center gap-2 truncate">
-                                                            <span>{item.content_type === 'video' ? '🎥' : (item.content_type === 'pdf' || item.content_type === 'ppt') ? '📄' : '🔗'}</span>
-                                                            <span className="truncate">{item.title}</span>
-                                                        </div>
-                                                        {done && <span className="text-success font-bold">✓</span>}
-                                                    </button>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
+                                    <Button loading={busy} onClick={() => complete(lesson)}>
+                                        Mark as finished
+                                    </Button>
                                 )}
                             </div>
-
-                            {/* Quizzes List */}
-                            {quizzes.length > 0 && (
-                                <div>
-                                    <h4 className="font-extrabold text-[10px] uppercase text-gray-400 tracking-wider mb-2">Assessments & Quizzes</h4>
-                                    {!allLessonsDone && (
-                                        <div className="text-[10px] text-gray-400 italic mb-2">Unlocks after all lectures are completed.</div>
-                                    )}
-                                    <ul className="space-y-1.5 text-xs">
-                                        {quizzes.map((q) => {
-                                            const active = activeItem?.type === 'quiz' && activeItem.id === q.id;
-                                            const disabledOption = !allLessonsDone || (isQuizInProgress && !active);
-                                            return (
-                                                <li key={q.id}>
-                                                    <button
-                                                        type="button"
-                                                        disabled={disabledOption}
-                                                        title={!allLessonsDone ? 'Complete all lectures to unlock this quiz' : undefined}
-                                                        className={`w-full text-left p-2.5 rounded-lg border transition-all duration-300 flex items-center justify-between ${
-                                                            disabledOption
-                                                                ? 'border-transparent opacity-50 cursor-not-allowed text-gray-400'
-                                                                : active
-                                                                ? 'border-primary bg-primary/5 text-primary font-bold'
-                                                                : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-850 text-gray-650 dark:text-gray-355'
-                                                        }`}
-                                                        onClick={() => handleSelectNavItem('quiz', q.id)}
-                                                    >
-                                                        <div className="flex items-center gap-2 truncate">
-                                                            <span>{allLessonsDone ? '📝' : '🔒'}</span>
-                                                            <span className="truncate">{q.title}</span>
-                                                        </div>
-                                                    </button>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                </div>
-                            )}
-
-                            {/* Assignments List */}
-                            {assignments.length > 0 && (
-                                <div>
-                                    <h4 className="font-extrabold text-[10px] uppercase text-gray-400 tracking-wider mb-2">Projects & Homework</h4>
-                                    <ul className="space-y-1.5 text-xs">
-                                        {assignments.map((a) => {
-                                            const active = activeItem?.type === 'assignment' && activeItem.id === a.id;
-                                            const hasSub = submissions[a.id];
-                                            return (
-                                                <li key={a.id}>
-                                                    <button
-                                                        type="button"
-                                                        disabled={isQuizInProgress}
-                                                        className={`w-full text-left p-2.5 rounded-lg border transition-all duration-300 flex items-center justify-between ${
-                                                            isQuizInProgress
-                                                                ? 'border-transparent opacity-50 cursor-not-allowed text-gray-400'
-                                                                : active
-                                                                ? 'border-primary bg-primary/5 text-primary font-bold'
-                                                                : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-850 text-gray-650 dark:text-gray-355'
-                                                        }`}
-                                                        onClick={() => handleSelectNavItem('assignment', a.id)}
-                                                    >
-                                                        <div className="flex items-center gap-2 truncate">
-                                                            <span>📁</span>
-                                                            <span className="truncate">{a.title}</span>
-                                                        </div>
-                                                        {hasSub && (
-                                                            <span className={`text-[9px] uppercase font-bold text-success`}>
-                                                                {hasSub.status}
-                                                            </span>
-                                                        )}
-                                                    </button>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                </div>
-                            )}
-                        </div>
+                        </SectionCard>
                     )}
+                    {quiz && <QuizView key={quiz.id} quiz={quiz} joined={Number(id)} attempts={attempts.data.filter((a) => a.assessment === quiz.id)} onDone={afterQuiz} />}
+                    {quiz && finished && (
+                        <Button className="w-full sm:w-auto" onClick={() => open({ type: 'finish', id: 0 })}>
+                            See your result
+                        </Button>
+                    )}
+                    {task && <TaskView key={task.id} task={task} work={work.data.find((w) => w.assignment === task.id)} onDone={work.reload} />}
+                    {active?.type === 'finish' &&
+                        (lessons.data.length ? (
+                            <SectionCard>
+                                <EmptyState
+                                    icon={<IconAward />}
+                                    title={finished ? 'You finished this course' : 'Almost there'}
+                                    description={!finished ? 'Finish every lesson and pass the quizzes to complete the course.' : cert ? 'Your certificate is ready.' : 'Your certificate is being made. Look under Certificates in a moment.'}
+                                    action={
+                                        finished ? (
+                                            <div className="flex flex-wrap justify-center gap-2.5">
+                                                {cert?.certificate_file_url && (
+                                                    <a href={cert.certificate_file_url} target="_blank" rel="noreferrer" className={masterButton('primary', 'md')}>
+                                                        Open certificate
+                                                    </a>
+                                                )}
+                                                {!review.loading && !review.data.length && (
+                                                    <Button
+                                                        variant="outline"
+                                                        onClick={() => {
+                                                            setForm({ rating: 0, text: '' });
+                                                            setReviewing(true);
+                                                        }}
+                                                    >
+                                                        Review this course
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        ) : undefined
+                                    }
+                                />
+                            </SectionCard>
+                        ) : (
+                            <Notice tone="info" title="No lessons yet">
+                                Your admin has not added lessons to this course. Come back later.
+                            </Notice>
+                        ))}
                 </div>
+                <nav aria-label="Course contents" className={`${MASTER_CARD} p-3 pb-4 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto`}>
+                    <p className={`${heading} mt-2`}>Lessons</p>
+                    <ol>{lessons.data.map((l, i) => step({ type: 'lesson', id: l.id }, done.has(l.id) ? tick : <IconPlayCircle className="text-slate-500" />, `${i + 1}. ${l.title}`, `${lessonType(l.content_type)}${done.has(l.id) ? ', finished' : l.duration_minutes ? `, ${minutes(l.duration_minutes)}` : ''}`))}</ol>
+                    {quizzes.length > 0 && (
+                        <>
+                            <p className={heading}>Quizzes</p>
+                            <ol>{quizzes.map((q) => step({ type: 'quiz', id: q.id }, passed(q) ? tick : allLessons ? <IconListCheck className="text-slate-500" /> : <IconLock className="text-slate-500" />, q.title, passed(q) ? 'Passed' : allLessons ? plural(q.questions_count, 'question') : 'Finish all lessons first', !allLessons))}</ol>
+                        </>
+                    )}
+                    {tasks.data.length > 0 && (
+                        <>
+                            <p className={heading}>Work to hand in</p>
+                            <ol>
+                                {tasks.data.map((t) => {
+                                    const w = work.data.find((x) => x.assignment === t.id);
+                                    return step({ type: 'task', id: t.id }, w && w.status !== 'resubmit_requested' ? tick : <IconBook className="text-slate-500" />, t.title, w ? HAND_IN[w.status] || w.status : `Due ${formatDate(t.due_date)}`);
+                                })}
+                            </ol>
+                        </>
+                    )}
+                    {finished && (
+                        <ol className="mt-3 border-t border-slate-100 pt-3">{step({ type: 'finish', id: 0 }, <IconAward className="text-amber-600" />, 'Result and certificate', 'Course completed')}</ol>
+                    )}
+                </nav>
             </div>
-
-            {/* Right Panel: Content Interactive Viewer / Test Box */}
-            <div className="flex-1 panel border border-[#e0e6ed] dark:border-[#1b2e4b] p-6 min-h-[450px] bg-white dark:bg-[#0e1726]/40 flex flex-col">
-                {!loading && certificate && (
-                    <div className="bg-gradient-to-r from-success/15 to-primary/10 border border-success/30 rounded-xl p-4 mb-6 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate__animated animate__fadeIn">
-                        <div className="flex items-center gap-3">
-                            <span className="text-3xl">🎓</span>
-                            <div>
-                                <h4 className="font-extrabold text-sm text-gray-800 dark:text-white leading-snug">Course Completed Successfully!</h4>
-                                <p className="text-[11px] text-gray-500 font-medium">Your official completion certificate has been generated.</p>
-                            </div>
-                        </div>
-                        <a
-                            href={certificate.certificate_file_url || '#'}
-                            target="_blank"
-                            rel="noreferrer"
-                            download
-                            className={buttonClasses('success', 'md', 'flex items-center gap-1.5')}
-                        >
-                            📥 Download PDF Certificate
-                        </a>
-                    </div>
-                )}
-                {loading ? (
-                    <div className="m-auto text-center text-gray-400 font-semibold animate-pulse">Loading active media...</div>
-                ) : activeItem === null ? (
-                    computedProgress === 100 ? (
-                        <div className="m-auto text-center max-w-md p-6 bg-brand-accent/5 border border-dashed border-brand-accent/35 rounded-xl shadow-sm">
-                            <span className="text-5xl block mb-3">🏆</span>
-                            <h3 className="text-xl font-extrabold text-gray-800 dark:text-white">Congratulations!</h3>
-                            <p className="text-xs text-gray-500 mt-2 mb-6 leading-relaxed">
-                                You have successfully completed 100% of the syllabus contents for this course.
-                            </p>
-
-                            {certificate?.certificate_file_url && (
-                                <a
-                                    href={certificate.certificate_file_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    download
-                                    className={buttonClasses('primary', 'md', 'inline-flex items-center gap-2 mb-6')}
-                                >
-                                    🎓 Download Certificate
-                                </a>
-                            )}
-
-                            {reviewed ? (
-                                <div className="bg-white/40 dark:bg-black/10 p-3 rounded-lg text-xs text-success font-bold">
-                                    ✓ You have submitted your rating review for this course. Thank you!
-                                </div>
-                            ) : (
-                                <form onSubmit={handleSaveReview} className="space-y-4 text-left">
-                                    <h4 className="font-extrabold text-xs text-gray-400 uppercase tracking-wider text-center mb-2">Share Your Feedback</h4>
-                                    
-                                    <div className="text-center">
-                                        <label className="font-bold text-xs mb-1 block">Rating score (1 to 5 Stars)</label>
-                                        <div className="flex justify-center gap-2 mt-1">
-                                            {[1, 2, 3, 4, 5].map((star) => (
-                                                <button
-                                                    key={star}
-                                                    type="button"
-                                                    onClick={() => setReviewRating(star)}
-                                                    className={`text-2xl transition-all duration-300 outline-none ${
-                                                        reviewRating >= star ? 'text-amber-400' : 'text-gray-200 dark:text-gray-700'
-                                                    }`}
-                                                >
-                                                    ★
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label className="font-bold text-xs mb-1 block">Review remarks</label>
-                                        <textarea
-                                            className="form-textarea min-h-[85px] rounded-lg text-xs"
-                                            required
-                                            placeholder="How was the trainer and syllabus contents? Share your experience..."
-                                            value={reviewComments}
-                                            onChange={(e) => setReviewComments(e.target.value)}
-                                        />
-                                    </div>
-
-                                    <Button className="text-xs !py-2 w-full"
-                                        type="submit"
-                                        disabled={saving}>
-                                        {saving ? 'Submitting...' : 'Submit Feedback Review'}
-                                    </Button>
-                                </form>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="m-auto text-center text-gray-500 italic max-w-sm">
-                            Choose a syllabus content piece from the left checklists to start studying.
-                        </div>
-                    )
-                ) : (
-                    <div className="flex flex-col h-full flex-grow">
-                        {/* Lecture Player */}
-                        {activeItem.type === 'lecture' && activeLecture && (
-                            <div className="flex flex-col h-full flex-grow">
-                                <div className="border-b border-[#ebedf2] dark:border-[#1b2e4b] pb-4 mb-4 flex flex-wrap justify-between items-center gap-4">
-                                    <div>
-                                        <h2 className="text-xl font-extrabold text-gray-800 dark:text-white-light">{activeLecture.title}</h2>
-                                        <p className="text-xs text-gray-400 mt-1">{activeLecture.description || 'Watch or read the uploaded training documentation.'}</p>
-                                    </div>
-                                    {activeLecture.file_path_url && activeLecture.content_type !== 'pdf' && (
-                                        <a
-                                            href={activeLecture.file_path_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            download
-                                            className={buttonClasses('outline', 'sm', 'gap-1.5 flex items-center')}
-                                        >
-                                            📥 Download / Open Resource
-                                        </a>
-                                    )}
-                                </div>
-
-                                <div className="flex-grow rounded-xl overflow-hidden border border-gray-100 dark:border-gray-800 min-h-[350px]">
-                                    {activeLecture.content_type === 'video' ? (
-                                        activeLecture.file_path_url ? (
-                                            <div className="w-full bg-black rounded-xl overflow-hidden">
-                                                <video
-                                                    key={activeLecture.id}
-                                                    src={activeLecture.file_path_url}
-                                                    controls
-                                                    preload="auto"
-                                                    playsInline
-                                                    className="w-full rounded-xl"
-                                                    style={{ maxHeight: 'calc(var(--app-vh) - 340px)' }}
-                                                >
-                                                    Your browser does not support the video tag.
-                                                </video>
-                                            </div>
-                                        ) : (
-                                            <div className="text-center p-10 max-w-md mx-auto bg-gray-900/5 dark:bg-black/30 rounded-xl flex flex-col items-center justify-center min-h-[300px]">
-                                                <span className="text-5xl block mb-3">🎥</span>
-                                                <div className="font-bold text-gray-700 dark:text-gray-250">Virtual Video Tutorial</div>
-                                                <p className="text-xs text-gray-400 mt-1">No video file has been uploaded for this lesson.</p>
-                                            </div>
-                                        )
-                                    ) : (activeLecture.content_type === 'pdf' || activeLecture.content_type === 'ppt') ? (
-                                        activeLecture.file_path_url ? (
-                                            (() => {
-                                                const fileUrl = activeLecture.file_path_url;
-                                                console.log("DEBUG: activeLecture:", activeLecture);
-                                                console.log("DEBUG: fileUrl:", fileUrl);
-                                                const lowercaseUrl = (fileUrl || '').toLowerCase();
-                                                const isOfficeDoc = lowercaseUrl.endsWith('.ppt') || 
-                                                                    lowercaseUrl.endsWith('.pptx') || 
-                                                                    lowercaseUrl.endsWith('.doc') || 
-                                                                    lowercaseUrl.endsWith('.docx') ||
-                                                                    lowercaseUrl.endsWith('.xls') ||
-                                                                    lowercaseUrl.endsWith('.xlsx');
-
-                                                if (isOfficeDoc) {
-                                                    return (
-                                                        <div className="text-center p-10 max-w-md mx-auto bg-gray-900/5 dark:bg-black/30 rounded-xl flex flex-col items-center justify-center min-h-[350px]">
-                                                            <span className="text-5xl block mb-4">📊</span>
-                                                            <div className="font-extrabold text-base text-gray-800 dark:text-white mb-2">Office Presentation / Document</div>
-                                                            <p className="text-xs text-gray-500 dark:text-gray-400 mb-6 leading-relaxed">
-                                                                PowerPoint and Word files cannot be previewed directly inside the browser. Please open or download the document to view it.
-                                                            </p>
-                                                            <div className="flex gap-3">
-                                                                <a
-                                                                    href={fileUrl}
-                                                                    target="_blank"
-                                                                    rel="noreferrer"
-                                                                    className={buttonClasses('primary', 'md')}
-                                                                >
-                                                                    🗂️ Open Document
-                                                                </a>
-                                                                <a
-                                                                    href={fileUrl}
-                                                                    download
-                                                                    className={buttonClasses('outline', 'md')}
-                                                                >
-                                                                    📥 Download File
-                                                                </a>
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                }
-
-                                                return (
-                                                    <div className="flex flex-col w-full h-full flex-grow">
-                                                        <div className="bg-primary/5 border border-primary/20 p-3 rounded-lg flex items-center justify-between text-xs mb-3 text-primary-dark font-medium">
-                                                            <span>📄 Document previewing inline. Having trouble viewing it?</span>
-                                                            <a
-                                                                href={`${fileUrl}?t=${new Date().getTime()}`}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                                className={buttonClasses('primary', 'sm')}
-                                                            >
-                                                                🌐 Open in New Tab
-                                                            </a>
-                                                        </div>
-                                                        <iframe
-                                                            src={`${fileUrl}?t=${new Date().getTime()}`}
-                                                            title={activeLecture.title}
-                                                            className="w-full border-0 rounded-xl flex-grow"
-                                                            style={{ height: 'calc(var(--app-vh) - 400px)', minHeight: '450px' }}
-                                                        ></iframe>
-                                                    </div>
-                                                );
-                                            })()
-                                        ) : (
-                                            <div className="text-center p-10 bg-gray-900/5 dark:bg-black/30 rounded-xl flex flex-col items-center justify-center min-h-[300px]">
-                                                <span className="text-5xl block mb-3">📄</span>
-                                                <div className="font-bold text-gray-700 dark:text-gray-250">Document File Ready</div>
-                                                <p className="text-xs text-gray-400 mt-1">No document file has been uploaded for this lesson.</p>
-                                            </div>
-                                        )
-                                    ) : (
-                                        <div className="text-center p-10 max-w-sm mx-auto bg-gray-900/5 dark:bg-black/30 rounded-xl flex flex-col items-center justify-center min-h-[300px]">
-                                            <span className="text-5xl block mb-3">🔗</span>
-                                            <div className="font-bold text-gray-800 dark:text-white mb-2">External Study Link</div>
-                                            <p className="text-xs text-gray-400 mb-4 leading-relaxed">
-                                                This lecture content is hosted on an external learning portal. Click the link below to view.
-                                            </p>
-                                            <a
-                                                href={activeLecture.external_url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className={buttonClasses('primary', 'md')}
-                                            >
-                                                Open External Portal
-                                            </a>
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="mt-6 flex justify-end">
-                                    <Button variant="success" className="text-xs !py-2 !px-6"
-                                        type="button"
-                                        
-                                        disabled={completedLessons.includes(activeLecture.id) || saving}
-                                        onClick={() => handleMarkComplete(activeLecture.id)}
-                                    >
-                                        {completedLessons.includes(activeLecture.id) ? '✓ Completed' : 'Mark Lesson Complete'}
-                                    </Button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Quiz Panel */}
-                        {activeItem.type === 'quiz' && activeQuiz && (
-                            <div className="flex flex-col h-full flex-grow">
-                                <div className="border-b border-[#ebedf2] dark:border-[#1b2e4b] pb-4 mb-4">
-                                    <h2 className="text-xl font-extrabold text-gray-800 dark:text-white-light">{activeQuiz.title}</h2>
-                                    <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400 mt-2 font-medium">
-                                        <span>Passing Criteria: <strong className="text-primary">{activeQuiz.pass_marks}%</strong></span>
-                                        {activeQuiz.time_limit_minutes && <span>Time Limit: <strong>{activeQuiz.time_limit_minutes} Mins</strong></span>}
-                                        <span>Questions count: <strong>{quizQuestions.length} Qs</strong></span>
-                                    </div>
-                                </div>
-                                {(() => {
-                                    const quizAttempts = attempts.filter((att: any) => att.assessment === activeQuiz.id);
-                                    const attemptCount = quizAttempts.length;
-                                    const maxAttempts = activeQuiz.max_attempts || 1;
-                                    const hasReachedMax = attemptCount >= maxAttempts;
-                                    const hasPassed = quizAttempts.some((att: any) => att.is_passed);
-                                    
-                                    if (quizSubmitted) {
-                                        return (
-                                            <div className="space-y-6 overflow-y-auto max-h-[400px] pr-2">
-                                                <div className="text-center p-6 bg-[#fcfcfc] dark:bg-black/25 rounded-xl border border-gray-150">
-                                                    <span className="text-4xl block mb-2">{quizResult?.passed ? '🎉' : '⚠️'}</span>
-                                                    <h3 className="text-lg font-extrabold text-gray-800 dark:text-white">
-                                                        {quizResult?.passed ? 'Passed successfully!' : 'Score below passing criteria'}
-                                                    </h3>
-                                                    <p className="text-sm text-gray-500 mt-2">You achieved a score of <strong>{quizResult?.score}%</strong>.</p>
-                                                    {quizResult?.passed ? (
-                                                        <div className="mt-4 text-xs text-success font-bold">
-                                                            ✓ You have successfully passed this assessment.
-                                                        </div>
-                                                    ) : !hasReachedMax ? (
-                                                        <Button variant="outline" size="sm" className="mt-5 mx-auto"
-                                                            type="button"
-                                                            
-                                                            onClick={() => { setQuizSubmitted(false); setQuizAnswers({}); setQuizResult(null); }}
-                                                        >
-                                                            Retake Assessment
-                                                        </Button>
-                                                    ) : (
-                                                        <div className="mt-4 text-xs text-danger font-bold">
-                                                            🚫 Maximum allowed attempts ({maxAttempts}) reached for this quiz.
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                <div className="panel border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-xl p-5 bg-white dark:bg-[#0e1726]/40">
-                                                    <h4 className="font-bold text-xs mb-4 uppercase text-gray-650 dark:text-gray-400">Review Submitted Answers:</h4>
-                                                    <div className="space-y-4">
-                                                        {quizQuestions.map((q, idx) => {
-                                                            const chosen = quizAnswers[q.id] || 'No Answer';
-                                                            const isCorrect = chosen.trim().toLowerCase() === q.correct_answer.trim().toLowerCase();
-                                                            return (
-                                                                <div key={q.id} className={`p-4 rounded-lg border ${isCorrect ? 'border-success/20 bg-success/5' : 'border-danger/20 bg-danger/5'}`}>
-                                                                    <div className="font-semibold text-xs text-gray-500 mb-1">Question {idx + 1}:</div>
-                                                                    <div className="font-bold text-sm text-gray-800 dark:text-gray-250 mb-2">{q.question_text}</div>
-                                                                    <div className="text-xs space-y-1">
-                                                                        <div>Your Answer: <strong className={isCorrect ? 'text-success' : 'text-danger'}>{chosen}</strong></div>
-                                                                        <div>Correct Answer: <strong className="text-success">{q.correct_answer}</strong></div>
-                                                                    </div>
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    }
-
-                                    if (hasPassed) {
-                                        return (
-                                            <div className="m-auto text-center max-w-md p-6 bg-white dark:bg-[#0e1726]/30 rounded-xl border border-gray-150 dark:border-gray-800 shadow-sm">
-                                                <span className="text-4xl block mb-2">🎉</span>
-                                                <h3 className="text-lg font-extrabold text-success">
-                                                    Assessment Passed!
-                                                </h3>
-                                                <p className="text-xs text-gray-500 mt-2">
-                                                    You have already successfully passed this assessment criteria. Previews and attempts are listed below.
-                                                </p>
-
-                                                {quizAttempts.length > 0 && (
-                                                    <div className="mt-6 bg-[#fbfbfb] dark:bg-black/10 p-4 rounded-xl border border-gray-100 dark:border-gray-850 text-left text-xs">
-                                                        <div className="font-bold mb-2 text-gray-700 dark:text-gray-300">Your Attempt History:</div>
-                                                        <div className="space-y-2">
-                                                            {quizAttempts.map((att: any, idx: number) => (
-                                                                <div key={att.id} className="flex justify-between items-center border-b border-gray-100 dark:border-gray-800 pb-2 last:border-0 last:pb-0">
-                                                                    <span>Attempt #{att.attempt_number || (idx + 1)}</span>
-                                                                    <span className="font-bold">
-                                                                        Score: <span className="text-primary">{att.score}%</span> (
-                                                                        <span className={att.is_passed ? 'text-success' : 'text-danger'}>
-                                                                            {att.is_passed ? 'Passed' : 'Failed'}
-                                                                        </span>)
-                                                                    </span>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    }
-
-                                    if (hasReachedMax && !quizSubmitted) {
-                                        return (
-                                            <div className="m-auto text-center max-w-md p-6 bg-white dark:bg-[#0e1726]/30 rounded-xl border border-gray-150 dark:border-gray-800 shadow-sm">
-                                                <span className="text-4xl block mb-2">🚫</span>
-                                                <h3 className="text-lg font-extrabold text-gray-800 dark:text-white-light">
-                                                    Attempts Limit Reached
-                                                </h3>
-                                                <p className="text-xs text-gray-500 mt-2">
-                                                    You have completed the maximum allowed <strong>{maxAttempts}</strong> attempts for this assessment.
-                                                </p>
-
-                                                {quizAttempts.length > 0 && (
-                                                    <div className="mt-6 bg-[#fbfbfb] dark:bg-black/10 p-4 rounded-xl border border-gray-100 dark:border-gray-850 text-left text-xs">
-                                                        <div className="font-bold mb-2 text-gray-700 dark:text-gray-300">Your Attempt History:</div>
-                                                        <div className="space-y-2">
-                                                            {quizAttempts.map((att: any, idx: number) => (
-                                                                <div key={att.id} className="flex justify-between items-center border-b border-gray-100 dark:border-gray-800 pb-2 last:border-0 last:pb-0">
-                                                                    <span>Attempt #{att.attempt_number || (idx + 1)}</span>
-                                                                    <span className="font-bold">
-                                                                        Score: <span className="text-primary">{att.score}%</span> (
-                                                                        <span className={att.is_passed ? 'text-success' : 'text-danger'}>
-                                                                            {att.is_passed ? 'Passed' : 'Failed'}
-                                                                        </span>)
-                                                                    </span>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    }
-
-                                    if (quizQuestions.length === 0) {
-                                        return <div className="m-auto text-center text-gray-400 italic">No questions mapped for this quiz.</div>;
-                                    }
-
-                                    return (
-                                        <div className="space-y-6 overflow-y-auto max-h-[400px] pr-2">
-                                            {quizAttempts.length > 0 && (
-                                                <div className="bg-primary/5 border border-primary/20 p-3 rounded-xl text-xs flex justify-between items-center mb-2">
-                                                    <div>
-                                                        Attempts Made: <strong>{attemptCount} / {maxAttempts}</strong>
-                                                    </div>
-                                                    <div>
-                                                        Best Score: <strong>{Math.max(...quizAttempts.map((a: any) => Number(a.score)))}%</strong>
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            {quizQuestions.map((q, idx) => (
-                                                <div key={q.id} className="p-4 border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-xl bg-gray-50 dark:bg-black/10">
-                                                    <div className="text-xs font-bold text-gray-450 uppercase mb-2">Question {idx + 1} ({q.marks} Marks)</div>
-                                                    <p className="text-sm font-bold text-gray-850 dark:text-gray-250 mb-3">{q.question_text}</p>
-                                                    {q.question_type === 'mcq' || q.question_type === 'true_false' ? (
-                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                            {q.options.map((opt) => (
-                                                                <label
-                                                                    key={opt}
-                                                                    className={`p-3 rounded-lg border text-xs cursor-pointer transition-all duration-300 flex items-center gap-2.5 font-medium ${
-                                                                        quizAnswers[q.id] === opt
-                                                                            ? 'border-primary bg-primary/5 text-primary'
-                                                                            : 'border-gray-200 dark:border-gray-800 hover:bg-white dark:hover:bg-gray-800 bg-white/40 dark:bg-[#0e1726]/10'
-                                                                    }`}
-                                                                >
-                                                                    <input
-                                                                        type="radio"
-                                                                        name={`q-${q.id}`}
-                                                                        value={opt}
-                                                                        checked={quizAnswers[q.id] === opt}
-                                                                        onChange={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                                                                        className="text-primary focus:ring-primary h-3.5 w-3.5"
-                                                                    />
-                                                                    <span>{opt}</span>
-                                                                </label>
-                                                            ))}
-                                                        </div>
-                                                    ) : (
-                                                        <input
-                                                            type="text"
-                                                            className="form-input rounded-lg text-xs"
-                                                            placeholder="Write your short answer key here..."
-                                                            value={quizAnswers[q.id] || ''}
-                                                            onChange={(e) => setQuizAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                                                        />
-                                                    )}
-                                                </div>
-                                            ))}
-
-                                            <div className="flex justify-end pt-4 border-t border-[#ebedf2] dark:border-[#1b2e4b]">
-                                                <Button className="text-xs !py-2 !px-6"
-                                                    type="button"
-                                                    
-                                                    onClick={handleSubmitQuiz}
-                                                    disabled={saving}>
-                                                    Submit Evaluation Sheets
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    );
-                                })()}
-                            </div>
-                        )}
-
-                        {/* Assignment Panel */}
-                        {activeItem.type === 'assignment' && activeAssignment && (() => {
-                            const sub = submissions[activeAssignment.id];
-                            return (
-                                <div className="flex flex-col h-full flex-grow">
-                                    <div className="border-b border-[#ebedf2] dark:border-[#1b2e4b] pb-4 mb-4">
-                                        <h2 className="text-xl font-extrabold text-gray-800 dark:text-white-light">{activeAssignment.title}</h2>
-                                        <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400 mt-2 font-medium">
-                                            <span>Max Points: <strong className="text-primary">{activeAssignment.max_marks} Pts</strong></span>
-                                            <span>Deadline Due: <strong className="text-danger">{new Date(activeAssignment.due_date).toLocaleString()}</strong></span>
-                                        </div>
-                                    </div>
-
-                                    <div className="p-4 bg-gray-50 dark:bg-black/10 border border-gray-150 dark:border-gray-800 rounded-xl mb-6">
-                                        <h4 className="font-extrabold text-xs text-gray-400 mb-1">Instructions</h4>
-                                        <p className="text-xs text-gray-650 dark:text-gray-300 leading-relaxed font-medium">
-                                            {activeAssignment.description || 'Read parameters carefully and upload your final code/solution files.'}
-                                        </p>
-                                    </div>
-
-                                    {/* Submission status and review */}
-                                    {sub && (() => {
-                                        let containerBg = 'bg-brand-500/5 dark:bg-brand-500/10 border-brand-500/20';
-                                        let textColor = 'text-brand-600 dark:text-brand-400';
-                                        let badgeColor = 'bg-brand-500 text-white';
-
-                                        if (sub.status === 'graded') {
-                                            containerBg = 'bg-success/5 dark:bg-success/10 border-success/20';
-                                            textColor = 'text-success';
-                                            badgeColor = 'bg-success text-white';
-                                        } else if (sub.status === 'late') {
-                                            containerBg = 'bg-amber-500/5 dark:bg-amber-500/10 border-amber-500/20';
-                                            textColor = 'text-amber-600 dark:text-amber-400';
-                                            badgeColor = 'bg-amber-500 text-white';
-                                        } else if (sub.status === 'resubmit_requested') {
-                                            containerBg = 'bg-danger/5 dark:bg-danger/10 border-danger/20';
-                                            textColor = 'text-danger';
-                                            badgeColor = 'bg-danger text-white';
-                                        }
-
-                                        return (
-                                            <div className={`p-4 ${containerBg} border rounded-xl mb-6 space-y-2`}>
-                                                <div className="flex items-center justify-between text-xs">
-                                                    <span className={`font-bold ${textColor}`}>Submission Status:</span>
-                                                    <span className={`badge ${badgeColor} text-[9px] uppercase px-2 py-0.5 rounded font-bold`}>{sub.status}</span>
-                                                </div>
-                                                {sub.marks_obtained !== null && (
-                                                    <div className="text-xs text-gray-700 dark:text-gray-300 font-medium">
-                                                        Score: <strong className="text-success">{sub.marks_obtained}</strong> / {activeAssignment.max_marks} Pts
-                                                    </div>
-                                                )}
-                                                {sub.trainer_comments && (
-                                                    <div className="text-xs bg-white dark:bg-black/10 p-3 rounded-lg border border-success/10 text-gray-500 dark:text-gray-400 mt-2 font-medium">
-                                                        <strong>Instructor Feedback comments:</strong> {sub.trainer_comments}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })()}
-
-                                    {/* Submission uploader */}
-                                    {(!sub || sub.status !== 'graded') && (
-                                        <form onSubmit={handleUploadAssignment} className="space-y-4 mt-auto">
-                                            <div>
-                                                <label className="font-semibold mb-2 block text-xs">Upload Submission Files <span className="text-danger">*</span></label>
-                                                <input
-                                                    type="file"
-                                                    required
-                                                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
-                                                    className="form-input text-xs border-dashed border-2 py-6 text-center cursor-pointer rounded-xl bg-gray-50/20 dark:bg-black/5"
-                                                />
-                                            </div>
-                                            <div className="flex justify-end">
-                                                <button
-                                                    type="submit"
-                                                    disabled={saving || !uploadFile}
-                                                    className={`btn ${sub ? 'btn-outline-warning' : 'btn-primary'} rounded-lg text-xs py-2 px-6 shadow-md`}
-                                                >
-                                                    {saving ? 'Uploading...' : sub ? 'Update Submission' : 'Submit Assignment'}
-                                                </button>
-                                            </div>
-                                        </form>
-                                    )}
-                                </div>
-                            );
-                        })()}
-                    </div>
-                )}
-            </div>
-        </div>
+            <FormModal open={reviewing} onClose={() => setReviewing(false)} title="Review this course" description={joined.data?.course_title} saving={busy} submitLabel="Post review" onSubmit={sendReview}>
+                <div className="space-y-5">
+                    <StarInput value={form.rating} onChange={(rating) => setForm({ ...form, rating })} />
+                    <FormField label="Comment" htmlFor="player_review">
+                        <textarea id="player_review" rows={4} className="form-textarea" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />
+                    </FormField>
+                </div>
+            </FormModal>
+        </AdminPage>
     );
 };
 

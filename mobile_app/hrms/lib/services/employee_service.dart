@@ -146,7 +146,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load dashboard data',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load dashboard data',
         );
       }
     } catch (e) {
@@ -234,7 +234,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Check-in failed',
+          message: ApiConfig.errorOf(error) ?? 'Check-in failed',
         );
       }
     } catch (e) {
@@ -295,7 +295,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Check-out failed',
+          message: ApiConfig.errorOf(error) ?? 'Check-out failed',
         );
       }
     } catch (e) {
@@ -343,7 +343,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to start break',
+          message: ApiConfig.errorOf(error) ?? 'Failed to start break',
         );
       }
     } catch (e) {
@@ -391,7 +391,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to end break',
+          message: ApiConfig.errorOf(error) ?? 'Failed to end break',
         );
       }
     } catch (e) {
@@ -441,7 +441,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load break configs',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load break configs',
         );
       }
     } catch (e) {
@@ -613,7 +613,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load tasks',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load tasks',
         );
       }
     } catch (e) {
@@ -668,7 +668,7 @@ class EmployeeService {
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       } else {
         final error = jsonDecode(response.body);
-        return ApiResponse(success: false, message: error['detail'] ?? 'Failed to load announcements');
+        return ApiResponse(success: false, message: ApiConfig.errorOf(error) ?? 'Failed to load announcements');
       }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
@@ -739,7 +739,7 @@ class EmployeeService {
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       } else {
         final error = jsonDecode(response.body);
-        return ApiResponse(success: false, message: error['detail'] ?? 'Failed to dismiss announcement');
+        return ApiResponse(success: false, message: ApiConfig.errorOf(error) ?? 'Failed to dismiss announcement');
       }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
@@ -816,7 +816,7 @@ class EmployeeService {
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       } else {
         final error = jsonDecode(response.body);
-        return ApiResponse(success: false, message: error['detail'] ?? 'Failed to load projects');
+        return ApiResponse(success: false, message: ApiConfig.errorOf(error) ?? 'Failed to load projects');
       }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
@@ -856,7 +856,7 @@ class EmployeeService {
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       } else {
         final error = jsonDecode(response.body);
-        return ApiResponse(success: false, message: error['detail'] ?? 'Failed to load time entries');
+        return ApiResponse(success: false, message: ApiConfig.errorOf(error) ?? 'Failed to load time entries');
       }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
@@ -897,7 +897,7 @@ class EmployeeService {
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       } else {
         final error = jsonDecode(response.body);
-        return ApiResponse(success: false, message: error['detail'] ?? 'Failed to create time entry');
+        return ApiResponse(success: false, message: ApiConfig.errorOf(error) ?? 'Failed to create time entry');
       }
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
@@ -961,7 +961,7 @@ class EmployeeService {
         try {
           if (response.body.isNotEmpty) {
             final error = jsonDecode(response.body);
-            errorMessage = error['detail'] ?? error['message'] ?? errorMessage;
+            errorMessage = ApiConfig.errorOf(error) ?? error['message'] ?? errorMessage;
           }
         } catch (e) {
           // If error response is not JSON, use status code message
@@ -1057,7 +1057,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load attendance history',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load attendance history',
         );
       }
     } catch (e) {
@@ -1117,7 +1117,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load leave types (${response.statusCode})',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load leave types (${response.statusCode})',
         );
       }
     } catch (e, st) {
@@ -1175,7 +1175,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load applied leaves',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load applied leaves',
         );
       }
     } catch (e) {
@@ -1236,7 +1236,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to submit leave application',
+          message: ApiConfig.errorOf(error) ?? 'Failed to submit leave application',
         );
       }
     } catch (e) {
@@ -1288,7 +1288,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to cancel leave',
+          message: ApiConfig.errorOf(error) ?? 'Failed to cancel leave',
         );
       }
     } catch (e) {
@@ -1342,7 +1342,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch notifications',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch notifications',
         );
       }
     } catch (e) {
@@ -1409,7 +1409,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch calendar data',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch calendar data',
         );
       }
     } catch (e) {
@@ -1464,7 +1464,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch calendar events',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch calendar events',
         );
       }
     } catch (e) {
@@ -1515,7 +1515,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to create event',
+          message: ApiConfig.errorOf(error) ?? 'Failed to create event',
         );
       }
     } catch (e) {
@@ -1567,7 +1567,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to update event',
+          message: ApiConfig.errorOf(error) ?? 'Failed to update event',
         );
       }
     } catch (e) {
@@ -1607,7 +1607,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to delete event',
+          message: ApiConfig.errorOf(error) ?? 'Failed to delete event',
         );
       }
     } catch (e) {
@@ -1660,7 +1660,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch company policies',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch company policies',
         );
       }
     } catch (e) {
@@ -1715,7 +1715,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['error'] ?? error['detail'] ?? 'Failed to fetch reportees',
+              error['error'] ?? ApiConfig.errorOf(error) ?? 'Failed to fetch reportees',
         );
       }
     } catch (e) {
@@ -1757,7 +1757,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch tasks',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch tasks',
         );
       }
     } catch (e) {
@@ -1796,7 +1796,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch task details',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch task details',
         );
       }
     } catch (e) {
@@ -1833,7 +1833,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to delete task',
+          message: ApiConfig.errorOf(error) ?? 'Failed to delete task',
         );
       }
     } catch (e) {
@@ -1898,7 +1898,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ?? error['message'] ?? 'Failed to create task',
+              ApiConfig.errorOf(error) ?? error['message'] ?? 'Failed to create task',
         );
       }
     } catch (e) {
@@ -1957,7 +1957,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ?? error['message'] ?? 'Failed to update task',
+              ApiConfig.errorOf(error) ?? error['message'] ?? 'Failed to update task',
         );
       }
     } catch (e) {
@@ -2002,7 +2002,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to assign task',
+          message: ApiConfig.errorOf(error) ?? 'Failed to assign task',
         );
       }
     } catch (e) {
@@ -2053,7 +2053,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch leave requests',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch leave requests',
         );
       }
     } catch (e) {
@@ -2093,7 +2093,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to approve leave',
+          message: ApiConfig.errorOf(error) ?? 'Failed to approve leave',
         );
       }
     } catch (e) {
@@ -2133,7 +2133,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to reject leave',
+          message: ApiConfig.errorOf(error) ?? 'Failed to reject leave',
         );
       }
     } catch (e) {
@@ -2176,7 +2176,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch references',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch references',
         );
       }
     } catch (e) {
@@ -2244,7 +2244,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ??
+              ApiConfig.errorOf(error) ??
               error['message'] ??
               'Failed to create reference',
         );
@@ -2317,7 +2317,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ??
+              ApiConfig.errorOf(error) ??
               error['message'] ??
               'Failed to update reference',
         );
@@ -2361,7 +2361,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to delete reference',
+          message: ApiConfig.errorOf(error) ?? 'Failed to delete reference',
         );
       }
     } catch (e) {
@@ -2422,7 +2422,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load profile',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load profile',
         );
       }
     } catch (e) {
@@ -2479,7 +2479,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ??
+              ApiConfig.errorOf(error) ??
               error['message'] ??
               'Failed to update photo',
         );
@@ -2552,7 +2552,7 @@ class EmployeeService {
         return ApiResponse(
           success: false,
           message:
-              error['detail'] ??
+              ApiConfig.errorOf(error) ??
               error['message'] ??
               'Failed to update profile',
         );
@@ -2615,7 +2615,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load hierarchy',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load hierarchy',
         );
       }
     } catch (e) {
@@ -2676,7 +2676,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load organization hierarchy',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load organization hierarchy',
         );
       }
     } catch (e) {
@@ -2737,7 +2737,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to load reporting line',
+          message: ApiConfig.errorOf(error) ?? 'Failed to load reporting line',
         );
       }
     } catch (e) {
@@ -2777,7 +2777,7 @@ class EmployeeService {
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,
-          message: error['detail'] ?? 'Failed to fetch learning corner items',
+          message: ApiConfig.errorOf(error) ?? 'Failed to fetch learning corner items',
         );
       }
     } catch (e) {

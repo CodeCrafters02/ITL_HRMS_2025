@@ -453,3 +453,57 @@ body.swal2-toast-shown .swal2-container.toast {
     display: none !important;
     margin: 0 !important;
 }
+
+/* Confirmation dialog used by the Master Console */
+/* Every alert that has no style of its own */
+.swal2-popup:not(.swal2-toast):not(.master-confirm) {
+    @apply !max-w-[calc(100vw-2rem)] !rounded-3xl !p-6;
+}
+.swal2-popup:not(.swal2-toast):not(.master-confirm) .swal2-title {
+    @apply !p-0 !text-xl !font-extrabold !text-slate-900;
+}
+.swal2-popup:not(.swal2-toast):not(.master-confirm) .swal2-html-container {
+    @apply !mt-2 !p-0 !text-sm !font-normal !leading-relaxed !text-slate-600;
+}
+.swal2-popup:not(.swal2-toast):not(.master-confirm) .swal2-icon {
+    @apply !mb-4 !mt-1;
+    font-size: 0.7em;
+}
+.swal2-popup .swal2-actions .swal2-styled {
+    @apply !rounded-xl !px-5 !py-2.5 !font-bold !tracking-normal !shadow-none;
+}
+.swal2-popup .swal2-actions .swal2-styled.swal2-confirm:not([style*='background']) {
+    @apply !bg-brand hover:!bg-brand-700;
+}
+.swal2-popup .swal2-actions .swal2-styled.swal2-cancel {
+    @apply !border-slate-200 !bg-white !text-slate-700 hover:!bg-slate-50;
+}
+
+.swal2-popup.master-confirm {
+    @apply !w-[calc(100vw-2rem)] !max-w-[26rem] !rounded-3xl !bg-white !p-6 dark:!bg-[#0e1726];
+}
+.master-confirm .swal2-title {
+    @apply !m-0 !p-0 !text-left !text-lg !font-extrabold !text-slate-900 dark:!text-white;
+}
+.master-confirm .swal2-html-container {
+    @apply !mx-0 !mb-0 !mt-2 !p-0 !text-left !text-sm !leading-relaxed !text-slate-500 dark:!text-slate-400;
+}
+.master-confirm .swal2-actions {
+    @apply !mt-6 !w-full !justify-end !gap-2.5 !p-0;
+}
+.master-confirm .swal2-icon.master-confirm-icon {
+    @apply !m-0 !mb-4 !h-12 !w-12 !rounded-2xl !border-0 !bg-rose-50 !text-rose-600;
+}
+.master-confirm .master-confirm-icon .swal2-icon-content {
+    @apply !text-base;
+}
+.master-confirm .master-confirm-icon svg {
+    @apply h-6 w-6;
+}
+
+.master-confirm .master-confirm-input {
+    @apply !mx-0 !mb-0 !mt-4 !min-h-[6.5rem] !w-full !rounded-xl !border !border-slate-300 !p-3.5 !text-base !text-slate-900 !shadow-none focus:!border-brand focus:!ring-4 focus:!ring-brand/15 sm:!text-sm;
+}
+.master-confirm .swal2-validation-message {
+    @apply !m-0 !mt-2 !justify-start !bg-transparent !p-0 !text-[13px] !font-semibold !text-rose-600;
+}

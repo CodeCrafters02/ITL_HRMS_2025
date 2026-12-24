@@ -173,6 +173,9 @@ SITE_URL = "http://localhost:8000/"
 CORS_ALLOW_CREDENTIALS = True  # the web app's /app/file-session/ call sets the file cookie (origins are listed below)
 
 SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
+# Behind nginx (TLS ends there): trust its X-Forwarded-Proto so absolute links (photos, payslips, files) are https://.
+# nginx must set it: proxy_set_header X-Forwarded-Proto $scheme;
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 CORS_ALLOWED_ORIGINS = [
     "https://hrms.innovyxtechlabs.com",
@@ -266,6 +269,10 @@ USE_I18N = True
 
 USE_TZ = True
 TIME_ZONE = 'Asia/Kolkata'
+
+# First date on which a shift counts from 2 hours before its start until 2 hours after its end.
+# Earlier dates keep the old rule (until midnight). Set it to the day this version goes live.
+SHIFT_WINDOW_FROM = os.environ.get('SHIFT_WINDOW_FROM', '2026-12-24')
 
 
 

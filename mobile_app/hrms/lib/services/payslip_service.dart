@@ -157,10 +157,7 @@ class PayslipService {
         return ApiResponse(success: false, message: 'No access token found');
       }
 
-      // Build full URL if relative
-      final fullUrl = fileUrl.startsWith('http')
-          ? fileUrl
-          : '${ApiConfig.baseUrl}$fileUrl';
+      final fullUrl = fileRequestUrl(fileUrl);
 
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(
@@ -169,7 +166,7 @@ class PayslipService {
         ),
       );
 
-      if (response.statusCode == 200) {
+      if (response.statusCode == 200 && _looksLikePdf(response.bodyBytes)) {
         final actualFileName = fileName ?? 'payslip_${DateTime.now().millisecondsSinceEpoch}.pdf';
         final String saveDir = await _getDownloadDirectory();
         final dir = Directory(saveDir);
@@ -191,9 +188,13 @@ class PayslipService {
           message: 'Session expired. Please login again.',
         );
       } else {
+        // 404 = the signed link expired (links last 1-2 hours): the caller reloads the list and retries.
         return ApiResponse(
           success: false,
-          message: 'Failed to download payslip: ${response.statusCode}',
+          message: response.statusCode == 403
+              ? 'You do not have access to this payslip.'
+              : 'Failed to download payslip: ${response.statusCode}',
+          data: response.statusCode == 404 ? linkExpired : null,
         );
       }
     } catch (e) {
@@ -203,6 +204,16 @@ class PayslipService {
       );
     }
   }
+
+  /// Marker in [ApiResponse.data] when a file link has expired.
+  static const String linkExpired = 'link_expired';
+
+  /// The server's file links are absolute (scheme and host as the server saw them, which behind a proxy may be
+  /// http). Always request the path on the app's own API base URL.
+  static String fileRequestUrl(String fileUrl) => ApiConfig.fileUrl(fileUrl);
+
+  static bool _looksLikePdf(List<int> b) =>
+      b.length > 4 && b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46; // %PDF
 
   /// Resolves the save directory: Downloads/PeopleSuite on Android, app docs on iOS
   static Future<String> _getDownloadDirectory() async {

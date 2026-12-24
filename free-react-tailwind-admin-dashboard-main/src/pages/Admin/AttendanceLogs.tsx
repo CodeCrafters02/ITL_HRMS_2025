@@ -1,737 +1,351 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import { Fragment } from 'react';
-import IconX from '../../components/Icon/IconX';
-import IconCalendar from '../../components/Icon/IconCalendar';
-import PageHeader from '../../components/Common/PageHeader';
+import IconCaretDown from '../../components/Icon/IconCaretDown';
+import IconRefresh from '../../components/Icon/IconRefresh';
+import { formatTime, localISO, nextDayNote } from '../../utils/dates';
+import {
+    AdminPage, apiRequest, Avatar, Badge, Button, EmptyState, FilterSelect, formatDate, FormField, FormGrid, IconButton, Identity, MASTER_CARD, MASTER_FOCUS,
+    MasterModal, ModalBody, ModalFooter, notifyError, notifySuccess, Pagination, SearchInput, Segmented, Tone, usePage, useServerTable,
+} from '../../components/Master';
+import { PresenceDetailsBody, type Summary } from '../Employee/PresenceCard';
 
-import Modal from '../../components/Common/Modal';
-import Button from '../../components/Common/Button';
-import { Dot, type Summary as PresenceSummary } from '../Employee/PresenceCard';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-
-type DeptWorkingDayConfig = {
-    working_days?: string[];
-};
-
-type DailyRecord = {
+type Day = {
     date: string;
     status: string;
     check_in: string | null;
     check_out: string | null;
+    check_in_next_day?: boolean;
+    check_out_next_day?: boolean;
     worked_hours: number;
-    scheduled_hours: number;
     break_time: number;
     overtime_hours: number;
     is_late: boolean;
     late_by_minutes: number;
-    early_departure: boolean;
-    early_departure_minutes: number;
     leave_type: string | null;
-    leave_type_initials: string | null;
-    half_day: boolean;
     remarks: string;
-    shift_type: string | null;
     source?: 'teams' | 'manual' | 'admin';
 };
+type Row = { employee_id: string; employee_name: string; department: string | null; month: string; percentage_present: number; daily_attendance: Day[]; shift_info?: { checkin?: string; checkout?: string } };
+type Picked = { row: Row; day?: Day; date: string };
 
-type AttendanceRecord = {
-    employee_id: string;
-    employee_name: string;
-    department: string | null;
-    month: string;
-    percentage_present: number;
-    total_present_days: number;
-    total_absent_days: number;
-    total_leave_days: number;
-    total_working_days: number;
-    total_late_days: number;
-    daily_attendance: DailyRecord[];
-    shift_info: {
-        full_day: number;
-        half_day: number;
-        checkin: string;
-        checkout: string;
-    };
+const LOOK: Record<string, { letter: string; label: string; cls: string; tone: Tone }> = {
+    present: { letter: 'P', label: 'Present', cls: 'bg-emerald-100 text-emerald-900', tone: 'success' },
+    absent: { letter: 'A', label: 'Absent', cls: 'bg-rose-100 text-rose-900', tone: 'danger' },
+    leave: { letter: 'L', label: 'Leave', cls: 'bg-violet-100 text-violet-900', tone: 'violet' },
+    'half day': { letter: 'H', label: 'Half day', cls: 'bg-amber-100 text-amber-900', tone: 'warning' },
+    holiday: { letter: 'O', label: 'Holiday or day off', cls: 'bg-slate-100 text-slate-600', tone: 'neutral' },
 };
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
-const monthKey = (y: number, m0: number) => `${y}-${pad2(m0 + 1)}`;
-const daysInMonth = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
-const dateISO = (y: number, m0: number, d: number) => `${y}-${pad2(m0 + 1)}-${pad2(d)}`;
-
-const DAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const UPCOMING = { letter: '', label: 'Not yet', cls: 'bg-white text-slate-400', tone: 'neutral' as Tone };
+const NONE = { letter: '?', label: 'No record', cls: 'border border-dashed border-slate-300 bg-white text-slate-500', tone: 'neutral' as Tone };
+const ENDPOINT = '/app/attendance-logs/';
+const today = () => localISO();
+const lookOf = (day: Day | undefined, date: string) => LOOK[(day?.status || '').toLowerCase()] || (date > today() || day?.status === 'Upcoming' ? UPCOMING : NONE);
+const monthOf = (date: Date) => localISO(date).slice(0, 7);
+const monthName = (key: string) => new Date(`${key}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+const shift = (key: string, by: number) => {
+    const [y, m] = key.split('-').map(Number);
+    return monthOf(new Date(y, m - 1 + by, 1));
+};
+const daysOf = (key: string) => {
+    const [y, m] = key.split('-').map(Number);
+    return Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => `${key}-${String(i + 1).padStart(2, '0')}`);
+};
+const weekday = (date: string, style: 'short' | 'narrow' = 'short') => new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { weekday: style });
+const describe = (day: Day | undefined, date: string) =>
+    [
+        `${weekday(date)}, ${formatDate(date)}: ${lookOf(day, date).label}`,
+        day?.check_in && `In ${formatTime(day.check_in)}${nextDayNote(day.check_in_next_day)}`,
+        day?.check_out && `Out ${formatTime(day.check_out)}${nextDayNote(day.check_out_next_day)}`,
+        !!day?.worked_hours && `Worked ${day.worked_hours} hours`,
+        day?.is_late && `Late by ${day.late_by_minutes} minutes`,
+        day?.leave_type,
+    ]
+        .filter(Boolean)
+        .join('\n');
 
 const AdminAttendanceLogs = () => {
-    const dispatch = useDispatch();
-    const [loading, setLoading] = useState(false);
-    const [records, setRecords] = useState<AttendanceRecord[]>([]);
-    const [search, setSearch] = useState('');
-    const [selectedStatus, setSelectedStatus] = useState('all');
-    const [selectedDept, setSelectedDept] = useState('all');
-    const [departments, setDepartments] = useState<string[]>([]);
+    usePage('Attendance logs');
+    const table = useServerTable<Row>({ endpoint: ENDPOINT, filters: { month: monthOf(new Date()), department: '', status: '' } });
+    const { month } = table.filters;
+    const dates = useMemo(() => daysOf(month), [month]);
+    const months = useMemo(() => Array.from({ length: 36 }, (_, i) => shift(monthOf(new Date()), 1 - i)), []);
+    const [picked, setPicked] = useState<Picked | null>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    const departments: string[] = table.meta.departments || [];
 
-    // Pagination
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    const now = useMemo(() => new Date(), []);
-    const [year, setYear] = useState(now.getFullYear());
-    const [month0, setMonth0] = useState(now.getMonth());
-
-    const tooltipRef = useRef<HTMLDivElement | null>(null);
-    const [tooltip, setTooltip] = useState<{ x: number; y: number; text: string } | null>(null);
-
-    // Edit Modal State
-    const [editModalOpen, setEditModalOpen] = useState(false);
-    const [editingData, setEditingData] = useState<{
-        employee: AttendanceRecord;
-        record: DailyRecord | null;
-        date: string;
-    } | null>(null);
-    const [editForm, setEditForm] = useState({
-        status: 'Present',
-        check_in: '',
-        check_out: '',
-        working_hours: '',
-        remarks: '',
-    });
-    const [saving, setSaving] = useState(false);
-    const [modalTab, setModalTab] = useState<'adjust' | 'teams'>('adjust');
-    const [teams, setTeams] = useState<PresenceSummary | null>(null);
-    const [teamsLoading, setTeamsLoading] = useState(false);
-
+    // Bring today into view when the current month opens
     useEffect(() => {
-        if (!editModalOpen || modalTab !== 'teams' || !editingData) return;
-        let stop = false;
-        setTeams(null);
-        setTeamsLoading(true);
-        const q = new URLSearchParams({ date: editingData.date, employee_code: editingData.employee.employee_id });
-        fetch(`${API_BASE_URL}/employee/presence-summary/?${q}`, { headers: headers() })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((d) => !stop && setTeams(d))
-            .catch(() => !stop && setTeams(null))
-            .finally(() => !stop && setTeamsLoading(false));
-        return () => {
-            stop = true;
-        };
-    }, [editModalOpen, modalTab, editingData?.date, editingData?.employee.employee_id]);
+        const box = scroller.current;
+        const cell = box?.querySelector<HTMLElement>('[data-today]');
+        if (box) box.scrollLeft = cell ? Math.max(0, cell.offsetLeft - box.clientWidth + 160) : 0;
+    }, [month, table.rows.length]);
 
-    const todayISO = useMemo(() => new Date().toISOString().split('T')[0], []);
-
-    // JS getDay() index → day name matching DepartmentWiseWorkingDays.working_days values
-    const JS_DAY_TO_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const ALL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
-    // Off-day names derived from dept working days config (default Sat/Sun until loaded)
-    const [offDayNames, setOffDayNames] = useState<Set<string>>(new Set(['Saturday', 'Sunday']));
-    // ISO date strings of company holidays
-    const [holidayDates, setHolidayDates] = useState<Set<string>>(new Set());
-
-    // Fetch dept working days + calendar holidays once on mount
-    useEffect(() => {
-        const loadCalendarConfig = async () => {
-            try {
-                const h = headers();
-                const [wdRes, holRes] = await Promise.all([
-                    fetch(`${API_BASE_URL}/app/department-working-days/`, { headers: h }),
-                    fetch(`${API_BASE_URL}/app/calendar-events/`, { headers: h }),
-                ]);
-                if (wdRes.ok) {
-                    const wdData = await wdRes.json();
-                    const configs: DeptWorkingDayConfig[] = Array.isArray(wdData) ? wdData : wdData?.results || [];
-                    if (configs.length > 0) {
-                        // A day is a working day if ANY department works on it
-                        const allWorkingDays = new Set<string>();
-                        configs.forEach((c) => (c.working_days || []).forEach((d: string) => allWorkingDays.add(d)));
-                        setOffDayNames(new Set(ALL_DAYS.filter((d) => !allWorkingDays.has(d))));
-                    }
-                }
-                if (holRes.ok) {
-                    const holData = await holRes.json();
-                    const events: any[] = Array.isArray(holData) ? holData : holData?.results || [];
-                    setHolidayDates(new Set(events.filter((e) => e.is_holiday).map((e) => e.date as string)));
-                }
-            } catch {
-                // keep defaults
-            }
-        };
-        loadCalendarConfig();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    // Walk back from yesterday skipping off-days and public holidays
-    const lastWorkingDayISO = useMemo(() => {
-        const d = new Date();
-        d.setDate(d.getDate() - 1);
-        for (let i = 0; i < 14; i++) {
-            const dayName = JS_DAY_TO_NAME[d.getDay()];
-            const iso = d.toISOString().split('T')[0];
-            if (!offDayNames.has(dayName) && !holidayDates.has(iso)) return iso;
-            d.setDate(d.getDate() - 1);
-        }
-        // Fallback: yesterday regardless
-        const fb = new Date();
-        fb.setDate(fb.getDate() - 1);
-        return fb.toISOString().split('T')[0];
-    }, [offDayNames, holidayDates]);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Attendance Logs'));
-    }, [dispatch]);
-
-    const headers = (): Record<string, string> => {
-        const token = localStorage.getItem('access_token');
-        const h: Record<string, string> = {};
-        if (token) h.Authorization = `Bearer ${token}`;
-        return h;
-    };
-
-    const fetchMonth = async () => {
-        setLoading(true);
-        try {
-            const mk = monthKey(year, month0);
-            const url = new URL(`${API_BASE_URL}/app/attendance-logs/`);
-            url.searchParams.set('month', mk);
-            url.searchParams.set('page', String(page));
-            url.searchParams.set('page_size', String(pageSize));
-            if (search.trim()) url.searchParams.set('search', search.trim());
-            if (selectedDept && selectedDept !== 'all') url.searchParams.set('department', selectedDept);
-            if (selectedStatus && selectedStatus !== 'all') url.searchParams.set('status', selectedStatus);
-
-            const resp = await fetch(url.toString(), { headers: headers() });
-            const data = await resp.json().catch(() => null);
-            if (!resp.ok) throw new Error(data?.detail || data?.error || 'Failed to load attendance logs');
-
-            const results = data?.results ?? data;
-            const arr: AttendanceRecord[] = Array.isArray(results) ? results : [];
-            setRecords(arr);
-
-            const count = Number(data?.count ?? arr.length);
-            setTotalCount(count);
-            setTotalPages(Math.max(1, data?.total_pages ?? Math.ceil(count / pageSize)));
-
-            if (data?.departments && Array.isArray(data.departments)) {
-                setDepartments(data.departments);
-            }
-        } catch (e: any) {
-            setRecords([]);
-            Swal.fire('Error', e?.message || 'Failed to load attendance logs', 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        const t = setTimeout(() => fetchMonth(), 300);
-        return () => clearTimeout(t);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [year, month0, page, pageSize, search, selectedDept, selectedStatus]);
-
-    const resetPage = () => setPage(1);
-
-    const monthDates = useMemo(() => {
-        const n = daysInMonth(year, month0);
-        return Array.from({ length: n }, (_, i) => {
-            const iso = dateISO(year, month0, i + 1);
-            const dayOfWeek = new Date(year, month0, i + 1).getDay();
-            return { iso, dayName: DAY_NAMES_SHORT[dayOfWeek], dayNum: i + 1 };
-        });
-    }, [year, month0]);
-
-    const statusChip = (status: string, isFuture: boolean) => {
-        const base = 'w-7 h-7 rounded-md text-[10px] font-bold flex items-center justify-center cursor-default select-none transition-all duration-200';
-        const s = (status || '-').toLowerCase();
-        if (s === 'holiday') {
-            return { cls: `${base} bg-brand-accent/15 text-brand-accent dark:text-brand-accent ring-1 ring-brand-accent/30`, label: '★' };
-        }
-        if (isFuture || status === 'Upcoming') {
-            return { cls: `${base} bg-gray-100 dark:bg-gray-800 text-gray-300 dark:text-gray-600 border border-dashed border-gray-200 dark:border-gray-700`, label: '—' };
-        }
-        if (s === 'present') return { cls: `${base} bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/30`, label: 'P' };
-        if (s === 'absent') return { cls: `${base} bg-red-500/15 text-red-600 dark:text-red-400 ring-1 ring-red-500/30`, label: 'A' };
-        if (s === 'leave') return { cls: `${base} bg-brand-500/15 text-brand-600 dark:text-brand-400 ring-1 ring-brand-500/30`, label: 'L' };
-        if (s === 'half day') return { cls: `${base} bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/30`, label: 'H' };
-        return { cls: `${base} bg-gray-200 dark:bg-gray-700 text-gray-500`, label: '-' };
-    };
-
-    const showTip = (e: React.MouseEvent, text: string) => {
-        const rect = (e.target as HTMLElement).getBoundingClientRect();
-        setTooltip({ x: rect.left + rect.width / 2, y: rect.top - 8, text });
-    };
-    const hideTip = () => setTooltip(null);
-
-    const openEditModal = (emp: AttendanceRecord, record: DailyRecord | undefined, isoDate: string) => {
-        setEditingData({ employee: emp, record: record || null, date: isoDate });
-        setEditForm({
-            status: record?.status || 'Present',
-            check_in: record?.check_in || '09:00',
-            check_out: record?.check_out || '18:00',
-            working_hours: record && record.worked_hours ? String(record.worked_hours) : '',
-            remarks: record?.remarks || '',
-        });
-        setModalTab('adjust');
-        setEditModalOpen(true);
-    };
-
-    const handleSaveAttendance = async () => {
-        if (!editingData) return;
-        setSaving(true);
-        try {
-            const resp = await fetch(`${API_BASE_URL}/app/attendance-logs/`, {
-                method: 'POST',
-                headers: {
-                    ...headers(),
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    employee_id: editingData.employee.employee_id,
-                    date: editingData.date,
-                    status: editForm.status,
-                    check_in: editForm.status === 'Present' ? editForm.check_in : null,
-                    check_out: editForm.status === 'Present' ? (editForm.check_out || null) : null,
-                    working_hours: editForm.status === 'Present' && editForm.working_hours !== '' ? Number(editForm.working_hours) : undefined,
-                    remarks: editForm.remarks,
-                }),
-            });
-
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data.error || 'Failed to update attendance');
-
-            setEditModalOpen(false);
-            await fetchMonth();
-            Swal.fire({
-                title: 'Success',
-                text: 'Attendance updated successfully',
-                icon: 'success',
-                timer: 2000,
-                showConfirmButton: false,
-                customClass: { popup: 'sweet-alerts' },
-            });
-        } catch (e: any) {
-            Swal.fire('Error', e.message, 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleResetToTeams = async () => {
-        if (!editingData) return;
-        setSaving(true);
-        try {
-            const resp = await fetch(`${API_BASE_URL}/app/attendance-logs/`, {
-                method: 'POST',
-                headers: { ...headers(), 'Content-Type': 'application/json' },
-                body: JSON.stringify({ employee_id: editingData.employee.employee_id, date: editingData.date, reset: true }),
-            });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data.error || 'Failed to reset');
-            setEditModalOpen(false);
-            await fetchMonth();
-        } catch (e: any) {
-            Swal.fire('Error', e.message, 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const renderDayCell = (r: AttendanceRecord, day: { iso: string; dayName: string; dayNum: number }) => {
-        const isFuture = day.iso > todayISO;
-        const d = r.daily_attendance?.find((x) => x.date === day.iso);
-        const s = d?.status || (isFuture ? 'Upcoming' : '-');
-        const isHolidayCell = (s || '').toLowerCase() === 'holiday';
-        const chip = statusChip(s, isFuture && !isHolidayCell);
-
-        const dateObj = new Date(day.iso + 'T00:00:00');
-        const fullDayName = dateObj.toLocaleDateString('en-US', { weekday: 'long' });
-        const tipParts: string[] = [`${fullDayName}, ${dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`];
-
-        if (isFuture && !isHolidayCell) {
-            tipParts.push('Status: Upcoming');
-        } else {
-            tipParts.push(`Status: ${s}`);
-            if (d?.check_in) tipParts.push(`Check-in: ${d.check_in}`);
-            if (d?.check_out) tipParts.push(`Check-out: ${d.check_out}`);
-            if (typeof d?.worked_hours === 'number' && d.worked_hours > 0) tipParts.push(`Worked: ${d.worked_hours}h`);
-            if (typeof d?.break_time === 'number' && d.break_time) tipParts.push(`Break: ${d.break_time}h`);
-            if (typeof d?.overtime_hours === 'number' && d.overtime_hours) tipParts.push(`OT: ${d.overtime_hours}h`);
-            if (d?.is_late) tipParts.push(`⚠️ Late by ${d.late_by_minutes} min`);
-            if (d?.leave_type) tipParts.push(`Leave: ${d.leave_type}`);
-            if (d?.remarks && d.remarks !== 'No attendance record') tipParts.push(`Note: ${d.remarks}`);
-        }
-
+    const cell = (row: Row, date: string) => {
+        const day = row.daily_attendance?.find((d) => d.date === date);
+        const look = lookOf(day, date);
+        const text = describe(day, date);
         return (
-            <div className={isFuture && !isHolidayCell ? 'opacity-35' : ''}>
-                <div
-                    className={`${chip.cls} mx-auto hover:scale-110 hover:shadow-sm cursor-pointer`}
-                    onMouseEnter={(ev) => showTip(ev, tipParts.join('\n'))}
-                    onMouseLeave={hideTip}
-                    role="button"
-                    tabIndex={0}
-                    onFocus={(ev) => showTip(ev as any, tipParts.join('\n'))}
-                    onBlur={hideTip}
-                    onClick={() => {
-                        const canEdit = day.iso <= todayISO;
-                        if (canEdit) {
-                            openEditModal(r, d, day.iso);
-                        } else {
-                            Swal.fire({
-                                title: 'Restricted',
-                                text: `You can only edit attendance for today or the last working day.`,
-                                icon: 'info',
-                                timer: 2500,
-                                showConfirmButton: false,
-                                customClass: { popup: 'sweet-alerts' },
-                            });
-                        }
-                    }}
-                >
-                    {chip.label}
-                </div>
-                {!isFuture && typeof d?.worked_hours === 'number' && d.worked_hours > 0 && (
-                    <p className="text-[10px] font-semibold text-center text-gray-500 dark:text-gray-400 mt-0.5" title={d.source === 'admin' ? 'Edited by admin' : d.source === 'teams' ? 'From Microsoft Teams' : 'From punches'}>
-                        {d.worked_hours}h{d.source === 'admin' ? ' ✎' : ''}
-                    </p>
-                )}
-            </div>
+            <button
+                type="button"
+                disabled={date > today()}
+                title={text}
+                aria-label={`${row.employee_name}, ${text.replace(/\n/g, ', ')}`}
+                onClick={() => setPicked({ row, day, date })}
+                className={`relative flex h-11 w-full min-w-[36px] flex-col items-center justify-center rounded-lg leading-tight ${look.cls} ${MASTER_FOCUS} enabled:hover:ring-2 enabled:hover:ring-brand/40`}
+            >
+                <span className="text-[13px] font-bold">{look.letter}</span>
+                {!!day?.worked_hours && date <= today() && <span className="text-xs">{Math.round(day.worked_hours * 10) / 10}</span>}
+                {day?.is_late && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-600" aria-hidden="true" />}
+            </button>
         );
     };
-
-    // Percentage color helper
-    const pctColor = (pct: number) => {
-        if (pct >= 90) return 'text-emerald-600 dark:text-emerald-400';
-        if (pct >= 70) return 'text-amber-600 dark:text-amber-400';
-        return 'text-red-600 dark:text-red-400';
-    };
-    const pctBg = (pct: number) => {
-        if (pct >= 90) return 'bg-emerald-500';
-        if (pct >= 70) return 'bg-amber-500';
-        return 'bg-red-500';
-    };
-
-    const isCurrentOrFutureMonth = year > now.getFullYear() || (year === now.getFullYear() && month0 >= now.getMonth());
-
-    const columns: Column<AttendanceRecord>[] = [
-        {
-            key: 'employee_name', title: 'Employee', sticky: true, width: '200px',
-            render: (_v, r) => (
-                <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-brand-500 to-brand-accent flex items-center justify-center text-white text-xs font-bold shrink-0">
-                        {(r.employee_name || '?').charAt(0).toUpperCase()}
-                    </div>
-                    <span className="font-semibold text-sm truncate max-w-[140px]" title={r.employee_name}>{r.employee_name || '-'}</span>
-                </div>
-            ),
-        },
-        { key: 'employee_id', title: 'ID', render: (v) => <span className="text-xs font-mono text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-0.5 rounded">{v || '-'}</span> },
-        { key: 'department', title: 'Department', render: (v) => <span className="text-xs text-gray-500 dark:text-gray-400">{v || '-'}</span> },
-        {
-            key: 'percentage_present', title: 'Attendance', align: 'center',
-            render: (_v, r) => {
-                const pct = typeof r.percentage_present === 'number' ? r.percentage_present : 0;
-                return (
-                    <div className="flex flex-col items-center gap-1">
-                        <span className={`text-sm font-bold ${pctColor(pct)}`}>{pct}%</span>
-                        <div className="w-16 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                            <div className={`h-full rounded-full transition-all duration-700 ${pctBg(pct)}`} style={{ width: `${Math.min(pct, 100)}%` }}></div>
-                        </div>
-                    </div>
-                );
-            },
-        },
-        ...monthDates.map((d): Column<AttendanceRecord> => ({
-            key: `day-${d.iso}`,
-            align: 'center',
-            headerClassName: `!px-1 !py-2 min-w-[36px] ${d.iso > todayISO ? 'opacity-40' : ''}`,
-            className: '!px-0.5 !py-1.5',
-            header: (
-                <div className="flex flex-col items-center leading-none gap-0.5">
-                    <span className={`text-[9px] font-semibold uppercase tracking-wider ${d.iso === todayISO ? 'text-brand-500' : 'text-gray-400'}`}>{d.dayName}</span>
-                    <span className={`text-xs font-bold ${d.iso === todayISO ? 'text-brand-600 dark:text-brand-400' : ''}`}>{pad2(d.dayNum)}</span>
-                    {d.iso === todayISO && <span className="w-1 h-1 rounded-full bg-brand-500 mt-0.5"></span>}
-                </div>
-            ),
-            render: (_v, r) => renderDayCell(r, d),
-        })),
-    ];
+    const share = (r: Row) => <span className={`font-bold ${r.percentage_present >= 90 ? 'text-emerald-700' : r.percentage_present >= 70 ? 'text-amber-700' : 'text-rose-700'}`}>{Math.round(r.percentage_present || 0)}%</span>;
 
     return (
-        <div className="space-y-6">
-            {/* ─── Executive Page Header ─── */}
-            <PageHeader
-                title="Attendance Logs"
-                subtitle={`${MONTH_NAMES[month0]} ${year} — Monthly attendance overview, check-in logs, and workforce punctuality records.`}
-                icon={<IconCalendar />}
-                badge="Time & Attendance"
-                variant="indigo"
-            />
-
-            {tooltip && (
-                <div
-                    ref={tooltipRef}
-                    className="fixed z-50 whitespace-pre-line rounded-lg bg-[#0e1726] text-white text-xs px-4 py-2.5 shadow-xl border border-white/10 max-w-xs"
-                    style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -100%)' }}
-                >
-                    {tooltip.text}
-                    <div className="absolute left-1/2 -translate-x-1/2 top-full w-0 h-0 border-x-4 border-x-transparent border-t-4 border-t-[#0e1726]"></div>
-                </div>
-            )}
-
-            <DataTable
-                columns={columns}
-                data={records}
-                loading={loading}
-                rowKey={(r) => `${r.employee_id}-${r.month}`}
-                compact
-                entityLabel="employees"
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={setPage}
-                onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(v) => { setSearch(v); resetPage(); }}
-                onRefresh={fetchMonth}
-                searchPlaceholder="Search by name or ID..."
-                emptyMessage="No attendance records found"
-                filters={
-                    <>
-                        <select className="form-select w-24 h-10 text-sm rounded-xl" value={month0} onChange={(e) => { setMonth0(Number(e.target.value)); resetPage(); }} title="Month">
-                            {Array.from({ length: 12 }).map((_, i) => (
-                                <option key={i} value={i}>{new Date(2000, i, 1).toLocaleString(undefined, { month: 'short' })}</option>
+        <AdminPage description="One month at a time. Select a day to see the details or correct it.">
+            <section className={`${MASTER_CARD} overflow-hidden`} aria-busy={table.loading}>
+                <div className="flex flex-col gap-4 p-4 sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+                    <div className="flex items-center gap-1">
+                        <IconButton label="Previous month" onClick={() => table.setFilter('month', shift(month, -1))}>
+                            <IconCaretDown className="h-5 w-5 rotate-90" />
+                        </IconButton>
+                        <select aria-label="Month" className="form-select h-11 w-auto min-w-0 flex-1 rounded-xl border-transparent py-0 pl-2 pr-9 text-lg font-extrabold text-slate-900 hover:border-slate-200" value={month} onChange={(e) => table.setFilter('month', e.target.value)}>
+                            {!months.includes(month) && <option value={month}>{monthName(month)}</option>}
+                            {months.map((m) => (
+                                <option key={m} value={m}>
+                                    {monthName(m)}
+                                </option>
                             ))}
                         </select>
-                        <input className="form-input w-24 h-10 text-sm rounded-xl" type="number" title="Year" value={year} min={2000} max={2100} onChange={(e) => { setYear(Number(e.target.value || now.getFullYear())); resetPage(); }} />
-                        <select className="form-select w-44 h-10 text-sm rounded-xl" value={selectedDept} onChange={(e) => { setSelectedDept(e.target.value); resetPage(); }}>
-                            <option value="all">All Departments</option>
-                            {departments.map((d) => <option key={d} value={d}>{d}</option>)}
-                        </select>
-                        <select className="form-select w-36 h-10 text-sm rounded-xl" value={selectedStatus} onChange={(e) => { setSelectedStatus(e.target.value); resetPage(); }}>
-                            <option value="all">All Status</option>
-                            <option value="Present">Present</option>
-                            <option value="Absent">Absent</option>
-                            <option value="Leave">Leave</option>
-                            <option value="Half Day">Half Day</option>
-                        </select>
-                    </>
-                }
-            />
-
-            <div className="flex flex-wrap items-center gap-5 px-1">
-                {[
-                    { label: 'Present', cls: 'bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/30', char: 'P' },
-                    { label: 'Absent', cls: 'bg-red-500/15 text-red-600 ring-1 ring-red-500/30', char: 'A' },
-                    { label: 'Leave', cls: 'bg-brand-500/15 text-brand-600 ring-1 ring-brand-500/30', char: 'L' },
-                    { label: 'Half Day', cls: 'bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30', char: 'H' },
-                    { label: 'Holiday / off day', cls: 'bg-brand-accent/15 text-brand-accent ring-1 ring-brand-accent/30', char: '★' },
-                    ...(isCurrentOrFutureMonth ? [{ label: 'Upcoming', cls: 'bg-gray-100 text-gray-300 border border-dashed border-gray-200', char: '—' }] : []),
-                ].map((item) => (
-                    <div key={item.label} className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-                        <span className={`w-5 h-5 rounded-md text-[9px] font-bold flex items-center justify-center ${item.cls}`}>{item.char}</span>
-                        {item.label}
+                        <IconButton label="Next month" onClick={() => table.setFilter('month', shift(month, 1))}>
+                            <IconCaretDown className="h-5 w-5 -rotate-90" />
+                        </IconButton>
                     </div>
-                ))}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <SearchInput value={table.search} onChange={table.setSearch} placeholder="Name or employee ID" />
+                        <FilterSelect label="Department" allLabel="All departments" value={table.filters.department} onChange={(v) => table.setFilter('department', v)} options={departments.map((d) => ({ value: d, label: d }))} />
+                        <FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={['Present', 'Absent', 'Leave', 'Half Day'].map((s) => ({ value: s, label: s === 'Half Day' ? 'Half day' : s }))} />
+                        {table.hasActiveFilters && (
+                            <Button variant="ghost" onClick={table.reset}>
+                                Clear
+                            </Button>
+                        )}
+                        <IconButton label="Refresh" className="max-sm:hidden" onClick={table.reload}>
+                            <IconRefresh className={table.loading ? 'animate-spin motion-reduce:animate-none' : ''} />
+                        </IconButton>
+                    </div>
+                </div>
+
+                <ul className="flex flex-wrap gap-x-5 gap-y-2 border-t border-slate-100 px-4 py-3 text-[13px] text-slate-600 sm:px-6">
+                    {Object.values(LOOK).map((l) => (
+                        <li key={l.letter} className="flex items-center gap-2">
+                            <span className={`flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${l.cls}`}>{l.letter}</span>
+                            {l.label}
+                        </li>
+                    ))}
+                    <li className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-amber-600" />
+                        Came late
+                    </li>
+                    <li>The number is hours worked</li>
+                </ul>
+
+                {table.error ? (
+                    <EmptyState title="Attendance could not be loaded" description={table.error} action={<Button onClick={table.reload}>Try again</Button>} />
+                ) : !table.rows.length ? (
+                    <EmptyState title={table.loading ? 'Loading attendance…' : 'No employees match'} description={table.loading ? undefined : 'Try another month, or clear the search and filters.'} />
+                ) : (
+                    <div className={table.loading ? 'opacity-50' : ''}>
+                        <div ref={scroller} className="relative hidden overflow-x-auto border-t border-slate-100 md:block">
+                            <table className="w-full border-separate border-spacing-0 text-sm">
+                                <thead>
+                                    <tr>
+                                        <th scope="col" className="sticky left-0 z-10 min-w-[230px] border-r border-slate-100 bg-white px-6 py-2 text-left text-[13px] font-semibold text-slate-600">
+                                            Employee
+                                        </th>
+                                        {dates.map((d) => (
+                                            <th key={d} scope="col" data-today={d === today() ? '' : undefined} className={`px-0.5 py-2 text-center text-xs font-semibold ${d === today() ? 'text-brand' : 'text-slate-500'}`}>
+                                                {weekday(d)}
+                                                <span className={`mx-auto mt-0.5 flex h-6 w-6 items-center justify-center rounded-full text-[13px] font-bold ${d === today() ? 'bg-brand text-white' : 'text-slate-900'}`}>{Number(d.slice(8))}</span>
+                                            </th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {table.rows.map((r) => (
+                                        <tr key={r.employee_id}>
+                                            <th scope="row" className="sticky left-0 z-10 border-r border-t border-slate-100 bg-white px-6 py-2 text-left font-normal">
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <Identity name={r.employee_name} secondary={r.department || r.employee_id} />
+                                                    {share(r)}
+                                                </div>
+                                            </th>
+                                            {dates.map((d) => (
+                                                <td key={d} className="border-t border-slate-100 px-0.5 py-1.5">
+                                                    {cell(r, d)}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        <ul className="space-y-4 border-t border-slate-100 p-4 md:hidden">
+                            {table.rows.map((r) => (
+                                <li key={r.employee_id} className="rounded-2xl border border-slate-200 p-3.5">
+                                    <div className="mb-3 flex items-center justify-between gap-3">
+                                        <Identity name={r.employee_name} secondary={r.department || r.employee_id} />
+                                        {share(r)}
+                                    </div>
+                                    <div className="grid grid-cols-7 gap-1">
+                                        {Array.from({ length: 7 }, (_, i) => (
+                                            <span key={i} className="text-center text-xs font-semibold text-slate-500">
+                                                {weekday(`2024-01-0${i + 1}`)}
+                                            </span>
+                                        ))}
+                                        {/* Weeks start on Monday */}
+                                        {Array.from({ length: (new Date(`${month}-01T00:00:00`).getDay() + 6) % 7 }, (_, i) => (
+                                            <span key={`gap-${i}`} />
+                                        ))}
+                                        {dates.map((d) => (
+                                            <div key={d} className="text-center">
+                                                <span className={`text-xs ${d === today() ? 'font-bold text-brand' : 'text-slate-500'}`}>{Number(d.slice(8))}</span>
+                                                {cell(r, d)}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                <Pagination page={table.page} pageSize={table.pageSize} total={table.total} onPageChange={table.setPage} onPageSizeChange={table.setPageSize} noun="employees" />
+            </section>
+            {picked && <DayDialog key={`${picked.row.employee_id}-${picked.date}`} {...picked} onClose={() => setPicked(null)} onSaved={table.reload} />}
+        </AdminPage>
+    );
+};
+
+const DayDialog = ({ row, day, date, onClose, onSaved }: Picked & { onClose: () => void; onSaved: () => void }) => {
+    const [tab, setTab] = useState<'edit' | 'teams'>('edit');
+    const [form, setForm] = useState({
+        // Leave and half days have to be turned into present or absent on purpose
+        status: ['Present', 'Absent'].includes(day?.status || '') ? day!.status : '',
+        check_in: (day?.check_in || (day?.status === 'Present' ? '' : row.shift_info?.checkin) || '').slice(0, 5),
+        check_out: (day?.check_out || (day?.check_in ? '' : row.shift_info?.checkout) || '').slice(0, 5),
+        hours: day?.worked_hours ? String(day.worked_hours) : '',
+        remarks: day?.remarks && day.remarks !== 'No attendance record' ? day.remarks : '',
+    });
+    const [saving, setSaving] = useState(false);
+    const [teams, setTeams] = useState<Summary | null | 'loading'>('loading');
+    const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+    const look = lookOf(day, date);
+
+    useEffect(() => {
+        if (tab !== 'teams') return;
+        const controller = new AbortController();
+        apiRequest<Summary>('/employee/presence-summary/', { params: { date, employee_code: row.employee_id }, signal: controller.signal })
+            .then(setTeams)
+            .catch((e) => e.name !== 'AbortError' && setTeams(null));
+        return () => controller.abort();
+    }, [tab, date, row.employee_id]);
+
+    const post = async (body: Record<string, unknown>, done: string) => {
+        setSaving(true);
+        try {
+            await apiRequest(ENDPOINT, { method: 'POST', body: { employee_id: row.employee_id, date, ...body } });
+            notifySuccess(done);
+            onSaved();
+            onClose();
+        } catch (e: any) {
+            notifyError(e.message, 'Attendance was not saved');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const save = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!form.status) return notifyError('Choose present or absent first.', 'No status chosen');
+        const present = form.status === 'Present';
+        post({ status: form.status, check_in: present ? form.check_in : null, check_out: present ? form.check_out || null : null, working_hours: present && form.hours !== '' ? Number(form.hours) : undefined, remarks: form.remarks.trim() }, 'Attendance updated');
+    };
+
+    return (
+        <MasterModal open onClose={onClose} title={row.employee_name} description={`${weekday(date)}, ${formatDate(date)}`} icon={<Avatar name={row.employee_name} />}>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-1 sm:px-7">
+                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                    <Badge tone={look.tone}>{look.label}</Badge>
+                    {day?.leave_type && <span>{day.leave_type}</span>}
+                    {day?.is_late && <Badge tone="warning">Late by {day.late_by_minutes} min</Badge>}
+                    {!!day?.overtime_hours && <span>{day.overtime_hours} hours overtime</span>}
+                </div>
+                <Segmented
+                    label="Show"
+                    value={tab}
+                    onChange={setTab}
+                    options={[
+                        { value: 'edit', label: 'Correct' },
+                        { value: 'teams', label: 'Teams activity' },
+                    ]}
+                />
             </div>
-
-            {/* ─── Edit Attendance Modal ─── */}
-            <Modal open={editModalOpen} onClose={() => setEditModalOpen(false)} title="Manual Attendance Adjustment" size="lg">
-                <div className="space-y-5">
-                                                        <div className="flex items-center gap-4 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-xl">
-                                                            <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xl">
-                                                                {editingData?.employee.employee_name.charAt(0).toUpperCase()}
-                                                            </div>
-                                                            <div>
-                                                                <p className="font-bold text-gray-900 dark:text-white-light">{editingData?.employee.employee_name}</p>
-                                                                <p className="text-xs text-white-dark">
-                                                                    ID: {editingData?.employee.employee_id} • Date: {editingData?.date}
-                                                                </p>
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="flex gap-1 border-b border-[#ebedf2] dark:border-[#1b2e4b]">
-                                                            {([['adjust', 'Adjustment'], ['teams', 'Teams breakdown']] as const).map(([k, label]) => (
-                                                                <button
-                                                                    key={k}
-                                                                    type="button"
-                                                                    onClick={() => setModalTab(k)}
-                                                                    className={`px-4 py-2 text-sm font-bold -mb-px border-b-2 ${modalTab === k ? 'border-primary text-primary' : 'border-transparent text-gray-500'}`}
-                                                                >
-                                                                    {label}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-
-                                                        {modalTab === 'teams' && (
-                                                            <div className="space-y-4">
-                                                                {teamsLoading && <p className="text-sm text-white-dark">Loading Teams activity...</p>}
-                                                                {!teamsLoading && !(teams && (teams.statuses?.length || teams.timeline?.length)) && (
-                                                                    <p className="text-sm text-white-dark">No Teams activity recorded for this day.</p>
-                                                                )}
-                                                                {teams && (!!teams.statuses?.length || !!teams.timeline?.length) && (
-                                                                    <>
-                                                                        <div className="grid grid-cols-3 gap-3 text-center">
-                                                                            <div className="rounded-xl bg-gray-100 dark:bg-white/5 py-3">
-                                                                                <p className="text-[10px] uppercase tracking-wide text-gray-500">Working</p>
-                                                                                <p className="text-lg font-black">{teams.working?.label || '0h 00m'}</p>
-                                                                            </div>
-                                                                            <div className="rounded-xl bg-gray-100 dark:bg-white/5 py-3">
-                                                                                <p className="text-[10px] uppercase tracking-wide text-gray-500">Overtime</p>
-                                                                                <p className="text-lg font-black">{teams.overtime?.label || '0h 00m'}</p>
-                                                                            </div>
-                                                                            <div className="rounded-xl bg-gray-100 dark:bg-white/5 py-3">
-                                                                                <p className="text-[10px] uppercase tracking-wide text-gray-500">Punch</p>
-                                                                                <p className="text-sm font-bold mt-1.5">{teams.punch?.in || '--:--'} / {teams.punch?.out || '--:--'}</p>
-                                                                            </div>
-                                                                        </div>
-                                                                        {teams.shift?.assigned && (
-                                                                            <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 text-sm space-y-1.5">
-                                                                                <div className="flex justify-between"><span>{teams.shift.type || 'Shift'}</span><b>{teams.shift.start} – {teams.shift.end}</b></div>
-                                                                                <div className="flex justify-between"><span>Working hours in shift</span><b>{teams.shift.working?.label}</b></div>
-                                                                                <div className="flex justify-between"><span>Outside shift timings</span><b>{teams.shift.outside?.label}</b></div>
-                                                                            </div>
-                                                                        )}
-                                                                        {!!teams.statuses?.length && (
-                                                                            <section>
-                                                                                <h5 className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">Time by status</h5>
-                                                                                <div className="space-y-1.5">
-                                                                                    {teams.statuses.map((r) => (
-                                                                                        <div key={r.status} className="flex items-center justify-between text-sm">
-                                                                                            <span className="flex items-center gap-2"><Dot c={r.status} /> {r.status}</span>
-                                                                                            <b>{r.label}</b>
-                                                                                        </div>
-                                                                                    ))}
-                                                                                </div>
-                                                                            </section>
-                                                                        )}
-                                                                        {!!teams.timeline?.length && (
-                                                                            <section>
-                                                                                <h5 className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">Status timeline</h5>
-                                                                                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                                                                                    {teams.timeline.map((t, i) => (
-                                                                                        <div key={i} className="flex items-center justify-between text-sm">
-                                                                                            <span className="flex items-center gap-2"><Dot c={t.status} /> {t.status}</span>
-                                                                                            <span className="text-gray-600 dark:text-gray-300">{t.start} – {t.end} <span className="text-gray-400">({t.label})</span></span>
-                                                                                        </div>
-                                                                                    ))}
-                                                                                </div>
-                                                                            </section>
-                                                                        )}
-                                                                        {!!teams.sessions?.length && (
-                                                                            <section>
-                                                                                <h5 className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">Working sessions</h5>
-                                                                                <div className="flex flex-wrap gap-2">
-                                                                                    {teams.sessions.map((x, i) => (
-                                                                                        <span key={i} className="text-xs px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-white/5">{x.start} – {x.end}</span>
-                                                                                    ))}
-                                                                                </div>
-                                                                            </section>
-                                                                        )}
-                                                                    </>
-                                                                )}
-                                                            </div>
-                                                        )}
-
-                                                        <div className={`space-y-4 ${modalTab !== 'adjust' ? 'hidden' : ''}`}>
-                                                            <div>
-                                                                <label className="text-sm font-bold mb-2 block text-gray-700 dark:text-gray-300 uppercase tracking-wider">Attendance Status</label>
-                                                                <div className="grid grid-cols-2 gap-3">
-                                                                    {['Present', 'Absent'].map((s) => (
-                                                                        <button
-                                                                            key={s}
-                                                                            type="button"
-                                                                            className={`py-2.5 rounded-xl border-2 font-bold transition-all duration-200 ${
-                                                                                editForm.status === s
-                                                                                    ? 'border-primary bg-primary text-white shadow-lg'
-                                                                                    : 'border-gray-200 dark:border-gray-700 hover:border-primary/50 text-gray-500'
-                                                                            }`}
-                                                                            onClick={() => setEditForm({ ...editForm, status: s })}
-                                                                        >
-                                                                            {s}
-                                                                        </button>
-                                                                    ))}
-                                                                </div>
-                                                            </div>
-
-                                                            {editForm.status === 'Present' && (
-                                                                <div className="space-y-4">
-                                                                    <div className="grid grid-cols-2 gap-4">
-                                                                        <div>
-                                                                            <label className="text-sm font-bold mb-2 block text-gray-700 dark:text-gray-300">Login Time</label>
-                                                                            <input
-                                                                                type="time"
-                                                                                className="form-input"
-                                                                                value={editForm.check_in}
-                                                                                onChange={(e) => setEditForm({ ...editForm, check_in: e.target.value })}
-                                                                            />
-                                                                        </div>
-                                                                        <div>
-                                                                            <label className="text-sm font-bold mb-2 block text-gray-700 dark:text-gray-300">Logout Time</label>
-                                                                            <input
-                                                                                type="time"
-                                                                                className="form-input"
-                                                                                value={editForm.check_out}
-                                                                                onChange={(e) => setEditForm({ ...editForm, check_out: e.target.value })}
-                                                                            />
-                                                                        </div>
-                                                                    </div>
-                                                                    <div>
-                                                                        <label className="text-sm font-bold mb-2 block text-gray-700 dark:text-gray-300">Working Hours (hrs)</label>
-                                                                        <input
-                                                                            type="number"
-                                                                            min="0"
-                                                                            max="24"
-                                                                            step="0.25"
-                                                                            className="form-input"
-                                                                            placeholder="e.g. 7.5"
-                                                                            value={editForm.working_hours}
-                                                                            onChange={(e) => setEditForm({ ...editForm, working_hours: e.target.value })}
-                                                                        />
-                                                                        <p className="text-[11px] text-white-dark mt-1">
-                                                                            {editingData?.record?.source === 'admin'
-                                                                                ? 'Edited by admin — overrides Teams data for this day.'
-                                                                                : editingData?.record?.source === 'teams'
-                                                                                ? 'Currently from Microsoft Teams status. Saving will override it for this day.'
-                                                                                : 'Leave blank to use login/logout difference.'}
-                                                                        </p>
-                                                                    </div>
-                                                                    <div className="text-[11px] text-white-dark bg-gray-50 dark:bg-gray-800/50 p-2 rounded-lg border border-dashed border-gray-200 dark:border-gray-700">
-                                                                        Standard Shift: <span className="font-bold">{editingData?.employee?.shift_info?.checkin} - {editingData?.employee?.shift_info?.checkout}</span>
-                                                                    </div>
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                            <div className={modalTab !== 'adjust' ? 'hidden' : ''}>
-                                                                <label className="text-sm font-bold mb-2 block text-gray-700 dark:text-gray-300">Administrative Remarks</label>
-                                                                <textarea
-                                                                    className="form-textarea min-h-[100px]"
-                                                                    placeholder="Reason for manual adjustment..."
-                                                                    value={editForm.remarks}
-                                                                    onChange={(e) => setEditForm({ ...editForm, remarks: e.target.value })}
-                                                                ></textarea>
-                                                            </div>
-                                                        </div>
-                                                    <div className={`flex items-center justify-end p-5 border-t border-[#ebedf2] dark:border-[#1b2e4b] gap-3 ${modalTab !== 'adjust' ? 'hidden' : ''}`}>
-                                                        {editingData?.record?.source === 'admin' && (
-                                                            <Button variant="outline-danger" type="button" onClick={handleResetToTeams} disabled={saving}>
-                                                                Reset to Teams
-                                                            </Button>
-                                                        )}
-                                                        <Button variant="outline-danger" type="button"  onClick={() => setEditModalOpen(false)}>
-                                                            Cancel
-                                                        </Button>
-                                                        <Button type="button"  onClick={handleSaveAttendance} disabled={saving}>
-                                                            {saving ? 'Updating...' : 'Update Attendance'}
-                                                        </Button>
-                                                    </div>
-            </Modal>
-        </div>
+            {tab === 'teams' ? (
+                teams && teams !== 'loading' && (teams.statuses?.length || teams.timeline?.length || teams.sessions?.length) ? (
+                    <PresenceDetailsBody s={teams} />
+                ) : (
+                    <p className="px-6 py-16 text-center text-sm text-slate-500">{teams === 'loading' ? 'Loading Teams activity…' : 'Teams recorded no activity on this day.'}</p>
+                )
+            ) : (
+                <form onSubmit={save} className="master-form">
+                    <ModalBody>
+                        <div className="space-y-5">
+                            <div className="grid grid-cols-2 gap-3" role="group" aria-label="Status">
+                                {['Present', 'Absent'].map((s) => (
+                                    <button key={s} type="button" aria-pressed={form.status === s} onClick={() => set({ status: s })} className={`min-h-[48px] rounded-xl border text-sm font-bold transition-colors ${MASTER_FOCUS} ${form.status === s ? 'border-brand bg-brand/10 text-brand' : 'border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                                        {s}
+                                    </button>
+                                ))}
+                            </div>
+                            {form.status === 'Present' && (
+                                <FormGrid>
+                                    <FormField label="Checked in" htmlFor="in" required>
+                                        <input id="in" type="time" className="form-input" required value={form.check_in} onChange={(e) => set({ check_in: e.target.value })} />
+                                    </FormField>
+                                    <FormField label="Checked out" htmlFor="out" hint={form.check_out && form.check_out < form.check_in ? 'This is the next morning.' : date === today() ? 'Leave empty if they are still working.' : undefined}>
+                                        <input id="out" type="time" className="form-input" value={form.check_out} onChange={(e) => set({ check_out: e.target.value })} />
+                                    </FormField>
+                                    <FormField label="Hours worked" htmlFor="hours" wide hint="Leave empty to count from check in to check out.">
+                                        <input id="hours" type="number" className="form-input" min={0} max={24} step="any" value={form.hours} onChange={(e) => set({ hours: e.target.value })} />
+                                    </FormField>
+                                </FormGrid>
+                            )}
+                            <FormField label="Reason for the change" htmlFor="remarks">
+                                <textarea id="remarks" className="form-textarea min-h-[80px]" value={form.remarks} onChange={(e) => set({ remarks: e.target.value })} />
+                            </FormField>
+                            <p className="text-[13px] text-slate-600">
+                                {day?.source === 'admin' ? 'This day was corrected by an admin. Teams no longer changes it.' : day?.source === 'teams' ? 'These times come from Teams. Your correction replaces them for this day.' : ''}
+                                {row.shift_info?.checkin && ` Their shift is ${row.shift_info.checkin.slice(0, 5)} to ${(row.shift_info.checkout || '').slice(0, 5)}.`}
+                            </p>
+                        </div>
+                    </ModalBody>
+                    <ModalFooter
+                        start={
+                            day?.source === 'admin' ? (
+                                <Button variant="outline" disabled={saving} onClick={() => post({ reset: true }, 'Teams times restored')}>
+                                    Use Teams times
+                                </Button>
+                            ) : undefined
+                        }
+                    >
+                        <Button variant="secondary" onClick={onClose}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" loading={saving}>
+                            Save changes
+                        </Button>
+                    </ModalFooter>
+                </form>
+            )}
+        </MasterModal>
     );
 };
 

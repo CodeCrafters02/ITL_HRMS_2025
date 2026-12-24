@@ -1,6 +1,8 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from .views import *
+from .performance_views import *
+from .lms_views import *
 from .all_notifications import AllNotificationsAPIView, NotificationSSEView
 from .registration_views import RegistrationRequestViewSet
 

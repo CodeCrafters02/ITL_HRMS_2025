@@ -1,3 +1,4 @@
+import { Navigate } from 'react-router-dom';
 import { lazy } from 'react';
 const Index = lazy(() => import('../pages/Index'));
 const Analytics = lazy(() => import('../pages/Analytics'));
@@ -78,13 +79,6 @@ const MicrosoftCallback = lazy(() => import('../pages/Authentication/MicrosoftCa
 const TeamsLaunch = lazy(() => import('../pages/Teams/TeamsLaunch'));
 const TeamsConfig = lazy(() => import('../pages/Teams/TeamsConfig'));
 const TeamsLegal = lazy(() => import('../pages/Teams/TeamsLegal'));
-const RegisterBoxed = lazy(() => import('../pages/Authentication/RegisterBoxed'));
-const UnlockBoxed = lazy(() => import('../pages/Authentication/UnlockBox'));
-const RecoverIdBoxed = lazy(() => import('../pages/Authentication/RecoverIdBox'));
-const LoginCover = lazy(() => import('../pages/Authentication/LoginCover'));
-const RegisterCover = lazy(() => import('../pages/Authentication/RegisterCover'));
-const RecoverIdCover = lazy(() => import('../pages/Authentication/RecoverIdCover'));
-const UnlockCover = lazy(() => import('../pages/Authentication/UnlockCover'));
 const About = lazy(() => import('../pages/About'));
 const Terms = lazy(() => import('../pages/Terms'));
 const Error = lazy(() => import('../components/Error'));
@@ -120,24 +114,20 @@ const HRAppraisalDirect = lazy(() => import('../pages/Admin/Performance/HRApprai
 const KRAsAssign = lazy(() => import('../pages/Admin/Performance/KRAsAssign'));
 const AdminKRAReview = lazy(() => import('../pages/Admin/Performance/KRAReview'));
 const TrackFeedback = lazy(() => import('../pages/Admin/Performance/TrackFeedback'));
-const ManagerSummaries = lazy(() => import('../pages/Admin/Performance/ManagerSummaries'));
 const BulkMap = lazy(() => import('../pages/Admin/Performance/BulkMap'));
 const AppraisalCycles = lazy(() => import('../pages/Admin/Performance/AppraisalCycles'));
 const ReviewExtensions = lazy(() => import('../pages/Admin/Performance/ReviewExtensions'));
 const MultiRaterSelection = lazy(() => import('../pages/Admin/Performance/MultiRaterSelection'));
-const ImportGoals = lazy(() => import('../pages/Admin/Performance/ImportGoals'));
 const KRARegistry = lazy(() => import('../pages/Admin/Performance/KRARegistry'));
-const CompetencyMapping = lazy(() => import('../pages/Admin/Performance/CompetencyMapping'));
-const ImportModule = lazy(() => import('../pages/Admin/Performance/ImportModule'));
 const ExportModule = lazy(() => import('../pages/Admin/Performance/ExportModule'));
 const MultiRaterLog = lazy(() => import('../pages/Admin/Performance/MultiRaterLog'));
 const AdminDashboard = lazy(() => import('../pages/Admin/Dashboard'));
-const AdminComingSoon = lazy(() => import('../pages/Admin/ComingSoon'));
-const LMSComingSoon = lazy(() => import('../pages/Admin/ComingSoon'));
 const AdminDepartment = lazy(() => import('../pages/Admin/Department'));
 const AdminLevel = lazy(() => import('../pages/Admin/Level'));
 const AdminDesignation = lazy(() => import('../pages/Admin/Designation'));
 const AdminEmployeeRegister = lazy(() => import('../pages/Admin/EmployeeRegister'));
+const AdminEmployeeEdit = lazy(() => import('../pages/Admin/EmployeeEdit'));
+const AdminEmployeeProfile = lazy(() => import('../pages/Admin/EmployeeProfile'));
 const MicrosoftEntraDirectory = lazy(() => import('../pages/Admin/MicrosoftEntraDirectory'));
 const AdminAssignShifts = lazy(() => import('../pages/Admin/AssignShifts'));
 const AdminRecruitment = lazy(() => import('../pages/Admin/Recruitment'));
@@ -153,12 +143,11 @@ const AdminCertifications = lazy(() => import('../pages/Admin/Learning/Certifica
 const AdminTrainingRequest = lazy(() => import('../pages/Admin/Learning/TrainingRequest'));
 const AssessmentManager = lazy(() => import('../pages/Admin/Learning/AssessmentManager'));
 const EmployeeLearningDashboard = lazy(() => import('../pages/Employee/Learning/Dashboard'));
+const EmployeeCertificates = lazy(() => import('../pages/Employee/Learning/EmployeeCertificates'));
 const EmployeeMyLearning = lazy(() => import('../pages/Employee/Learning/MyLearning'));
 const EmployeeCourseCatalog = lazy(() => import('../pages/Employee/Learning/EmployeeCourseCatalog'));
 const CourseSyllabusPlayer = lazy(() => import('../pages/Employee/Learning/CourseSyllabusPlayer'));
-const EmployeeTrainingCalendar = lazy(() => import('../pages/Employee/Learning/EmployeeTrainingCalendar'));
 const EmployeeTrainingRequests = lazy(() => import('../pages/Employee/Learning/EmployeeTrainingRequests'));
-const EmployeeCourseWishlist = lazy(() => import('../pages/Employee/Learning/EmployeeCourseWishlist'));
 const EmployeeCourseReviews = lazy(() => import('../pages/Employee/Learning/EmployeeCourseReviews'));
 const AdminChat = lazy(() => import('../pages/Admin/Chat'));
 const AdminLeaveApproval = lazy(() => import('../pages/Admin/LeaveApproval'));
@@ -184,7 +173,7 @@ const WFHManagement = lazy(() => import('../pages/Admin/WFHManagement'));
 const AdminReportees = lazy(() => import('../pages/Admin/Reportees'));
 const AdminGeofencing = lazy(() => import('../pages/Admin/Geofencing'));
 const AdminAssignTask = lazy(() => import('../pages/Admin/AssignTask'));
-const AdminSystemSettings = lazy(() => import('../pages/Admin/SystemSettings'));
+const MasterSystemSettings = lazy(() => import('../pages/Master/SystemSettings'));
 const TeamsChatRedirect = lazy(() => import('../pages/Common/TeamsChatRedirect'));
 const AdminBranding = lazy(() => import('../pages/Admin/Branding'));
 const AdminPayrollIntegration = lazy(() => import('../pages/Admin/PayrollIntegration'));
@@ -195,8 +184,6 @@ const PerformanceDashboard = lazy(() => import('../pages/Employee/Performance/Pe
 const KRAs = lazy(() => import('../pages/Employee/Performance/KRAs'));
 const SelfMapKRAs = lazy(() => import('../pages/Employee/Performance/SelfMapKRAs'));
 const EmpKRAReview = lazy(() => import('../pages/Employee/Performance/KRAReview'));
-const Competencies = lazy(() => import('../pages/Employee/Performance/Competencies'));
-const SkillsInventory = lazy(() => import('../pages/Employee/Performance/SkillsInventory'));
 const SkillUpgrades = lazy(() => import('../pages/Employee/Performance/SkillUpgrades'));
 const FeedbackReceived = lazy(() => import('../pages/Employee/Performance/FeedbackReceived'));
 const FeedbackProvided = lazy(() => import('../pages/Employee/Performance/FeedbackProvided'));
@@ -591,37 +578,37 @@ const routes = [
     { path: '/teams/terms', element: <TeamsLegal kind="terms" />, layout: 'blank' },
     {
         path: '/auth/boxed-signup',
-        element: <RegisterBoxed />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/boxed-lockscreen',
-        element: <UnlockBoxed />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/boxed-password-reset',
-        element: <RecoverIdBoxed />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/cover-login',
-        element: <LoginCover />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/cover-register',
-        element: <RegisterCover />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/cover-lockscreen',
-        element: <UnlockCover />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     {
         path: '/auth/cover-password-reset',
-        element: <RecoverIdCover />,
+        element: <Navigate to="/" replace />,
         layout: 'blank',
     },
     //forms page
@@ -735,7 +722,7 @@ const routes = [
     },
     {
         path: '/admin/performance/hr-appraisal-direct',
-        element: <HRAppraisalDirect />,
+        element: <Navigate to="/admin/performance/appraisal" replace />,
     },
     {
         path: '/admin/performance/appraisal',
@@ -755,7 +742,7 @@ const routes = [
     },
     {
         path: '/admin/performance/manager-summaries',
-        element: <ManagerSummaries />,
+        element: <Navigate to="/admin/performance/search-profile" replace />,
     },
     {
         path: '/admin/performance/bulk-map',
@@ -775,7 +762,7 @@ const routes = [
     },
     {
         path: '/admin/performance/import-goals',
-        element: <ImportGoals />,
+        element: <Navigate to="/admin/performance/bulk-map" replace />,
     },
     {
         path: '/admin/performance/kra-registry',
@@ -783,7 +770,7 @@ const routes = [
     },
     {
         path: '/admin/performance/competency-mapping',
-        element: <CompetencyMapping />,
+        element: <Navigate to="/admin/performance/kra-registry" replace />,
     },
     {
         path: '/admin/performance/export-module',
@@ -795,7 +782,7 @@ const routes = [
     },
     {
         path: '/admin/learning',
-        element: <AdminComingSoon />,
+        element: <Navigate to="/admin/learning-management" replace />,
     },
     {
         path: '/admin/learning-management',
@@ -843,7 +830,7 @@ const routes = [
     },
     {
         path: '/employee/learning-management/certifications',
-        element: <EmployeeMyLearning />,
+        element: <EmployeeCertificates />,
     },
     {
         path: '/employee/learning-management/training-requests',
@@ -868,6 +855,18 @@ const routes = [
     {
         path: '/admin/employee-register',
         element: <AdminEmployeeRegister />,
+    },
+    {
+        path: '/admin/employee-register/new',
+        element: <AdminEmployeeEdit />,
+    },
+    {
+        path: '/admin/employee-register/:id',
+        element: <AdminEmployeeProfile />,
+    },
+    {
+        path: '/admin/employee-register/:id/edit',
+        element: <AdminEmployeeEdit />,
     },
     {
         path: '/admin/entra-directory',
@@ -998,8 +997,8 @@ const routes = [
         element: <AdminGeofencing />,
     },
     {
-        path: '/admin/system-settings',
-        element: <AdminSystemSettings />,
+        path: '/master/system-settings',
+        element: <MasterSystemSettings />,
     },
     {
         path: '/admin/branding',
@@ -1031,11 +1030,11 @@ const routes = [
     },
     {
         path: '/employee/performance/competencies',
-        element: <Competencies />,
+        element: <Navigate to="/employee/performance/skill-upgrades" replace />,
     },
     {
         path: '/employee/performance/skills-inventory',
-        element: <SkillsInventory />,
+        element: <Navigate to="/employee/performance/skill-upgrades" replace />,
     },
     {
         path: '/employee/performance/skill-upgrades',
@@ -1059,7 +1058,7 @@ const routes = [
     },
     {
         path: '/employee/performance/self appraisal',
-        element: <SelfAppraisal />,
+        element: <Navigate to="/employee/performance/self-appraisal" replace />,
     },
     {
         path: '/employee/performance/peer-appraisal',

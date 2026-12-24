@@ -1,230 +1,69 @@
-import { useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import Flatpickr from 'react-flatpickr';
-import 'flatpickr/dist/flatpickr.css';
-import { formatLeaveRequestDate } from '../../utils/formatLeaveRequestDate';
-
-import PageHeader from '../../components/Common/PageHeader';
 import IconClock from '../../components/Icon/IconClock';
-import StatCard, { StatGrid } from '../../components/Common/StatCard';
-import IconBarChart from '../../components/Icon/IconBarChart';
-import IconChecks from '../../components/Icon/IconChecks';
-import IconXCircle from '../../components/Icon/IconXCircle';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+import { AdminPage, Badge, Column, DateRangeFilter, FilterSelect, Identity, ServerTable, Tone, usePage, useServerTable } from '../../components/Master';
+import { leavePeriod } from './LeaveApproval';
 
-type LeaveRecord = {
-    id: number;
-    employee_name: string;
-    manager_name: string;
-    leave_type: string;
-    from_date: string;
-    to_date: string;
-    reason: string;
-    status: string;
-};
+type Leave = { id: number; employee_name: string; manager_name: string; leave_type: string; from_date: string; to_date: string; reason: string; status: string };
+const TONE: Record<string, Tone> = { approved: 'success', rejected: 'danger', pending: 'warning' };
 
 const LeaveHistory = () => {
-    const dispatch = useDispatch();
-    const [items, setItems] = useState<LeaveRecord[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('history'); // history = approved + rejected
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [approvedCount, setApprovedCount] = useState<number | string>(0);
-    const [rejectedCount, setRejectedCount] = useState<number | string>(0);
-    const [dateRange, setDateRange] = useState<any>(['', '']);
+    usePage('Leave history');
+    const table = useServerTable<Leave>({ endpoint: '/app/leave-history/', filters: { status: 'history', from_date: '', to_date: '' } });
+    const { status } = table.filters;
+    const pick = (value: string) => () => table.setFilter('status', status === value ? 'history' : value);
 
-    useEffect(() => {
-        dispatch(setPageTitle('Leave History'));
-    }, [dispatch]);
-
-    const headers = (): Record<string, string> => {
-        const token = localStorage.getItem('access_token');
-        return token ? { Authorization: `Bearer ${token}` } : {};
-    };
-
-    const fetchHistory = async () => {
-        setLoading(true);
-        try {
-            const url = new URL(`${API_BASE_URL}/app/leave-history/`);
-            url.searchParams.set('page', String(page));
-            url.searchParams.set('page_size', String(pageSize));
-            url.searchParams.set('status', statusFilter);
-            if (search.trim()) url.searchParams.set('search', search.trim());
-            if (dateRange[0]) url.searchParams.set('from_date', dateRange[0].toISOString().split('T')[0]);
-            if (dateRange[1]) url.searchParams.set('to_date', dateRange[1].toISOString().split('T')[0]);
-
-            const resp = await fetch(url.toString(), { headers: headers() });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data?.detail || 'Failed to fetch leave history');
-
-            setItems(data.results || []);
-            setTotalCount(data.count || 0);
-            setApprovedCount(data.approved_count ?? '...');
-            setRejectedCount(data.rejected_count ?? '...');
-        } catch (e: any) {
-            Swal.fire('Error', e.message, 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        const timeout = setTimeout(() => fetchHistory(), 300);
-        return () => clearTimeout(timeout);
-    }, [search, statusFilter, page, pageSize, dateRange]);
-
-    const getStatusBadge = (status: string) => {
-        switch (status.toLowerCase()) {
-            case 'approved':
-                return <span className="badge bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border-none px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">Approved</span>;
-            case 'rejected':
-                return <span className="badge bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-none px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">Rejected</span>;
-            case 'pending':
-                return <span className="badge bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400 border-none px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">Pending</span>;
-            default:
-                return <span className="badge bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 border-none px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">{status}</span>;
-        }
-    };
-
-    const columns: Column<LeaveRecord>[] = [
-        {
-            key: 'employee_name',
-            title: 'Employee Info',
-            sortable: true,
-            render: (_val, r) => (
-                <div>
-                    <div className="font-bold text-gray-800 dark:text-white-light">{r.employee_name}</div>
-                    <div className="text-xs text-gray-400">Manager: {r.manager_name}</div>
-                </div>
-            ),
-        },
-        {
-            key: 'leave_type',
-            title: 'Leave Details',
-            sortable: true,
-            render: (val) => <span className="text-sm font-bold text-primary">{val}</span>,
-        },
-        {
-            key: 'timeline',
-            title: 'Timeline',
-            render: (_val, r) => (
-                <div className="text-xs font-semibold text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700/60 px-2.5 py-1 rounded-md inline-block">
-                    {formatLeaveRequestDate(r.from_date)} — {formatLeaveRequestDate(r.to_date)}
-                </div>
-            ),
-        },
+    const columns: Column<Leave>[] = [
+        { key: 'employee', header: 'Employee', sortKey: 'employee_name', render: (r) => <Identity name={r.employee_name} secondary={r.manager_name ? `Reports to ${r.manager_name}` : undefined} /> },
+        { key: 'type', header: 'Leave', sortKey: 'leave_type', render: (r) => r.leave_type },
+        { key: 'dates', header: 'Dates', sortKey: 'from_date', render: (r) => <span className="font-semibold text-slate-900">{leavePeriod(r)}</span> },
         {
             key: 'status',
-            title: 'Status',
-            align: 'center',
-            render: (val) => getStatusBadge(val),
-        },
-        {
-            key: 'reason',
-            title: 'Reason',
-            render: (val) => (
-                <p className="text-xs text-gray-500 max-w-[220px] truncate italic" title={val}>
-                    "{val}"
-                </p>
+            header: 'Status',
+            sortKey: 'status',
+            render: (r) => (
+                <Badge tone={TONE[r.status?.toLowerCase()]} dot>
+                    {r.status.charAt(0).toUpperCase() + r.status.slice(1).toLowerCase()}
+                </Badge>
             ),
         },
+        { key: 'reason', header: 'Reason', render: (r) => <span className="line-clamp-2 max-w-xs" title={r.reason}>{r.reason || 'Not given'}</span> },
     ];
 
     return (
-        <div className="space-y-6">
-            {/* Premium Header Banner */}
-            <PageHeader
-                icon={<IconClock />}
-                title="Leave History Archives"
-                subtitle="View and audit all processed leave applications across the company."
-            />
-
-            {/* Quick Stats Placeholder */}
-            <StatGrid cols={3}>
-                <StatCard label="Total Logs" value={totalCount} loading={loading} tone="primary" icon={<IconBarChart />} />
-                <StatCard label="Approved" value={approvedCount} loading={loading} tone="success" icon={<IconChecks />} />
-                <StatCard label="Rejected" value={rejectedCount} loading={loading} tone="danger" icon={<IconXCircle />} />
-            </StatGrid>
-
-            {/* Reusable Data Table */}
-            <DataTable
+        <AdminPage
+            description="Every leave request that has been decided."
+            stats={[
+                { label: 'Approved', value: table.meta.approved_count ?? 0, tone: 'success', onClick: pick('Approved'), active: status === 'Approved' },
+                { label: 'Rejected', value: table.meta.rejected_count ?? 0, tone: 'danger', onClick: pick('Rejected'), active: status === 'Rejected' },
+            ]}
+        >
+            <ServerTable
+                table={table}
                 columns={columns}
-                data={items}
-                totalCount={totalCount}
-                page={page}
-                pageSize={pageSize}
-                loading={loading}
-                searchValue={search}
-                searchPlaceholder="Search employee history..."
-                onSearchChange={(val) => {
-                    setSearch(val);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onPageChange={(p) => {
-                    setPage(p);
-                    setLoading(true);
-                }}
-                onPageSizeChange={(sz) => {
-                    setPageSize(sz);
-                    setLoading(true);
-                    setPage(1);
-                }}
-                onRefresh={fetchHistory}
+                rowKey={(r) => r.id}
+                noun="requests"
+                title="Leave history"
+                searchPlaceholder="Employee or leave type"
                 filters={
-                    <div className="flex flex-wrap items-center gap-3">
-                        <select 
-                            className="form-select h-10 py-1.5 px-3 text-sm rounded-xl font-medium w-auto"
-                            value={statusFilter}
-                            onChange={(e) => {
-                                setStatusFilter(e.target.value);
-                                setLoading(true);
-                                setPage(1);
-                            }}
-                        >
-                            <option value="history">Approved & Rejected</option>
-                            <option value="Approved">Approved Only</option>
-                            <option value="Rejected">Rejected Only</option>
-                            <option value="all">All Statuses</option>
-                        </select>
-                        <div className="w-56">
-                            <Flatpickr
-                                options={{ mode: 'range', dateFormat: 'Y-m-d' }}
-                                className="form-input h-10 py-1.5 px-3 text-sm rounded-xl font-medium w-full"
-                                placeholder="Filter by Date Range"
-                                value={dateRange[0] ? dateRange : ''}
-                                onChange={(date) => {
-                                    setDateRange(date);
-                                    setLoading(true);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        {(dateRange[0] || statusFilter !== 'history') && (
-                            <button
-                                type="button"
-                                className="text-xs font-semibold text-danger hover:underline px-2"
-                                onClick={() => {
-                                    setDateRange(['', '']);
-                                    setStatusFilter('history');
-                                    setLoading(true);
-                                    setPage(1);
-                                }}
-                            >
-                                Reset Filters
-                            </button>
-                        )}
-                    </div>
+                    <>
+                        <FilterSelect
+                            label="Status"
+                            allLabel="Approved and rejected"
+                            value={status === 'history' ? '' : status}
+                            onChange={(v) => table.setFilter('status', v || 'history')}
+                            options={[
+                                { value: 'Approved', label: 'Approved' },
+                                { value: 'Rejected', label: 'Rejected' },
+                                { value: 'all', label: 'Including waiting' },
+                            ]}
+                        />
+                        <DateRangeFilter from={table.filters.from_date} to={table.filters.to_date} onChange={table.setFilter} />
+                    </>
                 }
-                emptyMessage="No leave records found in history."
+                emptyIcon={<IconClock />}
+                emptyTitle="No leave has been decided yet"
+                emptyDescription="Approved and rejected requests are kept here."
             />
-        </div>
+        </AdminPage>
     );
 };
 

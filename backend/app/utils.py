@@ -61,6 +61,21 @@ def number_to_words(n):
     return (result + ' Only').strip()
 
 
+DOCUMENTS = ('pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx')
+
+
+def check_upload(file, allowed=DOCUMENTS, mb=10):
+    """Refuse files that are too large or of a type nobody should send, such as web pages and programs."""
+    from rest_framework.exceptions import ValidationError
+    if not file:
+        return file
+    if (file.name or '').rsplit('.', 1)[-1].lower() not in allowed:
+        raise ValidationError(f"Choose a {', '.join(a.upper() for a in allowed if a != 'jpeg')} file.")
+    if file.size > mb * 1024 * 1024:
+        raise ValidationError(f"The file is larger than {mb} MB. Choose a smaller one.")
+    return file
+
+
 def leave_units_in(lv, start, end):
     """Leave days of an EmpLeave that fall within [start, end] (half day = 0.5)."""
     if not lv.from_date or not lv.to_date:
@@ -176,6 +191,18 @@ def is_rule_off_day(cfg, d):
         if not weeks or nth in weeks or (-1 in weeks and is_last):
             return True
     return False
+
+
+def person_search(text, *fields, prefix=''):
+    """Every word has to match something, so a full name is found as well as a part of it."""
+    from django.db.models import Q
+    found = Q()
+    for word in text.split():
+        one = Q()
+        for f in ('first_name', 'last_name', 'employee_id', *fields):
+            one |= Q(**{f'{prefix}{f}__icontains': word})
+        found &= one
+    return found
 
 
 def compute_attendance_metrics(employee, start_date, end_date):

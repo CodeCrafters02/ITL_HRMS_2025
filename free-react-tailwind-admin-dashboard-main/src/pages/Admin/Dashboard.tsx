@@ -1,457 +1,311 @@
-import { useEffect, useState } from 'react';
-import OutlookInboxWidget from '../../components/Outlook/OutlookInboxWidget';
-import CompanyMicrosoftCalendar from '../../components/Calendar/CompanyMicrosoftCalendar';
-import IconMicrosoft from '../../components/Icon/IconMicrosoft';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch } from 'react-redux';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import { Link, useNavigate } from 'react-router-dom';
-import IconUsersGroup from '../../components/Icon/IconUsersGroup';
-import IconServer from '../../components/Icon/IconServer';
-import IconUser from '../../components/Icon/IconUser';
-import IconUserPlus from '../../components/Icon/IconUserPlus';
-import IconMenuCalendar from '../../components/Icon/Menu/IconMenuCalendar';
-import IconMenuUsers from '../../components/Icon/Menu/IconMenuUsers';
-import IconMenuContacts from '../../components/Icon/Menu/IconMenuContacts';
-import IconTrendingUp from '../../components/Icon/IconTrendingUp';
-import IconClock from '../../components/Icon/IconClock';
-import IconCalendar from '../../components/Icon/IconCalendar';
-import IconBell from '../../components/Icon/IconBell';
-import IconLogout from '../../components/Icon/IconLogout';
-import IconSettings from '../../components/Icon/IconSettings';
-import IconBarChart from '../../components/Icon/IconBarChart';
-import IconSun from '../../components/Icon/IconSun';
-import IconMoon from '../../components/Icon/IconMoon';
-import IconListCheck from '../../components/Icon/IconListCheck';
+import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
+import { setPageTitle } from '../../store/themeConfigSlice';
+import { localISO } from '../../utils/dates';
+import { Greeting } from '../../components/Common/Greeting';
+import { apiRequest, Avatar, Button, EmptyState, masterButton, MASTER_CARD, MASTER_FOCUS, SectionCard } from '../../components/Master';
+import CompanyMicrosoftCalendar from '../../components/Calendar/CompanyMicrosoftCalendar';
+import OutlookInboxWidget from '../../components/Outlook/OutlookInboxWidget';
+import IconRefresh from '../../components/Icon/IconRefresh';
 
-import HeroBanner, { HeroPill } from '../../components/Common/HeroBanner';
-import StatCard, { StatGrid } from '../../components/Common/StatCard';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+type Counts = { total: number; present: number; absent: number; leave: number; holiday: number; weekly_off: number; not_in: number; late: number };
 
 interface DashboardData {
     department_count: number;
-    leaves_today: number;
-    employee_overview: {
-        total: number;
-        active: number;
-        inactive: number;
-        new_joinees: number;
-        exits_this_month: number;
-    };
+    employee_overview: { total: number; active: number; inactive: number; new_joinees: number; exits_this_month: number };
     upcoming_birthdays: { name: string; date_of_birth: string }[];
-    attendance_snapshot: {
-        present: number;
-        absent: number;
-        on_leave: number;
-        half_day?: number;
-        full_day_leave?: number;
-    };
-    pending_leave_requests: number;
-    payroll_status: string;
-    next_salary_release_date: string | null;
+    attendance_snapshot: Counts;
+    attendance_trend: (Counts & { date: string })[];
+    pending: { leave: number; wfh: number; seats: number; rooms: number; registrations: number; assets: number };
+    departments: { id: number; department_name: string; people: number }[];
     birthday_message: string | null;
 }
 
-interface CalendarEventType {
+interface CalendarEvent {
     id: number;
     name: string;
     date: string;
-    description: string;
     is_holiday: boolean;
 }
 
+/** Order is the order in the bars, from working to not working */
+const STATES = [
+    { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
+    { key: 'leave', label: 'On leave', dot: 'bg-amber-400' },
+    { key: 'absent', label: 'Absent', dot: 'bg-rose-500' },
+    { key: 'not_in', label: 'Not in yet', dot: 'bg-sky-300' },
+    { key: 'holiday', label: 'Holiday', dot: 'bg-violet-400' },
+    { key: 'weekly_off', label: 'Weekly off', dot: 'bg-slate-300' },
+] as const;
+
+const APPROVALS = [
+    { key: 'leave', one: 'leave request', many: 'leave requests', to: '/admin/leave-approval' },
+    { key: 'wfh', one: 'work from home request', many: 'work from home requests', to: '/admin/wfh-management' },
+    { key: 'registrations', one: 'registration request', many: 'registration requests', to: '/admin/registration-requests' },
+    { key: 'seats', one: 'seat booking', many: 'seat bookings', to: '/admin/seat-approvals' },
+    { key: 'rooms', one: 'room booking', many: 'room bookings', to: '/admin/conference-room/approval' },
+    { key: 'assets', one: 'asset request', many: 'asset requests', to: '/admin/assets-inventory' },
+] as const;
+
+const asDate = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00`);
+const dayMonth = (iso: string) => asDate(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+const daysUntil = (iso: string) => {
+    const n = Math.round((asDate(iso).getTime() - asDate(localISO()).getTime()) / 86_400_000);
+    return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`;
+};
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const CardLink = ({ to, children }: { to: string; children: ReactNode }) => (
+    <Link to={to} className={`-my-1 inline-flex h-9 items-center rounded-lg px-2.5 text-[13px] font-bold text-brand hover:bg-brand/10 ${MASTER_FOCUS}`}>
+        {children}
+    </Link>
+);
+
+const Loading = ({ rows = 4 }: { rows?: number }) => (
+    <div className="space-y-3">
+        {Array.from({ length: rows }).map((_, i) => (
+            <div key={i} className="h-10 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none" />
+        ))}
+    </div>
+);
+
+/** Seven days as stacked columns; a day opens in Attendance details */
+const WeekChart = ({ days }: { days: DashboardData['attendance_trend'] }) => (
+    <ul className="flex h-44 gap-2 sm:gap-3">
+        {days.map((d, i) => {
+            const today = i === days.length - 1;
+            const parts = STATES.filter((s) => d[s.key] > 0);
+            const summary = parts.map((s) => `${s.label} ${d[s.key]}`).join(', ');
+            const name = asDate(d.date).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+            return (
+                <li key={d.date} className="min-w-0 flex-1">
+                    <Link to={`/admin/attendance-details?date=${d.date}`} title={`${name}: ${summary || 'no data'}`} aria-label={`${name}: ${summary || 'no data'}`} className={`group flex h-full flex-col rounded-xl ${MASTER_FOCUS}`}>
+                        <span className="flex w-full flex-1 flex-col-reverse gap-0.5 overflow-hidden rounded-xl bg-slate-100 transition-opacity group-hover:opacity-80">
+                            {parts.map((s) => (
+                                <span key={s.key} className={`w-full ${s.dot}`} style={{ flexGrow: d[s.key], flexBasis: 0 }} />
+                            ))}
+                        </span>
+                        <span className={`mt-2 text-center text-xs font-semibold ${today ? 'text-brand' : 'text-slate-500'}`}>{today ? 'Today' : asDate(d.date).toLocaleDateString('en-IN', { weekday: 'short' })}</span>
+                    </Link>
+                </li>
+            );
+        })}
+    </ul>
+);
+
 const AdminDashboard = () => {
     const dispatch = useDispatch();
-    const navigate = useNavigate();
-    const userName = localStorage.getItem('username') || 'Admin';
-    const formattedName = userName.charAt(0).toUpperCase() + userName.slice(1);
-
-    const activeHour = new Date().getHours();
-    let greeting = 'Good Evening';
-    let GreetingEmoji = '🌙';
-    if (activeHour < 12) {
-        greeting = 'Good Morning';
-        GreetingEmoji = '☀️';
-    } else if (activeHour < 18) {
-        greeting = 'Good Afternoon';
-        GreetingEmoji = '🌤️';
-    }
-
-    const todayFormatted = new Date().toLocaleDateString('en-US', {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-    });
-
     const [data, setData] = useState<DashboardData | null>(null);
-    const [events, setEvents] = useState<CalendarEventType[]>([]);
+    const [events, setEvents] = useState<CalendarEvent[]>([]);
+    const [error, setError] = useState('');
     const [loading, setLoading] = useState(true);
-    const [currentStatus, setCurrentStatus] = useState<string>('online');
 
-    useEffect(() => {
-        dispatch(setPageTitle('Admin Dashboard'));
-        fetchDashboard();
+    const load = useCallback(() => {
+        setLoading(true);
+        setError('');
+        apiRequest<DashboardData>('/app/admin-dashboard/')
+            .then(setData)
+            .catch((e) => setError(e.message))
+            .finally(() => setLoading(false));
+        // The rest of the page still works when the calendar cannot be read
+        apiRequest<any>('/app/calendar-events/')
+            .then((res) => {
+                const today = localISO();
+                setEvents(((Array.isArray(res) ? res : res?.results || []) as CalendarEvent[]).filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date)));
+            })
+            .catch(() => undefined);
     }, []);
 
-    const fetchDashboard = async () => {
-        try {
-            const headers = {
-                Authorization: `Bearer ${localStorage.getItem('access_token')}`,
-            };
-
-            const [dashRes, eventsRes, profileRes] = await Promise.all([
-                fetch(`${API_BASE_URL}/app/admin-dashboard/`, { headers }),
-                fetch(`${API_BASE_URL}/app/calendar-events/`, { headers }).catch(() => null),
-                fetch(`${API_BASE_URL}/employee/employee-profile/`, { headers }).catch(() => null),
-            ]);
-
-            if (!dashRes.ok) {
-                if (dashRes.status === 401 || dashRes.status === 403) {
-                    navigate('/pages/error503', { replace: true });
-                    return;
-                }
-                navigate('/pages/error500', { replace: true });
-                return;
-            }
-
-            const result = await dashRes.json();
-            setData(result);
-
-            if (eventsRes && eventsRes.ok) {
-                const evResult = await eventsRes.json();
-                const evList = Array.isArray(evResult) ? evResult : evResult?.results || [];
-                const today = new Date().toISOString().split('T')[0];
-                const upcoming = evList
-                    .filter((e: CalendarEventType) => e.date >= today)
-                    .sort((a: CalendarEventType, b: CalendarEventType) => a.date.localeCompare(b.date))
-                    .slice(0, 5);
-                setEvents(upcoming);
-            }
-            if (profileRes && profileRes.ok) {
-                const profileResult = await profileRes.json();
-                if (profileResult.status) {
-                    setCurrentStatus(profileResult.status);
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching admin dashboard:', error);
-            navigate('/pages/error500', { replace: true });
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const presentPercentage =
-        data && data.employee_overview.total > 0
-            ? Math.round((data.attendance_snapshot.present / data.employee_overview.total) * 100)
-            : 0;
+    useEffect(() => {
+        dispatch(setPageTitle('Dashboard'));
+        load();
+    }, [dispatch, load]);
 
     useEffect(() => {
-        if (data?.birthday_message) {
-            const duration = 5 * 1000;
-            const animationEnd = Date.now() + duration;
-            const defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 0 };
-            const randomInRange = (min: number, max: number) => Math.random() * (max - min) + min;
-
-            const interval: any = setInterval(function () {
-                const timeLeft = animationEnd - Date.now();
-                if (timeLeft <= 0) return clearInterval(interval);
-                const particleCount = 50 * (timeLeft / duration);
-                confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } });
-                confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } });
-            }, 250);
-        }
+        if (!data?.birthday_message || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        confetti({ particleCount: 120, spread: 90, startVelocity: 38, origin: { x: 0.3, y: 0.35 } });
     }, [data?.birthday_message]);
 
-    const absentPercentage =
-        data && data.employee_overview.total > 0
-            ? Math.round((data.attendance_snapshot.absent / data.employee_overview.total) * 100)
-            : 0;
+    const today = data?.attendance_snapshot;
+    const waiting = useMemo(() => (data ? APPROVALS.filter((a) => data.pending[a.key] > 0) : []), [data]);
+    const waitingTotal = data ? APPROVALS.reduce((n, a) => n + data.pending[a.key], 0) : 0;
+    const biggest = Math.max(1, ...(data?.departments ?? []).map((d) => d.people));
 
-    const leavePercentage =
-        data && data.employee_overview.total > 0
-            ? Math.round((data.attendance_snapshot.on_leave / data.employee_overview.total) * 100)
-            : 0;
-
-    const nextHoliday = events.find((e) => e.is_holiday);
-
-    const formatDateShort = (dateStr: string) => {
-        const d = new Date(dateStr);
-        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const headline = () => {
+        if (!data || !today) return 'Loading today’s figures…';
+        if (data.birthday_message) return data.birthday_message;
+        if (!today.total) return 'Add your first employees to see attendance, leave and birthdays here.';
+        if (today.holiday === today.total) return 'Today is a company holiday.';
+        if (today.weekly_off === today.total) return 'Today is a weekly off for everyone.';
+        return `${today.present} of ${today.total} people are in today${today.late ? `, ${today.late} of them late` : ''}. ${today.leave ? `${plural(today.leave, 'person is', 'people are')} on leave.` : 'Nobody is on leave.'}`;
     };
 
-    const getDaysUntil = (dateStr: string) => {
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        const target = new Date(dateStr);
-        target.setHours(0, 0, 0, 0);
-        const diff = Math.ceil((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-        if (diff === 0) return 'Today';
-        if (diff === 1) return 'Tomorrow';
-        return `in ${diff} days`;
-    };
-
-    // Skeleton loader
-    if (loading) {
+    if (error && !data)
         return (
-            <div className="space-y-4 animate-pulse">
-                <div className="h-20 bg-gray-200 dark:bg-gray-700 rounded-2xl"></div>
-                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
-                    {[...Array(5)].map((_, i) => (
-                        <div key={i} className="h-20 bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
-                    ))}
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    <div className="h-96 bg-gray-200 dark:bg-gray-700 rounded-2xl"></div>
-                    <div className="h-96 bg-gray-200 dark:bg-gray-700 rounded-2xl"></div>
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                    {[...Array(3)].map((_, i) => (
-                        <div key={i} className="h-64 bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
-                    ))}
-                </div>
+            <div className={MASTER_CARD}>
+                <EmptyState title="The dashboard could not be loaded" description={error} action={<Button onClick={load}>Try again</Button>} />
             </div>
         );
-    }
-
-    if (!data) {
-        return (
-            <div className="panel p-10 text-center">
-                <p className="text-danger text-lg font-semibold">Failed to load dashboard</p>
-                <p className="text-gray-500 mt-2">Please try refreshing the page.</p>
-            </div>
-        );
-    }
 
     return (
-        <div className="space-y-5">
-            {/* ─── Welcome banner (follows the company brand theme) ─── */}
-            <HeroBanner
-                title={
+        <div className="space-y-4 sm:space-y-6">
+            <Greeting
+                actions={
                     <>
-                        {greeting}, {formattedName} <span className="ml-1">{GreetingEmoji}</span>
-                        {data.birthday_message && (
-                            <span className="ml-2 hidden animate-pulse items-center gap-1 rounded-full border border-white/20 bg-pink-500/90 px-2.5 py-0.5 align-middle text-[11px] font-bold shadow-sm sm:inline-flex">🎂 Birthday Special!</span>
-                        )}
-                    </>
-                }
-                subtitle={
-                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <span>{todayFormatted}</span>
-                        <span className="h-1 w-1 rounded-full bg-white/50" />
-                        <span className="inline-flex items-center gap-1.5">
-                            <span className="text-white/70">Status:</span>
-                            <span className="text-xs font-semibold text-white capitalize" title="Status is controlled by Microsoft Teams">{currentStatus === 'dnd' ? 'Do Not Disturb' : currentStatus} (Teams)</span>
-                        </span>
-                    </span>
-                }
-                aside={
-                    <>
-                        {nextHoliday && (
-                            <HeroPill as={Link} to="/admin/calendar">
-                                <IconCalendar className="h-3.5 w-3.5 text-amber-300" />
-                                <span>
-                                    Holiday: <strong>{formatDateShort(nextHoliday.date)}</strong> ({getDaysUntil(nextHoliday.date)})
-                                </span>
-                            </HeroPill>
-                        )}
-                        <HeroPill as={Link} to="/admin/approved-leaves">
-                            <IconBell className="h-3.5 w-3.5 text-rose-200" />
-                            <span>
-                                Pending Approvals: <strong>{data.pending_leave_requests}</strong>
-                            </span>
-                        </HeroPill>
-                    </>
-                }
-            />
-
-            {/* ─── Key metrics ─── */}
-            <StatGrid cols={4} className="!mb-0">
-                <StatCard to="/admin/employee-register" label="Employees" value={data.employee_overview.total} tone="primary" icon={<IconUsersGroup />} hint={`${data.employee_overview.active} active`} />
-                <StatCard to="/admin/attendance-details" label="Present Today" value={data.attendance_snapshot.present} tone="success" icon={<IconClock />} hint={`${presentPercentage}% attendance rate`} progress={presentPercentage} />
-                <StatCard to="/admin/leave-history" label="Leaves & Absences" value={data.leaves_today} tone="warning" icon={<IconListCheck />} hint={`${data.attendance_snapshot.absent} absent · ${absentPercentage}% of staff`} />
-                <StatCard to="/admin/branch-mgt/department" label="Departments" value={data.department_count} tone="info" icon={<IconServer />} hint={`+${data.employee_overview.new_joinees} new joiners`} />
-            </StatGrid>
-
-            {/* ─── Outlook Workspace (Calendar & Mail Side-by-Side) ─── */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-                {/* Left: Outlook Calendar */}
-                <div className="panel !p-0 overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-800/90 shadow-sm bg-white dark:bg-[#0e1726] flex flex-col justify-between">
-                    <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0b1320]/60">
-                        <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                            <IconMicrosoft size={20} />
-                            <span>Outlook Calendar</span>
-                        </h5>
-                        <Link
-                            to="/admin/calendar"
-                            className="text-brand hover:underline text-xs font-semibold flex items-center gap-1"
-                        >
-                            <span>Full Calendar</span>
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                            </svg>
+                        <Link to="/admin/employee-register" className={`${masterButton()} max-sm:flex-1`}>
+                            Open employee register
                         </Link>
-                    </div>
-                    <div className="p-3 sm:p-4 flex-1">
-                        <CompanyMicrosoftCalendar variant="widget" />
-                    </div>
-                </div>
+                        <Button variant="secondary" onClick={load} disabled={loading} className="max-sm:flex-1">
+                            <IconRefresh className={`h-4 w-4 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+                            Refresh
+                        </Button>
+                    </>
+                }
+            >
+                {headline()}
+            </Greeting>
 
-                {/* Right: Logged-in User Outlook Mail */}
-                <OutlookInboxWidget className="h-full" maxHeight="max-h-[460px]" />
+            {error && <p className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">Could not refresh: {error} The figures below are from earlier.</p>}
+
+            <div className="grid gap-4 sm:gap-6 xl:grid-cols-3">
+                <SectionCard title="Attendance this week" description="Select a day to see who was in." action={<CardLink to="/admin/attendance-details">Attendance details</CardLink>} className="xl:col-span-2">
+                    {!data || !today ? (
+                        <Loading />
+                    ) : (
+                        <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_220px]">
+                            <WeekChart days={data.attendance_trend} />
+                            <dl className="grid grid-cols-2 content-start gap-x-6 gap-y-2.5 md:grid-cols-1" aria-label="Today">
+                                {STATES.filter((s) => today[s.key] > 0 || ['present', 'leave', 'absent', 'not_in'].includes(s.key)).map((s) => (
+                                    <div key={s.key} className="flex items-center justify-between gap-3 text-sm">
+                                        <dt className="flex items-center gap-2.5 text-slate-600">
+                                            <span className={`h-2.5 w-2.5 rounded-full ${s.dot}`} aria-hidden="true" />
+                                            {s.label}
+                                        </dt>
+                                        <dd className="text-base font-extrabold tabular-nums text-slate-900">{today[s.key]}</dd>
+                                    </div>
+                                ))}
+                                {today.late > 0 && <p className="col-span-2 border-t border-slate-100 pt-2.5 text-[13px] text-slate-500 md:col-span-1">{plural(today.late, 'person', 'people')} came in late today</p>}
+                            </dl>
+                        </div>
+                    )}
+                </SectionCard>
+
+                <SectionCard title="Waiting for you" description={data ? (waitingTotal ? `${plural(waitingTotal, 'request needs', 'requests need')} a decision` : undefined) : ' '}>
+                    {!data ? (
+                        <Loading rows={3} />
+                    ) : waiting.length ? (
+                        <ul className="-mx-2 space-y-1">
+                            {waiting.map((a) => (
+                                <li key={a.key}>
+                                    <Link to={a.to} className={`flex min-h-[48px] items-center gap-3 rounded-2xl px-2 py-1.5 transition-colors hover:bg-brand-50 ${MASTER_FOCUS}`}>
+                                        <span className="flex h-9 min-w-[2.25rem] items-center justify-center rounded-xl bg-amber-50 px-2 text-sm font-extrabold tabular-nums text-amber-800">{data.pending[a.key]}</span>
+                                        <span className="text-sm font-semibold text-slate-800 first-letter:uppercase">{data.pending[a.key] === 1 ? a.one : a.many}</span>
+                                        <span className="ml-auto text-[13px] font-bold text-brand">Review</span>
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <div className="py-6 text-center">
+                            <p className="font-bold text-slate-900">You are all caught up</p>
+                            <p className="mt-1 text-sm text-slate-500">New leave, seat, room and asset requests will show here.</p>
+                        </div>
+                    )}
+                </SectionCard>
             </div>
 
-            {/* ─── Operational Insights & Actions (3 Columns) ─── */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                {/* Column 1: Workforce Breakdown */}
-                <div className="panel p-4 sm:p-5 flex flex-col justify-between !rounded-2xl border border-slate-200/90">
-                    <div>
-                        <div className="flex items-center justify-between mb-3.5">
-                            <h3 className="text-sm font-bold text-gray-800 dark:text-white flex items-center gap-2">
-                                <span className="w-1 h-4 bg-brand rounded-full"></span>
-                                Workforce Breakdown
-                            </h3>
-                            <Link to="/admin/employee-register" className="text-xs text-brand hover:underline font-medium">
-                                View Registry
-                            </Link>
-                        </div>
-
-                        <div className="space-y-2">
-                            {[
-                                { label: 'Active Employees', value: data.employee_overview.active, color: 'text-success', dot: 'bg-success' },
-                                { label: 'Inactive / On Notice', value: data.employee_overview.inactive, color: 'text-danger', dot: 'bg-danger' },
-                                { label: 'New Joiners (This Month)', value: data.employee_overview.new_joinees, color: 'text-info', dot: 'bg-info' },
-                                { label: 'Exits (This Month)', value: data.employee_overview.exits_this_month, color: 'text-warning', dot: 'bg-warning' },
-                            ].map((item) => (
-                                <div
-                                    key={item.label}
-                                    className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-[#1a2941] rounded-xl hover:bg-brand/5 transition-colors"
-                                >
-                                    <div className="flex items-center gap-2.5">
-                                        <span className={`w-2 h-2 rounded-full ${item.dot}`}></span>
-                                        <span className="text-xs text-gray-600 dark:text-gray-300 font-medium">{item.label}</span>
-                                    </div>
-                                    <span className={`text-xs font-bold ${item.color}`}>{item.value}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Attendance Mini Bar */}
-                    <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                        <span>Present: <strong className="text-success">{data.attendance_snapshot.present}</strong></span>
-                        <span>Absent: <strong className="text-danger">{data.attendance_snapshot.absent}</strong></span>
-                        <span>On Leave: <strong className="text-warning">{data.attendance_snapshot.on_leave}</strong></span>
-                    </div>
-                </div>
-
-                {/* Column 2: Quick Actions */}
-                <div className="panel p-4 sm:p-5 flex flex-col justify-between !rounded-2xl border border-slate-200/90">
-                    <div>
-                        <div className="flex items-center justify-between mb-3.5">
-                            <h3 className="text-sm font-bold text-gray-800 dark:text-white flex items-center gap-2">
-                                <span className="w-1 h-4 bg-brand-mid rounded-full"></span>
-                                Quick Actions
-                            </h3>
-                            <span className="text-xs text-slate-400">Shortcuts</span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2">
-                            {[
-                                { label: 'Employees', icon: <IconMenuUsers className="w-4 h-4" />, to: '/admin/employee-register', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Attendance', icon: <IconBarChart className="w-4 h-4" />, to: '/admin/attendance-logs', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Leaves', icon: <IconMenuCalendar className="w-4 h-4" />, to: '/admin/leave-history', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Calendar', icon: <IconCalendar className="w-4 h-4" />, to: '/admin/calendar', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Departments', icon: <IconMenuContacts className="w-4 h-4" />, to: '/admin/branch-mgt/department', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Shifts', icon: <IconSettings className="w-4 h-4" />, to: '/admin/configuration/shift', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Reportees', icon: <IconMenuUsers className="w-4 h-4" />, to: '/admin/reportees', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                                { label: 'Tasks', icon: <IconListCheck className="w-4 h-4" />, to: '/admin/assign-task', color: 'text-brand', bg: 'bg-brand/10 hover:bg-brand/20' },
-                            ].map((action) => (
-                                <Link
-                                    key={action.label}
-                                    to={action.to}
-                                    className={`flex flex-col items-center justify-center p-2 rounded-xl border border-transparent ${action.bg} transition-all hover:-translate-y-0.5 text-center`}
-                                >
-                                    <div className={`${action.color} mb-1`}>{action.icon}</div>
-                                    <span className="text-[11px] font-semibold text-gray-700 dark:text-gray-300 truncate w-full">{action.label}</span>
-                                </Link>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Column 3: Upcoming Schedule & Birthdays */}
-                <div className="panel p-4 sm:p-5 flex flex-col justify-between !rounded-2xl border border-slate-200/90">
-                    {/* Events Sub-section */}
-                    <div>
-                        <div className="flex items-center justify-between mb-3">
-                            <h3 className="text-sm font-bold text-gray-800 dark:text-white flex items-center gap-2">
-                                <span className="w-1 h-4 bg-brand-accent rounded-full"></span>
-                                Upcoming Events
-                            </h3>
-                            <Link to="/admin/calendar" className="text-xs text-brand hover:underline font-medium">
-                                View all
-                            </Link>
-                        </div>
-
-                        {events.length === 0 ? (
-                            <div className="text-center py-2 text-xs text-slate-400">
-                                No upcoming events
-                            </div>
-                        ) : (
-                            <div className="space-y-1.5 max-h-[130px] overflow-y-auto pr-1">
-                                {events.slice(0, 3).map((event) => (
-                                    <div
-                                        key={event.id}
-                                        className="flex items-center justify-between p-2 bg-slate-50 dark:bg-[#1a2941] rounded-xl text-xs"
-                                    >
-                                        <div className="flex items-center gap-2 truncate">
-                                            <span className={`w-2 h-2 rounded-full shrink-0 ${event.is_holiday ? 'bg-amber-500' : 'bg-brand'}`} />
-                                            <span className="font-semibold text-slate-800 dark:text-white truncate" title={event.name}>
-                                                {event.name}
-                                            </span>
-                                        </div>
-                                        <span className="text-[10px] text-slate-400 shrink-0 ml-2">
-                                            {formatDateShort(event.date)} ({getDaysUntil(event.date)})
-                                        </span>
+            <div className="grid gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
+                <SectionCard title="Workforce" action={<CardLink to="/admin/employee-register">View register</CardLink>}>
+                    {!data ? (
+                        <Loading />
+                    ) : (
+                        <>
+                            <p className="flex items-baseline gap-2">
+                                <span className="text-4xl font-extrabold tracking-[-0.03em] tabular-nums text-slate-900">{data.employee_overview.active}</span>
+                                <span className="text-sm text-slate-600">active employees</span>
+                            </p>
+                            <dl className="mt-5 divide-y divide-slate-100 text-sm">
+                                {[
+                                    ['Joined this month', data.employee_overview.new_joinees],
+                                    ['Left this month', data.employee_overview.exits_this_month],
+                                    ['Inactive accounts', data.employee_overview.inactive],
+                                ].map(([label, n]) => (
+                                    <div key={label} className="flex justify-between py-2.5">
+                                        <dt className="text-slate-600">{label}</dt>
+                                        <dd className="font-bold tabular-nums text-slate-900">{n}</dd>
                                     </div>
                                 ))}
-                            </div>
-                        )}
-                    </div>
+                            </dl>
+                        </>
+                    )}
+                </SectionCard>
 
-                    {/* Birthdays Sub-section */}
-                    <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-                        <h3 className="text-sm font-bold text-gray-800 dark:text-white flex items-center gap-2 mb-2">
-                            <span className="w-1 h-4 bg-pink-500 rounded-full"></span>
-                            🎂 Birthdays This Month
-                        </h3>
-
-                        {data.upcoming_birthdays.length === 0 ? (
-                            <p className="text-xs text-slate-400 py-1">No birthdays coming up</p>
-                        ) : (
-                            <div className="space-y-1.5 max-h-[110px] overflow-y-auto pr-1">
-                                {data.upcoming_birthdays.slice(0, 3).map((b, idx) => (
-                                    <div
-                                        key={idx}
-                                        className="flex items-center justify-between p-1.5 px-2 bg-pink-50/60 dark:bg-pink-900/10 rounded-lg text-xs"
-                                    >
-                                        <div className="flex items-center gap-2 truncate">
-                                            <span className="w-5 h-5 rounded-full bg-pink-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0">
-                                                {b.name.charAt(0)}
-                                            </span>
-                                            <span className="font-medium text-slate-800 dark:text-white truncate">{b.name}</span>
-                                        </div>
-                                        <span className="text-[10px] text-pink-600 dark:text-pink-400 font-medium shrink-0">
-                                            {new Date(b.date_of_birth).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                                        </span>
+                <SectionCard title="Departments" action={<CardLink to="/admin/branch-mgt/department">Manage</CardLink>}>
+                    {!data ? (
+                        <Loading />
+                    ) : data.departments.length ? (
+                        <ul className="space-y-3.5">
+                            {data.departments.slice(0, 5).map((d) => (
+                                <li key={d.id}>
+                                    <div className="flex justify-between gap-3 text-sm">
+                                        <span className="truncate font-semibold text-slate-800">{d.department_name}</span>
+                                        <span className="shrink-0 tabular-nums text-slate-500">{plural(d.people, 'person', 'people')}</span>
                                     </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </div>
+                                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                                        <div className="h-full rounded-full bg-brand" style={{ width: `${(d.people / biggest) * 100}%` }} />
+                                    </div>
+                                </li>
+                            ))}
+                            {data.department_count > 5 && <li className="text-[13px] text-slate-500">and {plural(data.department_count - 5, 'other department', 'other departments')}</li>}
+                        </ul>
+                    ) : (
+                        <p className="py-6 text-center text-sm text-slate-500">No departments yet. Add one to group your employees.</p>
+                    )}
+                </SectionCard>
+
+                <SectionCard title="Coming up" action={<CardLink to="/admin/calendar">Open calendar</CardLink>} className="md:col-span-2 xl:col-span-1">
+                    {!data ? (
+                        <Loading />
+                    ) : events.length || data.upcoming_birthdays.length ? (
+                        <ul className="space-y-3">
+                            {events.slice(0, 3).map((e) => (
+                                <li key={`e${e.id}`} className="flex items-center gap-3">
+                                    <span className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl leading-none ${e.is_holiday ? 'bg-amber-50 text-amber-800' : 'bg-brand/10 text-brand'}`}>
+                                        <span className="text-base font-extrabold">{asDate(e.date).getDate()}</span>
+                                        <span className="mt-0.5 text-xs">{asDate(e.date).toLocaleDateString('en-IN', { month: 'short' }).slice(0, 3)}</span>
+                                    </span>
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-sm font-semibold text-slate-900">{e.name}</span>
+                                        <span className="block text-[13px] text-slate-500">
+                                            {daysUntil(e.date)}
+                                            {e.is_holiday && ', holiday'}
+                                        </span>
+                                    </span>
+                                </li>
+                            ))}
+                            {data.upcoming_birthdays.slice(0, 3).map((b) => (
+                                <li key={`${b.name}${b.date_of_birth}`} className="flex items-center gap-3">
+                                    <Avatar name={b.name} />
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-sm font-semibold text-slate-900">{b.name}</span>
+                                        <span className="block text-[13px] text-slate-500">Birthday on {dayMonth(b.date_of_birth)}</span>
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="py-6 text-center text-sm text-slate-500">No events, holidays or birthdays coming up.</p>
+                    )}
+                </SectionCard>
+            </div>
+
+            <div className="grid items-stretch gap-4 sm:gap-6 lg:grid-cols-2">
+                <SectionCard title="Outlook calendar" action={<CardLink to="/admin/calendar">Open calendar</CardLink>}>
+                    <CompanyMicrosoftCalendar variant="widget" />
+                </SectionCard>
+                <OutlookInboxWidget className="h-full !rounded-3xl" maxHeight="max-h-[460px]" showLoggedInUser={false} />
             </div>
         </div>
     );

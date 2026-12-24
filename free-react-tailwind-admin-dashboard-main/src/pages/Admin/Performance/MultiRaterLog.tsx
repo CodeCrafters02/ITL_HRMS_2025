@@ -1,457 +1,76 @@
-import { useEffect, useState, useMemo } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { Link } from 'react-router-dom';
-import axios from 'axios';
-import ReactApexChart from 'react-apexcharts';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import IconSearch from '../../../components/Icon/IconSearch';
-import IconDownload from '../../../components/Icon/IconDownload';
-import IconMenuCharts from '../../../components/Icon/Menu/IconMenuCharts';
-
-import PageHeader from '../../../components/Common/PageHeader';
-import StatCard, { StatGrid } from '../../../components/Common/StatCard';
 import IconUsersGroup from '../../../components/Icon/IconUsersGroup';
-import IconClock from '../../../components/Icon/IconClock';
-import IconChecks from '../../../components/Icon/IconChecks';
-import IconCircleCheck from '../../../components/Icon/IconCircleCheck';
-import IconUser from '../../../components/Icon/IconUser';
-import { buttonClasses } from '../../../components/Common/Button';
-interface MultiRaterMapping {
-    id: number;
-    employee: number;
-    reviewer: number;
-    cycle: number;
-    status: 'nominated' | 'approved' | 'rejected' | 'submitted' | string;
-    created_at: string;
-    reviewer_name: string;
-    reviewer_designation: string;
-    reviewer_initials: string;
-    reviewer_avatar_bg: string;
-    employee_name: string;
-    employee_designation: string;
-    employee_department: string;
-    employee_initials: string;
-    cycle_name: string;
-}
-
-interface AppraisalCycle {
-    id: number;
-    name: string;
-    status: string;
-}
+import { AdminPage, Column, FilterSelect, formatDate, Identity, SectionCard, ServerTable, usePage, useServerTable } from '../../../components/Master';
+import { Cycle, localList, ProgressBar, useFetch } from '../../../components/Performance';
+import { Mapping, ReviewBadge } from './MultiRaterSelection';
 
 const MultiRaterLog = () => {
-    const dispatch = useDispatch();
-    const isDark = useSelector((state: any) => state.themeConfig.theme === 'dark' || state.themeConfig.isDarkMode);
-
-    const [loading, setLoading] = useState(true);
-    const [error, setError]     = useState<string | null>(null);
-
-    const [mappings, setMappings] = useState<MultiRaterMapping[]>([]);
-    const [cycles, setCycles]     = useState<AppraisalCycle[]>([]);
-
-    const [search, setSearch]             = useState('');
-    const [statusFilter, setStatusFilter]   = useState('all');
-    const [cycleFilter, setCycleFilter]     = useState('all');
-
-    const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-    const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('access_token')}` });
-    const asArray = (d: any) => Array.isArray(d) ? d : d?.results ?? [];
-
-    const loadData = async () => {
-        try {
-            setLoading(true);
-            setError(null);
-
-            const [mappingsRes, cyclesRes] = await Promise.all([
-                axios.get(`${API_BASE}/employee/multirater/`, { headers: headers() }),
-                axios.get(`${API_BASE}/employee/appraisal-cycles/`,     { headers: headers() }),
-            ]);
-
-            setMappings(asArray(mappingsRes.data));
-            setCycles(asArray(cyclesRes.data));
-
-        } catch (err: any) {
-            console.error(err);
-            setError('Failed to fetch multi-rater peer mapping logs.');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        dispatch(setPageTitle('Multi-Rater Review Master Log'));
-        loadData();
-    }, [dispatch]);
-
-    // Derive summary metrics
-    const stats = useMemo(() => {
-        const total = mappings.length;
-        const nominated = mappings.filter(m => m.status === 'nominated').length;
-        const approved = mappings.filter(m => m.status === 'approved').length;
-        const completed = mappings.filter(m => m.status === 'submitted' || m.status === 'completed').length;
-
-        // Unique active reviewers count
-        const uniqueReviewers = new Set(mappings.map(m => m.reviewer)).size;
-
-        return { total, nominated, approved, completed, uniqueReviewers };
-    }, [mappings]);
-
-    // Filter mappings list
-    const filteredMappings = useMemo(() => {
-        return mappings.filter(m => {
-            const query = search.toLowerCase();
-            const nameMatch = m.employee_name.toLowerCase().includes(query) || m.reviewer_name.toLowerCase().includes(query);
-            const deptMatch = m.employee_department.toLowerCase().includes(query);
-            
-            const statusMatch = statusFilter === 'all' || m.status === statusFilter;
-            const cycleMatch = cycleFilter === 'all' || String(m.cycle) === cycleFilter;
-
-            return (nameMatch || deptMatch) && statusMatch && cycleMatch;
-        });
-    }, [mappings, search, statusFilter, cycleFilter]);
-
-    // Top Nominated Reviewers Chart Data (workload check)
-    const reviewerChartData = useMemo(() => {
-        const counts: Record<string, number> = {};
-        filteredMappings.forEach(m => {
-            counts[m.reviewer_name] = (counts[m.reviewer_name] || 0) + 1;
-        });
-
-        // Sort and slice top 5
-        const sorted = Object.entries(counts)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 5);
-
-        const categories = sorted.map(item => item[0]);
-        const data = sorted.map(item => item[1]);
-
-        return { categories, data };
-    }, [filteredMappings]);
-
-    // Donut Status Chart Data
-    const statusChartData = useMemo(() => {
-        const statusCounts: Record<string, number> = {
-            'Nominated': 0,
-            'Approved': 0,
-            'Completed': 0,
-            'Rejected': 0,
-        };
-
-        filteredMappings.forEach(m => {
-            if (m.status === 'nominated') {
-                statusCounts['Nominated'] += 1;
-            } else if (m.status === 'approved') {
-                statusCounts['Approved'] += 1;
-            } else if (m.status === 'submitted' || m.status === 'completed') {
-                statusCounts['Completed'] += 1;
-            } else if (m.status === 'rejected') {
-                statusCounts['Rejected'] += 1;
-            }
-        });
-
-        return {
-            series: [
-                statusCounts['Nominated'],
-                statusCounts['Approved'],
-                statusCounts['Completed'],
-                statusCounts['Rejected'],
-            ],
-            labels: Object.keys(statusCounts),
-        };
-    }, [filteredMappings]);
-
-    // CSV Export Generator
-    const handleExportCSV = () => {
-        if (filteredMappings.length === 0) return;
-
-        const headersList = ['Reviewee (Employee)', 'Department', 'Designation', 'Assigned Peer Reviewer', 'Reviewer Designation', 'Cycle Name', 'Status', 'Nomination Date'];
-        const csvRows = [headersList.join(',')];
-
-        filteredMappings.forEach(m => {
-            const row = [
-                `"${m.employee_name}"`,
-                `"${m.employee_department || '—'}"`,
-                `"${m.employee_designation || '—'}"`,
-                `"${m.reviewer_name}"`,
-                `"${m.reviewer_designation || '—'}"`,
-                `"${m.cycle_name}"`,
-                m.status.toUpperCase(),
-                new Date(m.created_at).toLocaleDateString('en-IN'),
-            ];
-            csvRows.push(row.join(','));
-        });
-
-        const csvContent = 'data:text/csv;charset=utf-8,' + csvRows.join('\n');
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `MultiRater_Peer_Mappings_${new Date().toISOString().slice(0, 10)}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    };
-
-    // Chart Options
-    const donutChartOptions: any = {
-        chart: {
-            type: 'donut',
-            fontFamily: 'Inter, sans-serif',
-            background: 'transparent',
-        },
-        dataLabels: {
-            enabled: true,
-            formatter: (val: number) => `${Math.round(val)}%`,
-        },
-        labels: statusChartData.labels,
-        colors: ['#3b82f6', '#10b981', '#6366f1', '#f43f5e'],
-        theme: {
-            mode: isDark ? 'dark' : 'light',
-        },
-        legend: {
-            position: 'bottom',
-            labels: {
-                colors: isDark ? '#e0e6ed' : '#1f2937',
-            },
-        },
-    };
-
-    const barChartOptions: any = {
-        chart: {
-            type: 'bar',
-            fontFamily: 'Inter, sans-serif',
-            background: 'transparent',
-            toolbar: { show: false },
-        },
-        plotOptions: {
-            bar: {
-                borderRadius: 6,
-                horizontal: true,
-                barHeight: '55%',
-                distributed: true,
-            },
-        },
-        colors: ['#4f46e5', '#3b82f6', '#06b6d4', '#0d9488', '#10b981'],
-        theme: {
-            mode: isDark ? 'dark' : 'light',
-        },
-        xaxis: {
-            categories: reviewerChartData.categories,
-            labels: {
-                style: {
-                    colors: isDark ? '#888ea8' : '#4b5563',
-                },
-            },
-        },
-        yaxis: {
-            labels: {
-                style: {
-                    colors: isDark ? '#e0e6ed' : '#1f2937',
-                    fontSize: '10px',
-                    fontWeight: 'bold',
-                },
-            },
-        },
-        dataLabels: {
-            enabled: true,
-            formatter: (val: number) => `${val} reviews`,
-            style: {
-                fontSize: '10px',
-            },
-        },
-        legend: { show: false },
-    };
-
+    usePage('Peer review progress');
+    const cycles = useFetch<Cycle[]>('/employee/appraisal-cycles/', []);
+    const table = useServerTable<Mapping>({
+        endpoint: '',
+        filters: { status: '', cycle: '' },
+        load: localList<Mapping>('/employee/multirater/', (m) => `${m.employee_name} ${m.reviewer_name} ${m.employee_department}`, { match: (m, q) => (!q.status || (m.status === 'completed') === (q.status === 'completed')) && (!q.cycle || String(m.cycle) === q.cycle) }),
+    });
+    const all = ((table.meta.all || []) as Mapping[]).filter((m) => !table.filters.cycle || String(m.cycle) === table.filters.cycle);
+    const done = all.filter((m) => m.status === 'completed').length;
+    const ready = !!table.meta.all;
+    const load = Object.values(
+        all.reduce<Record<number, { name: string; total: number; done: number }>>((acc, m) => {
+            const r = (acc[m.reviewer] ||= { name: m.reviewer_name, total: 0, done: 0 });
+            r.total++;
+            if (m.status === 'completed') r.done++;
+            return acc;
+        }, {})
+    )
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 6);
+    const pick = (status: string) => table.setFilter('status', table.filters.status === status ? '' : status);
+    const columns: Column<Mapping>[] = [
+        { key: 'employee', header: 'Employee', sortKey: 'employee_name', render: (m) => <Identity name={m.employee_name} secondary={m.employee_designation || m.employee_department} /> },
+        { key: 'reviewer', header: 'Reviewed by', sortKey: 'reviewer_name', render: (m) => <span className="font-semibold text-slate-900">{m.reviewer_name}</span> },
+        { key: 'cycle', header: 'Cycle', sortKey: 'cycle_name', render: (m) => m.cycle_name },
+        { key: 'date', header: 'Chosen on', sortKey: 'created_at', hideBelow: 'lg', render: (m) => formatDate(m.created_at) },
+        { key: 'status', header: 'Status', sortKey: 'status', render: (m) => <ReviewBadge status={m.status} /> },
+    ];
     return (
-        <div className="space-y-6 py-2 animate__animated animate__fadeIn">
-            {/* Header section */}
-            <PageHeader
-                title="Multi-Rater Review Master Log"
-                subtitle="Track peer assignments, review nominated relationships, audit workload distribution, and generate mappings spreadsheets."
-                actions={
-                    <>
-                        <button
-                        onClick={loadData}
-                        className="px-4 py-2 border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-850 text-gray-600 dark:text-gray-300 rounded-xl text-xs font-semibold transition"
-                    >
-                        🔄 Refresh Log
-                    </button>
-                        <Link to="/admin/performance" className="btn btn-outline-primary gap-2">
-                            ← Control Center
-                        </Link>
-                    </>
-                }
+        <AdminPage
+            description="Who reviews whom, and which peer reviews are still to come."
+            stats={[
+                { label: 'Reviews asked for', value: ready ? all.length : undefined },
+                { label: 'Sent', value: ready ? done : undefined, onClick: () => pick('completed'), active: table.filters.status === 'completed' },
+                { label: 'Waiting', value: ready ? all.length - done : undefined, onClick: () => pick('waiting'), active: table.filters.status === 'waiting' },
+            ]}
+        >
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(m) => m.id}
+                noun="reviews"
+                title="Peer reviews"
+                searchPlaceholder="Search name or department"
+                filters={<FilterSelect label="Cycle" allLabel="All cycles" value={table.filters.cycle} onChange={(v) => table.setFilter('cycle', v)} options={cycles.data.map((c) => ({ value: String(c.id), label: c.name }))} />}
+                emptyIcon={<IconUsersGroup />}
+                emptyTitle="No peer reviews yet"
+                emptyDescription="Choose reviewers in Peer reviewers and their progress appears here."
             />
-
-            {error && (
-                <div className="bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 p-4 rounded-xl text-xs font-bold animate__animated animate__fadeIn">
-                    ⚠️ {error}
-                </div>
+            {load.length > 0 && (
+                <SectionCard title="Busiest reviewers" description="Spread reviews so nobody has too many.">
+                    <ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
+                        {load.map((r) => (
+                            <li key={r.name}>
+                                <div className="mb-1.5 flex justify-between gap-4 text-sm">
+                                    <span className="truncate font-semibold text-slate-900">{r.name}</span>
+                                    <span className="shrink-0 text-slate-600">
+                                        {r.done} of {r.total} sent
+                                    </span>
+                                </div>
+                                <ProgressBar value={(r.done / r.total) * 100} label={`${r.name}: reviews sent`} />
+                            </li>
+                        ))}
+                    </ul>
+                </SectionCard>
             )}
-
-            {/* Stats metrics */}
-            <StatGrid cols={5}>
-                <StatCard label="Total Peer Mappings" value={stats.total} tone="primary" icon={<IconUsersGroup />} hint="Nominations registered" />
-                <StatCard label="Nominated Mappings" value={stats.nominated} tone="warning" icon={<IconClock />} hint="Awaiting validation" />
-                <StatCard label="Approved Assignments" value={stats.approved} tone="info" icon={<IconChecks />} hint="Valid feedback paths" />
-                <StatCard label="Completed Peer Reviews" value={stats.completed} tone="success" icon={<IconCircleCheck />} hint="Feedback submitted" />
-                <StatCard label="Unique Reviewers" value={stats.uniqueReviewers} tone="purple" icon={<IconUser />} hint="Active participants" />
-            </StatGrid>
-
-            {/* Charts Row */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* Donut chart */}
-                <div className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 p-5 rounded-3xl shadow-sm space-y-4">
-                    <div className="flex items-center gap-2 border-b border-gray-100 dark:border-gray-800 pb-3">
-                        <IconMenuCharts className="w-4 h-4 text-brand-500" />
-                        <h3 className="text-sm font-black text-gray-800 dark:text-white">Mapping Status Distribution</h3>
-                    </div>
-                    {filteredMappings.length > 0 ? (
-                        <div className="flex justify-center py-4">
-                            <ReactApexChart
-                                options={donutChartOptions}
-                                series={statusChartData.series}
-                                type="donut"
-                                width="350"
-                            />
-                        </div>
-                    ) : (
-                        <div className="text-center py-16 text-xs text-gray-400 italic">No status data to display.</div>
-                    )}
-                </div>
-
-                {/* Bar chart workload */}
-                <div className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 p-5 rounded-3xl shadow-sm space-y-4">
-                    <div className="flex items-center gap-2 border-b border-gray-100 dark:border-gray-800 pb-3">
-                        <span className="text-base text-brand-500">⚖️</span>
-                        <h3 className="text-sm font-black text-gray-800 dark:text-white">Workload Check: Top Nominated Reviewers</h3>
-                    </div>
-                    {reviewerChartData.categories.length > 0 ? (
-                        <div className="py-2">
-                            <ReactApexChart
-                                options={barChartOptions}
-                                series={[{ name: 'Assigned Mappings', data: reviewerChartData.data }]}
-                                type="bar"
-                                height="220"
-                            />
-                        </div>
-                    ) : (
-                        <div className="text-center py-16 text-xs text-gray-400 italic">No workload data to graph.</div>
-                    )}
-                </div>
-            </div>
-
-            {/* Logs Table */}
-            <div className="bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 rounded-3xl p-5 shadow-sm space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
-                    <h3 className="text-sm font-black text-gray-800 dark:text-white flex items-center gap-2">
-                        <span>👥</span> Multi-Rater Mappings Logs
-                    </h3>
-
-                    {/* Filters & Export */}
-                    <div className="flex flex-wrap items-center gap-3">
-                        <div className="relative">
-                            <input
-                                type="text"
-                                placeholder="Search name/dept..."
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 pl-8 pr-3 py-1.5 rounded-xl text-xs font-semibold text-gray-800 dark:text-white focus:outline-none w-48"
-                            />
-                            <IconSearch className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2.5" />
-                        </div>
-
-                        <select
-                            value={statusFilter}
-                            onChange={e => setStatusFilter(e.target.value)}
-                            className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl text-xs font-semibold text-gray-800 dark:text-white focus:outline-none"
-                        >
-                            <option value="all">All Status</option>
-                            <option value="nominated">Nominated</option>
-                            <option value="approved">Approved</option>
-                            <option value="rejected">Rejected</option>
-                            <option value="submitted">Completed</option>
-                        </select>
-
-                        <select
-                            value={cycleFilter}
-                            onChange={e => setCycleFilter(e.target.value)}
-                            className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl text-xs font-semibold text-gray-800 dark:text-white focus:outline-none"
-                        >
-                            <option value="all">All Cycles</option>
-                            {cycles.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-
-                        <button
-                            onClick={handleExportCSV}
-                            disabled={filteredMappings.length === 0}
-                            className={buttonClasses('primary', 'sm')}
-                        >
-                            <IconDownload className="w-3.5 h-3.5" />
-                            Export CSV
-                        </button>
-                    </div>
-                </div>
-
-                {/* Table */}
-                <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs font-medium">
-                        <thead>
-                            <tr className="border-b border-gray-100 dark:border-gray-800 text-gray-400 font-bold uppercase text-[9px]">
-                                <th className="py-3 px-2">Reviewee (Employee)</th>
-                                <th className="py-3 px-2">Department</th>
-                                <th className="py-3 px-2">Designation</th>
-                                <th className="py-3 px-2">Assigned Peer Reviewer</th>
-                                <th className="py-3 px-2">Reviewer Designation</th>
-                                <th className="py-3 px-2">Cycle</th>
-                                <th className="py-3 px-2">Nomination Date</th>
-                                <th className="py-3 px-2 text-right">Status</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-50 dark:divide-gray-800/40 text-gray-700 dark:text-gray-300">
-                            {filteredMappings.map((m) => (
-                                <tr key={m.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/20 transition-colors">
-                                    <td className="py-3.5 px-2 font-bold text-gray-850 dark:text-white">{m.employee_name}</td>
-                                    <td className="py-3.5 px-2">{m.employee_department || '—'}</td>
-                                    <td className="py-3.5 px-2">{m.employee_designation || '—'}</td>
-                                    <td className="py-3.5 px-2 font-semibold text-gray-800 dark:text-gray-200">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-6 h-6 rounded-full bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center text-[9px] font-black shrink-0">
-                                                {m.reviewer_initials}
-                                            </div>
-                                            <span>{m.reviewer_name}</span>
-                                        </div>
-                                    </td>
-                                    <td className="py-3.5 px-2">{m.reviewer_designation || '—'}</td>
-                                    <td className="py-3.5 px-2 text-brand-600 dark:text-brand-400 font-semibold">{m.cycle_name}</td>
-                                    <td className="py-3.5 px-2">{new Date(m.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                                    <td className="py-3.5 px-2 text-right">
-                                        <span className={`px-2 py-0.5 rounded-full uppercase text-[8px] font-black ${
-                                            m.status === 'nominated'
-                                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                                                : m.status === 'approved'
-                                                ? 'bg-brand-100 text-brand-dark dark:bg-brand-950/40 dark:text-brand-400'
-                                                : m.status === 'rejected'
-                                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-455'
-                                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-450'
-                                        }`}>
-                                            {m.status}
-                                        </span>
-                                    </td>
-                                </tr>
-                            ))}
-                            {filteredMappings.length === 0 && (
-                                <tr>
-                                    <td colSpan={8} className="text-center py-10 text-xs text-gray-400 italic">
-                                        No multi-rater peer mappings found matching your filters.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
+        </AdminPage>
     );
 };
 

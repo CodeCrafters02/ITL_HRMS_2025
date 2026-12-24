@@ -36,6 +36,14 @@ class WFHService {
     return ApiConfig.getAuthHeaders(token ?? '');
   }
 
+  static String _refusal(http.Response response, String fallback) {
+    try {
+      return ApiConfig.errorOf(jsonDecode(response.body)) ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   /// Get my WFH requests
   static Future<ApiResponse<List<WFHRequest>>> getMyWFHRequests({String? status}) async {
     try {
@@ -135,9 +143,7 @@ class WFHService {
       } else {
         try {
           final error = jsonDecode(response.body);
-          final msg = error is Map
-              ? (error['detail'] ?? error['non_field_errors']?.toString() ?? 'Submission failed')
-              : 'Submission failed';
+          final msg = ApiConfig.errorOf(error) ?? 'Submission failed';
           return ApiResponse(success: false, message: msg);
         } catch (_) {
           return ApiResponse(success: false, message: 'Submission failed (${response.statusCode})');
@@ -152,10 +158,10 @@ class WFHService {
   static Future<ApiResponse<void>> approveWFHRequest(int requestId) async {
     try {
       final response = await _makeAuthenticatedRequest(
-        () async => await http.patch(
-          Uri.parse('${ApiConfig.wfhRequestsUrl}$requestId/'),
+        () async => await http.post(
+          Uri.parse('${ApiConfig.wfhRequestsUrl}$requestId/approve/'),
           headers: await _getAuthHeaders(),
-          body: jsonEncode({'status': 'approved'}),
+          body: jsonEncode({}),
         ),
       );
       if (response.statusCode == 200) {
@@ -164,7 +170,7 @@ class WFHService {
         await AuthService.logout(isAutomatic: true);
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       }
-      return ApiResponse(success: false, message: 'Failed to approve request');
+      return ApiResponse(success: false, message: _refusal(response, 'Failed to approve request'));
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
     }
@@ -174,10 +180,10 @@ class WFHService {
   static Future<ApiResponse<void>> rejectWFHRequest(int requestId, String reason) async {
     try {
       final response = await _makeAuthenticatedRequest(
-        () async => await http.patch(
-          Uri.parse('${ApiConfig.wfhRequestsUrl}$requestId/'),
+        () async => await http.post(
+          Uri.parse('${ApiConfig.wfhRequestsUrl}$requestId/reject/'),
           headers: await _getAuthHeaders(),
-          body: jsonEncode({'status': 'rejected', 'rejection_reason': reason}),
+          body: jsonEncode({'rejection_reason': reason}),
         ),
       );
       if (response.statusCode == 200) {
@@ -186,7 +192,7 @@ class WFHService {
         await AuthService.logout(isAutomatic: true);
         return ApiResponse(success: false, message: 'Session expired. Please login again.');
       }
-      return ApiResponse(success: false, message: 'Failed to reject request');
+      return ApiResponse(success: false, message: _refusal(response, 'Failed to reject request'));
     } catch (e) {
       return ApiResponse(success: false, message: 'Network error: ${e.toString()}');
     }

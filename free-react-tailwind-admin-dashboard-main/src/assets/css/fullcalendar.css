@@ -97,8 +97,8 @@
 
 .calendar-wrapper .fc-button-primary,
 .calendar-wrapper .fc-button-primary:disabled {
-    color: #4361ee !important;
-    border-color: #4361ee !important;
+    color: rgb(var(--brand)) !important;
+    border-color: rgb(var(--brand)) !important;
     background: transparent !important;
     box-shadow: none !important;
     font-weight: 600 !important;
@@ -107,56 +107,56 @@
 
 .calendar-wrapper .fc-button-primary:not(:disabled):hover,
 .calendar-wrapper .fc-button-primary:not(:disabled).fc-button-active {
-    background-color: #4361ee !important;
+    background-color: rgb(var(--brand)) !important;
     color: white !important;
 }
 
 .calendar-wrapper .fc-daygrid-event.info,
 .calendar-wrapper .fc-timegrid-event.info {
-    background-color: rgb(33 150 243 / 0.8);
-    border-color: rgb(33 150 243 / 0.8);
+    background-color: rgb(var(--brand));
+    border-color: rgb(var(--brand));
 }
 
 .calendar-wrapper .fc-daygrid-event.info:hover,
 .calendar-wrapper .fc-timegrid-event.info:hover {
-    background-color: #2196f3;
-    border-color: #2196f3;
+    background-color: rgb(var(--brand));
+    border-color: rgb(var(--brand));
 }
 
 .calendar-wrapper .fc-daygrid-event.primary,
 .calendar-wrapper .fc-timegrid-event.primary {
-    background-color: rgb(67 97 238 / 0.8);
-    border-color: rgb(67 97 238 / 0.8);
+    background-color: rgb(var(--brand));
+    border-color: rgb(var(--brand));
 }
 
 .calendar-wrapper .fc-daygrid-event.primary:hover,
 .calendar-wrapper .fc-timegrid-event.primary:hover {
-    background-color: #4361ee;
-    border-color: #4361ee;
+    background-color: rgb(var(--brand));
+    border-color: rgb(var(--brand));
 }
 
 .calendar-wrapper .fc-daygrid-event.success,
 .calendar-wrapper .fc-timegrid-event.success {
-    background-color: rgb(0 171 85 / 0.8);
-    border-color: rgb(0 171 85 / 0.8);
+    background-color: #047857;
+    border-color: #047857;
 }
 
 .calendar-wrapper .fc-daygrid-event.success:hover,
 .calendar-wrapper .fc-timegrid-event.success:hover {
-    background-color: #00ab55;
-    border-color: #00ab55;
+    background-color: #047857;
+    border-color: #047857;
 }
 
 .calendar-wrapper .fc-daygrid-event.danger,
 .calendar-wrapper .fc-timegrid-event.danger {
-    background-color: rgb(231 81 90 / 0.8);
-    border-color: rgb(231 81 90 / 0.8);
+    background-color: #e11d48;
+    border-color: #e11d48;
 }
 
 .calendar-wrapper .fc-daygrid-event.danger:hover,
 .calendar-wrapper .fc-timegrid-event.danger:hover {
-    background-color: #e7515a;
-    border-color: #e7515a;
+    background-color: #e11d48;
+    border-color: #e11d48;
 }
 
 .calendar-wrapper .fc-prev-button,
@@ -179,8 +179,8 @@
 .calendar-wrapper .fc-button.fc-next-button:hover,
 .dark .calendar-wrapper .fc-button.fc-prev-button:hover,
 .dark .calendar-wrapper .fc-button.fc-next-button:hover {
-    color: #4361ee !important;
-    border-color: #4361ee !important;
+    color: rgb(var(--brand)) !important;
+    border-color: rgb(var(--brand)) !important;
     background: transparent !important;
 }
 
@@ -269,4 +269,93 @@
 .dark .calendar-wrapper .fc-theme-standard .fc-popover-header {
   background-color: #0e1726;
   color: #888ea8;
+}
+
+/* Same look as the rest of the HR pages */
+.calendar-wrapper .fc-button-primary,
+.calendar-wrapper .fc-button-primary:disabled,
+.calendar-wrapper .fc-prev-button,
+.calendar-wrapper .fc-next-button {
+    min-height: 40px;
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 12px !important;
+    background: #fff !important;
+    color: #334155 !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+}
+.calendar-wrapper .fc-prev-button,
+.calendar-wrapper .fc-next-button {
+    min-width: 40px;
+    align-items: center;
+}
+.calendar-wrapper .fc-button-primary:disabled {
+    color: #64748b !important;
+    opacity: 1 !important;
+}
+.calendar-wrapper .fc-button-primary:not(:disabled):hover {
+    background: rgb(var(--brand) / 0.08) !important;
+    border-color: rgb(var(--brand) / 0.35) !important;
+    color: rgb(var(--brand)) !important;
+}
+.calendar-wrapper .fc-button-primary:not(:disabled).fc-button-active {
+    background: rgb(var(--brand)) !important;
+    border-color: rgb(var(--brand)) !important;
+    color: #fff !important;
+}
+.calendar-wrapper .fc-button:focus-visible {
+    box-shadow: 0 0 0 4px rgb(var(--brand) / 0.25) !important;
+}
+.ltr .calendar-wrapper .fc-button-group .fc-button:not(:first-child) {
+    margin-left: 6px !important;
+}
+.calendar-wrapper .fc-toolbar-title {
+    font-size: 1.125rem !important;
+    font-weight: 800;
+    color: #0f172a;
+}
+.calendar-wrapper table th.fc-day {
+    padding: 10px 12px;
+    background: rgb(var(--brand) / 0.05);
+    font-size: 13px;
+    color: #475569;
+}
+.calendar-wrapper table td .fc-daygrid-day-number {
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #334155;
+}
+.calendar-wrapper .fc .fc-daygrid-day.fc-day-today,
+.calendar-wrapper .fc .fc-timegrid-col.fc-day-today {
+    background: rgb(var(--brand) / 0.08);
+}
+.calendar-wrapper .fc-day-today .fc-daygrid-day-number {
+    font-weight: 800;
+    color: rgb(var(--brand));
+}
+.calendar-wrapper .fc-event {
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+}
+.calendar-wrapper .fc-daygrid-event.info,
+.calendar-wrapper .fc-daygrid-event.success,
+.calendar-wrapper .fc-daygrid-event.danger {
+    padding: 2px 6px;
+    color: #fff;
+}
+.calendar-wrapper .fc-daygrid-event-dot {
+    display: none;
+}
+@media (max-width: 640px) {
+    .calendar-wrapper .fc-daygrid-event {
+        font-size: 11px;
+        padding: 1px 3px !important;
+    }
+    .calendar-wrapper table th.fc-day {
+        padding: 8px 2px;
+        font-size: 12px;
+    }
 }

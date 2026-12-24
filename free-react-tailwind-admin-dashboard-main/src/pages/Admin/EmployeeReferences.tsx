@@ -1,340 +1,153 @@
-import { Fragment, useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconPencil from '../../components/Icon/IconPencil';
-import IconX from '../../components/Icon/IconX';
+import { useState } from 'react';
 import IconUsersGroup from '../../components/Icon/IconUsersGroup';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import PageHeader from '../../components/Common/PageHeader';
+import { AdminPage, API_BASE_URL, apiRequest, Badge, Button, Column, DetailGrid, FilterSelect, formatDate, FormField, FormModal, Identity, notifyError, notifySuccess, ServerTable, Tone, usePage, useServerTable } from '../../components/Master';
 
-import Modal from '../../components/Common/Modal';
-import Button, { IconButton } from '../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/employee/employeereference/`;
-
-type EmployeeReference = {
+type Status = 'Pending' | 'Approved' | 'Rejected';
+type Reference = {
     id: number;
-    employee: number;
     employee_name?: string;
     employee_id?: string;
-    employee_email?: string;
-    employee_designation?: string;
-    employee_department?: string;
     name: string;
     designation: string;
     contact_number: string;
     email: string;
     resume?: string | null;
-    status: 'Pending' | 'Approved' | 'Rejected';
+    status: Status;
     admin_comment?: string | null;
     submitted_at: string;
-    updated_at: string;
 };
+const ENDPOINT = '/employee/employeereference/';
+const TONE: Record<Status, Tone> = { Pending: 'warning', Approved: 'success', Rejected: 'danger' };
+const STATUSES: Status[] = ['Pending', 'Approved', 'Rejected'];
 
 const AdminEmployeeReferences = () => {
-    const dispatch = useDispatch();
-    const [rows, setRows] = useState<EmployeeReference[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    const [editModalOpen, setEditModalOpen] = useState(false);
-    const [selectedRef, setSelectedRef] = useState<EmployeeReference | null>(null);
-    const [editStatus, setEditStatus] = useState<'Pending' | 'Approved' | 'Rejected'>('Pending');
-    const [adminComment, setAdminComment] = useState('');
+    usePage('Employee references');
+    const table = useServerTable<Reference>({ endpoint: ENDPOINT, filters: { status: '' } });
+    const [open, setOpen] = useState<Reference | null>(null);
+    const [form, setForm] = useState({ status: 'Pending' as Status, comment: '' });
     const [saving, setSaving] = useState(false);
 
-    useEffect(() => {
-        dispatch(setPageTitle('Employee References'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchReferences();
-        }, 400);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search, statusFilter, page, pageSize]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        return headers;
-    };
-
-    const resolveUrl = (value?: string | null) => {
-        if (!value) return null;
-        return value.startsWith('http') ? value : `${API_BASE_URL}${value.startsWith('/') ? '' : '/'}${value}`;
-    };
-
-    const fetchReferences = async () => {
-        setLoading(true);
-        try {
-            const url = new URL(API_URL);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('page_size', pageSize.toString());
-            if (search.trim()) url.searchParams.append('search', search.trim());
-            if (statusFilter !== 'All') url.searchParams.append('status', statusFilter);
-
-            const res = await fetch(url.toString(), { headers: getHeaders() });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.results) {
-                    setRows(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(Math.max(1, Math.ceil(data.count / pageSize)));
-                } else {
-                    setRows(data);
-                    setTotalCount(Array.isArray(data) ? data.length : 0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (e) {
-            console.error('Error fetching employee references', e);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const openEditModal = async (id: number) => {
-        try {
-            const res = await fetch(`${API_URL}${id}/`, { headers: getHeaders() });
-            if (res.ok) {
-                const data = await res.json();
-                setSelectedRef(data);
-                setEditStatus(data.status);
-                setAdminComment(data.admin_comment || '');
-                setEditModalOpen(true);
-            }
-        } catch (e) {
-            console.error('Error loading employee reference', e);
-        }
-    };
-
-    const saveReview = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        if (!selectedRef) return;
+    const save = async () => {
+        if (!open) return;
         setSaving(true);
         try {
-            const res = await fetch(`${API_URL}${selectedRef.id}/review/`, {
-                method: 'PATCH',
-                headers: getHeaders(),
-                body: JSON.stringify({
-                    status: editStatus,
-                    admin_comment: adminComment,
-                }),
-            });
-            if (res.ok) {
-                Swal.fire({ title: 'Updated!', text: 'Reference review updated successfully.', icon: 'success', customClass: { popup: 'sweet-alerts' } });
-                setEditModalOpen(false);
-                setSelectedRef(null);
-                fetchReferences();
-            } else {
-                const err = await res.json().catch(() => null);
-                Swal.fire({ title: 'Error!', text: err ? JSON.stringify(err) : 'Failed to update reference.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch {
-            Swal.fire({ title: 'Error!', text: 'Failed to update reference.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
+            await apiRequest(`${ENDPOINT}${open.id}/review/`, { method: 'PATCH', body: { status: form.status, admin_comment: form.comment.trim() } });
+            notifySuccess('Review saved');
+            setOpen(null);
+            table.reload();
+        } catch (e: any) {
+            notifyError(e.message, 'Review was not saved');
         } finally {
             setSaving(false);
         }
     };
 
-    const columns: Column<EmployeeReference>[] = [
+    const resume = (r: Reference) =>
+        r.resume ? (
+            <a className="rounded font-bold text-brand hover:underline" href={new URL(r.resume, API_BASE_URL).href} target="_blank" rel="noreferrer">
+                Open resume
+            </a>
+        ) : (
+            'Not attached'
+        );
+
+    const columns: Column<Reference>[] = [
+        { key: 'name', header: 'Person referred', render: (r) => <Identity name={r.name} secondary={r.designation} /> },
         {
-            key: 'id',
-            title: '#',
-            width: '60px',
-            align: 'center',
-            render: (_val, _row, idx) => <span className="font-semibold text-gray-500">{(idx ?? 0) + 1}</span>,
-        },
-        {
-            key: 'employee',
-            title: 'Employee',
-            sortable: true,
-            render: (_val, ref) => (
-                <div>
-                    <div className="font-semibold text-gray-800 dark:text-white-light">{ref.employee_name || '-'}</div>
-                    <div className="text-xs text-gray-500">{ref.employee_id || '-'}</div>
-                </div>
+            key: 'by',
+            header: 'Referred by',
+            render: (r) => (
+                <>
+                    <span className="block font-semibold text-slate-800">{r.employee_name || 'Unknown'}</span>
+                    <span className="block text-xs text-slate-500">{r.employee_id}</span>
+                </>
             ),
         },
         {
-            key: 'name',
-            title: 'Reference Name',
-            sortable: true,
-            render: (_val, ref) => <span className="font-semibold text-gray-800 dark:text-white-light">{ref.name}</span>,
-        },
-        {
-            key: 'designation',
-            title: 'Designation',
-            sortable: true,
-            render: (_val, ref) => <span className="text-gray-600 dark:text-gray-300">{ref.designation}</span>,
-        },
-        {
-            key: 'email',
-            title: 'Email',
-            render: (_val, ref) => <span className="text-gray-600 dark:text-gray-300">{ref.email}</span>,
-        },
-        {
-            key: 'contact_number',
-            title: 'Contact',
-            render: (_val, ref) => <span className="text-gray-600 dark:text-gray-300">{ref.contact_number}</span>,
-        },
-        {
-            key: 'resume',
-            title: 'Resume',
-            render: (_val, ref) => (
-                resolveUrl(ref.resume) ? (
-                    <a className="text-brand hover:underline font-semibold" href={resolveUrl(ref.resume)!} target="_blank" rel="noreferrer">
-                        View Resume
-                    </a>
-                ) : (
-                    <span className="text-gray-400">-</span>
-                )
+            key: 'contact',
+            header: 'Contact',
+            hideBelow: 'lg',
+            render: (r) => (
+                <>
+                    <span className="block break-all">{r.email}</span>
+                    <span className="block text-xs text-slate-500">{r.contact_number}</span>
+                </>
             ),
         },
+        { key: 'resume', header: 'Resume', render: resume },
+        { key: 'submitted', header: 'Sent on', render: (r) => formatDate(r.submitted_at) },
         {
             key: 'status',
-            title: 'Status',
-            sortable: true,
-            render: (_val, ref) => (
-                <span
-                    className={`badge ${
-                        ref.status === 'Approved'
-                            ? 'badge-outline-success text-success bg-success/10'
-                            : ref.status === 'Rejected'
-                              ? 'badge-outline-danger text-danger bg-danger/10'
-                              : 'badge-outline-warning text-warning bg-warning/10'
-                    }`}
-                >
-                    {ref.status}
-                </span>
+            header: 'Status',
+            render: (r) => (
+                <Badge tone={TONE[r.status]} dot>
+                    {r.status}
+                </Badge>
             ),
-        },
-        {
-            key: 'admin_comment',
-            title: 'Admin Comment',
-            render: (_val, ref) => <span className="text-gray-500 max-w-[200px] truncate block" title={ref.admin_comment || ''}>{ref.admin_comment || '-'}</span>,
-        },
-        {
-            key: 'submitted_at',
-            title: 'Submitted',
-            sortable: true,
-            render: (_val, ref) => <span className="text-gray-500">{new Date(ref.submitted_at).toLocaleDateString()}</span>,
         },
         {
             key: 'actions',
-            title: 'Actions',
-            align: 'center',
-            width: '100px',
-            render: (_val, ref) => (
-                <IconButton tone="primary"
-                    type="button"
-                    
-                    onClick={() => openEditModal(ref.id)}
-                    title="Review Referral"
+            header: 'Actions',
+            align: 'right',
+            render: (r) => (
+                <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                        setOpen(r);
+                        setForm({ status: r.status, comment: r.admin_comment || '' });
+                    }}
                 >
-                    <IconPencil className="w-4 h-4" />
-                </IconButton>
+                    Review
+                </Button>
             ),
         },
     ];
 
     return (
-        <div className="space-y-6">
-            <PageHeader
-                title="Employee References"
-                subtitle="Review and process candidate referrals submitted by internal company team members."
-                icon={<IconUsersGroup />}
-                badge="Employee Referrals"
-                variant="indigo"
-            />
-
-            <DataTable
+        <AdminPage description="People your employees have recommended for a job.">
+            <ServerTable
+                table={table}
                 columns={columns}
-                data={rows}
-                loading={loading}
-                page={page}
-                pageSize={pageSize}
-                totalCount={totalCount}
-                onPageChange={(p) => setPage(p)}
-                onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(val) => { setSearch(val); setPage(1); }}
-                searchPlaceholder="Search references by candidate, employee, email..."
-                onRefresh={fetchReferences}
-                filters={
-                    <select
-                        className="form-select text-xs py-1.5 px-3 rounded-lg border-[#cbd5e1] dark:border-[#1e293b] dark:bg-[#121e32] focus:border-brand focus:ring-1 focus:ring-brand font-semibold"
-                        value={statusFilter}
-                        onChange={(e) => {
-                            setStatusFilter(e.target.value as any);
-                            setPage(1);
-                        }}
-                    >
-                        <option value="All">All Status</option>
-                        <option value="Pending">Pending</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Rejected">Rejected</option>
-                    </select>
-                }
+                rowKey={(r) => r.id}
+                noun="references"
+                title="References"
+                searchPlaceholder="Candidate, employee or email"
+                filters={<FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={STATUSES.map((s) => ({ value: s, label: s }))} />}
+                emptyIcon={<IconUsersGroup />}
+                emptyTitle="No references yet"
+                emptyDescription="When an employee refers someone, you can review them here."
             />
-
-            <Modal open={editModalOpen} onClose={() => setEditModalOpen(false)} title="Review Employee Reference" size="2xl">
-                {selectedRef && (
-                    <form onSubmit={saveReview} className="space-y-5">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div><label className="font-semibold mb-1 block">Employee</label><input className="form-input" value={selectedRef.employee_name || ''} disabled /></div>
-                            <div><label className="font-semibold mb-1 block">Reference Name</label><input className="form-input" value={selectedRef.name} disabled /></div>
-                            <div><label className="font-semibold mb-1 block">Designation</label><input className="form-input" value={selectedRef.designation} disabled /></div>
-                            <div><label className="font-semibold mb-1 block">Contact</label><input className="form-input" value={selectedRef.contact_number} disabled /></div>
-                            <div><label className="font-semibold mb-1 block">Email</label><input className="form-input" value={selectedRef.email} disabled /></div>
-                            <div>
-                                <label className="font-semibold mb-1 block">Resume</label>
-                                {resolveUrl(selectedRef.resume) ? (
-                                    <a className="text-primary underline" href={resolveUrl(selectedRef.resume)!} target="_blank" rel="noreferrer">
-                                        View Resume
-                                    </a>
-                                ) : (
-                                    <div className="text-gray-400 text-sm">No resume</div>
-                                )}
-                            </div>
+            <FormModal open={!!open} onClose={() => setOpen(null)} size="lg" title="Review reference" saving={saving} submitLabel="Save review" onSubmit={save}>
+                {open && (
+                    <div className="space-y-6">
+                        <DetailGrid
+                            items={[
+                                ['Person referred', open.name],
+                                ['Designation', open.designation],
+                                ['Referred by', open.employee_name],
+                                ['Contact number', open.contact_number],
+                                ['Email', open.email],
+                                ['Resume', resume(open)],
+                            ]}
+                        />
+                        <div className="space-y-4 border-t border-slate-100 pt-5">
+                            <FormField label="Decision" htmlFor="ref-status">
+                                <select id="ref-status" className="form-select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Status })}>
+                                    {STATUSES.map((s) => (
+                                        <option key={s}>{s}</option>
+                                    ))}
+                                </select>
+                            </FormField>
+                            <FormField label="Comment" htmlFor="ref-comment" hint="The employee who made the reference can read this.">
+                                <textarea id="ref-comment" className="form-textarea min-h-[110px]" value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} />
+                            </FormField>
                         </div>
-
-                        <div>
-                            <label className="font-semibold mb-1 block">Status</label>
-                            <select className="form-select" value={editStatus} onChange={(e) => setEditStatus(e.target.value as any)} disabled={saving}>
-                                <option value="Pending">Pending</option>
-                                <option value="Approved">Approved</option>
-                                <option value="Rejected">Rejected</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label className="font-semibold mb-1 block">Admin Comment</label>
-                            <textarea className="form-textarea min-h-[120px]" value={adminComment} onChange={(e) => setAdminComment(e.target.value)} disabled={saving} />
-                        </div>
-
-                        <div className="flex justify-end items-center gap-3 mt-8">
-                            <Button variant="outline-danger" type="button"  onClick={() => setEditModalOpen(false)}>Cancel</Button>
-                            <Button type="submit"  disabled={saving}>
-                                {saving ? 'Saving...' : 'Save Review'}
-                            </Button>
-                        </div>
-                    </form>
+                    </div>
                 )}
-
-            </Modal>
-        </div>
+            </FormModal>
+        </AdminPage>
     );
 };
 
 export default AdminEmployeeReferences;
-

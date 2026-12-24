@@ -1,598 +1,229 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import IconPlus from '../../components/Icon/IconPlus';
-import IconSearch from '../../components/Icon/IconSearch';
-import IconPencil from '../../components/Icon/IconPencil';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
+import { useState } from 'react';
+import IconBook from '../../components/Icon/IconBook';
 import IconEye from '../../components/Icon/IconEye';
-import IconX from '../../components/Icon/IconX';
-import IconOpenBook from '../../components/Icon/IconOpenBook';
-import DataTable, { Column } from '../../components/Common/DataTable';
-import PageHeader from '../../components/Common/PageHeader';
-import LearningCornerDetailModal, { sanitizeLearningCornerLinks } from './LearningCornerDetailModal';
+import IconPlus from '../../components/Icon/IconPlus';
+import { AdminPage, apiRequest, Badge, Button, Column, confirmDanger, EditDelete, FilterSelect, FormField, FormModal, IconButton, notifyError, Segmented, ServerTable, useCrud, usePage, useServerTable } from '../../components/Master';
+import LearningCornerDetailModal, { LearningCornerPreviewMedia, LearningCornerPreviewResource, sanitizeLearningCornerLinks } from './LearningCornerDetailModal';
 
-import Modal from '../../components/Common/Modal';
-import Button from '../../components/Common/Button';
-import CardGrid from '../../components/Common/CardGrid';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/app/learning-corner/`;
-
-type LearningCornerMediaItem = {
-    id: number | null;
-    url: string;
-    media_type: 'image' | 'video' | 'document';
-    filename: string;
+type Item = LearningCornerPreviewResource;
+type Form = { title: string; description: string; links: { title: string; url: string }[] };
+const ENDPOINT = '/app/learning-corner/';
+const TYPES = [
+    { value: 'image', label: 'Images' },
+    { value: 'video', label: 'Videos' },
+    { value: 'document', label: 'Documents' },
+];
+const contents = (item: Item) => {
+    const count = (type: string) => (item.media || []).filter((m) => m.media_type === type).length;
+    return [...['image', 'video', 'document'].map((t) => [count(t), t] as const), [sanitizeLearningCornerLinks(item.links).length, 'link'] as const].filter(([n]) => n).map(([n, t]) => `${n} ${t}${n === 1 ? '' : 's'}`);
 };
-
-type LearningCornerItem = {
-    id: number;
-    title: string;
-    description?: string | null;
-    image?: string | null;
-    video?: string | null;
-    document?: string | null;
-    image_url?: string | null;
-    video_url?: string | null;
-    document_url?: string | null;
-    links?: { title: string; url: string }[] | null;
-    media?: LearningCornerMediaItem[];
-};
-
-type FilterType = 'all' | 'image' | 'video' | 'document';
-
-const itemHasMediaType = (item: LearningCornerItem, ft: FilterType): boolean => {
-    if (ft === 'all') return true;
-    const media = item.media ?? [];
-    if (media.some((m) => m.media_type === ft)) return true;
-    if (ft === 'image') return !!(item.image_url || item.image);
-    if (ft === 'video') return !!(item.video_url || item.video);
-    if (ft === 'document') return !!(item.document_url || item.document);
-    return false;
-};
-type SortType = 'newest' | 'oldest' | 'az';
-type ViewType = 'card' | 'table';
+const Contents = ({ item }: { item: Item }) => (
+    <span className="flex flex-wrap justify-end gap-1.5 md:justify-start">
+        {contents(item).map((c) => (
+            <Badge key={c} tone="primary">
+                {c}
+            </Badge>
+        ))}
+        {!contents(item).length && <span className="text-slate-500">Text only</span>}
+    </span>
+);
 
 const AdminLearningCorner = () => {
-    const dispatch = useDispatch();
-    const [items, setItems] = useState<LearningCornerItem[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-    const [search, setSearch] = useState('');
-    const [filterType, setFilterType] = useState<FilterType>('all');
-    const [sortType, setSortType] = useState<SortType>('newest');
-    const [viewType, setViewType] = useState<ViewType>('card');
-    const [currentPage, setCurrentPage] = useState(1);
-    const [itemsPerPage, setItemsPerPage] = useState(6);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [editingItem, setEditingItem] = useState<LearningCornerItem | null>(null);
-    const [previewItem, setPreviewItem] = useState<LearningCornerItem | null>(null);
-    const [formData, setFormData] = useState({
-        title: '',
-        description: '',
-        links: [] as { title: string; url: string }[],
+    usePage('Learning corner');
+    const [view, setView] = useState<'cards' | 'table'>('cards');
+    const [preview, setPreview] = useState<Item | null>(null);
+    const [files, setFiles] = useState<File[]>([]);
+    const [media, setMedia] = useState<LearningCornerPreviewMedia[]>([]);
+    const table = useServerTable<Item>({ endpoint: ENDPOINT, pageSize: 20, filters: { media_type: '', sort: 'newest' } });
+    const crud = useCrud<Item, Form>({
+        endpoint: ENDPOINT,
+        blank: { title: '', description: '', links: [] },
+        toForm: (r) => ({ title: r.title, description: r.description || '', links: sanitizeLearningCornerLinks(r.links) }),
+        noun: 'resource',
+        onSaved: table.reload,
     });
-    const [pendingMediaFiles, setPendingMediaFiles] = useState<File[]>([]);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Learning Corner'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchItems();
-        }, 400);
-        return () => clearTimeout(handler);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search, currentPage, itemsPerPage, filterType, sortType]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {};
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
+    const { form, set, editing } = crud;
+    const start = (open: () => void, item?: Item) => {
+        setFiles([]);
+        setMedia(item?.media || []);
+        open();
     };
-
-    const fetchItems = async () => {
-        setLoading(true);
+    const save = () => {
+        const bad = form.links.find((l) => l.url.trim() && !sanitizeLearningCornerLinks([l]).length);
+        if (bad) return notifyError(`“${bad.url}” is not a web address. It should look like https://example.com.`, 'Check the link');
+        const data = new FormData();
+        data.append('title', form.title.trim());
+        data.append('description', form.description.trim());
+        data.append('links', JSON.stringify(sanitizeLearningCornerLinks(form.links)));
+        files.forEach((f) => data.append('media_files', f));
+        return crud.save(data);
+    };
+    const removeMedia = async (m: LearningCornerPreviewMedia) => {
+        if (!(await confirmDanger(`Remove ${m.filename || 'this file'}?`, 'The file is deleted right away.', 'Remove file'))) return;
         try {
-            const url = new URL(API_URL);
-            url.searchParams.append('page', currentPage.toString());
-            url.searchParams.append('page_size', itemsPerPage.toString());
-            if (search.trim()) url.searchParams.append('search', search.trim());
-            if (filterType !== 'all') url.searchParams.append('media_type', filterType);
-            url.searchParams.append('sort', sortType);
-
-            const response = await fetch(url.toString(), { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.results) {
-                    setItems(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(Math.max(1, Math.ceil(data.count / itemsPerPage)));
-                } else {
-                    const nextItems = Array.isArray(data) ? data : [];
-                    setItems(nextItems);
-                    setTotalCount(nextItems.length);
-                    setTotalPages(1);
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching learning corner items:', error);
-        } finally {
-            setLoading(false);
+            await apiRequest(`${ENDPOINT}${editing!.id}/media/${m.id}/`, { method: 'DELETE' });
+            setMedia((list) => list.filter((x) => x.id !== m.id));
+            table.reload();
+        } catch (e: any) {
+            notifyError(e.message, 'The file was not removed');
         }
     };
+    const setLink = (i: number, patch: Partial<Form['links'][number]>) => set('links', form.links.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
-    const filteredItems = items; // filtering and sorting are done by the backend
-
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [search, itemsPerPage]);
-
-    const resetForm = () => {
-        setFormData({ title: '', description: '', links: [] });
-        setPendingMediaFiles([]);
-        setEditingItem(null);
-    };
-
-    const openCreateModal = () => {
-        resetForm();
-        setModalOpen(true);
-    };
-
-    const openEditModal = (item: LearningCornerItem) => {
-        setEditingItem(item);
-        setFormData({
-            title: item.title || '',
-            description: item.description || '',
-            links: sanitizeLearningCornerLinks(item.links),
-        });
-        setPendingMediaFiles([]);
-        setModalOpen(true);
-    };
-
-    const buildAssetUrl = (value?: string | null) => {
-        if (!value) return null;
-        return value.startsWith('http') ? value : `${API_BASE_URL}${value}`;
-    };
-
-    const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setSaving(true);
-        try {
-            const payload = new FormData();
-            payload.append('title', formData.title);
-            payload.append('description', formData.description);
-            payload.append('links', JSON.stringify(sanitizeLearningCornerLinks(formData.links)));
-            pendingMediaFiles.forEach((file) => {
-                payload.append('media_files', file);
-            });
-
-            const response = await fetch(editingItem ? `${API_URL}${editingItem.id}/` : API_URL, {
-                method: editingItem ? 'PATCH' : 'POST',
-                headers: getHeaders(),
-                body: payload,
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: editingItem ? 'Updated!' : 'Created!',
-                    text: editingItem ? 'Learning resource updated successfully.' : 'Learning resource created successfully.',
-                    icon: 'success',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-                setModalOpen(false);
-                resetForm();
-                await fetchItems();
-            } else {
-                const err = await response.json().catch(() => null);
-                Swal.fire({
-                    title: 'Error!',
-                    text: err ? JSON.stringify(err) : 'Failed to save learning resource.',
-                    icon: 'error',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-            }
-        } catch {
-            Swal.fire({ title: 'Error!', text: 'Failed to save learning resource.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleDelete = async (item: LearningCornerItem) => {
-        const result = await Swal.fire({
-            title: 'Delete resource?',
-            text: `Delete "${item.title}"?`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-            cancelButtonText: 'Cancel',
-            customClass: { popup: 'sweet-alerts' },
-        });
-
-        if (!result.isConfirmed) return;
-
-        try {
-            const response = await fetch(`${API_URL}${item.id}/`, {
-                method: 'DELETE',
-                headers: getHeaders(),
-            });
-
-            if (response.ok || response.status === 204) {
-                Swal.fire({ title: 'Deleted!', text: 'Learning resource deleted.', icon: 'success', customClass: { popup: 'sweet-alerts' } });
-                await fetchItems();
-            } else {
-                const err = await response.json().catch(() => null);
-                Swal.fire({ title: 'Error!', text: err ? JSON.stringify(err) : 'Failed to delete learning resource.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch {
-            Swal.fire({ title: 'Error!', text: 'Failed to delete learning resource.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        }
-    };
-
-    const handleDeleteMedia = async (resourceId: number, mediaId: number) => {
-        const result = await Swal.fire({
-            title: 'Remove file?',
-            text: 'This file will be permanently removed from this resource.',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Remove',
-            customClass: { popup: 'sweet-alerts' },
-        });
-        if (!result.isConfirmed) return;
-        try {
-            const response = await fetch(`${API_URL}${resourceId}/media/${mediaId}/`, {
-                method: 'DELETE',
-                headers: getHeaders(),
-            });
-            if (response.ok || response.status === 204) {
-                await fetchItems();
-                setEditingItem((prev) => {
-                    if (!prev || prev.id !== resourceId) return prev;
-                    return { ...prev, media: (prev.media || []).filter((m) => m.id !== mediaId) };
-                });
-                Swal.fire({ title: 'Removed', icon: 'success', timer: 1500, showConfirmButton: false, customClass: { popup: 'sweet-alerts' } });
-            } else {
-                Swal.fire({ title: 'Error', text: 'Could not remove file.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-            }
-        } catch {
-            Swal.fire({ title: 'Error', text: 'Could not remove file.', icon: 'error', customClass: { popup: 'sweet-alerts' } });
-        }
-    };
-
-    const getBadges = (item: LearningCornerItem) => {
-        const badges: string[] = [];
-        const media = item.media ?? [];
-        const ni = media.filter((m) => m.media_type === 'image').length;
-        const nv = media.filter((m) => m.media_type === 'video').length;
-        const nd = media.filter((m) => m.media_type === 'document').length;
-        if (ni) badges.push(ni === 1 ? 'Image' : `${ni} Images`);
-        if (nv) badges.push(nv === 1 ? 'Video' : `${nv} Videos`);
-        if (nd) badges.push(nd === 1 ? 'Document' : `${nd} Documents`);
-        const linkCount = sanitizeLearningCornerLinks(item.links).length;
-        if (linkCount > 0) badges.push(`${linkCount} Link(s)`);
-        return badges;
-    };
-
-    const columns: Column<LearningCornerItem>[] = [
-        {
-            key: 'title',
-            title: 'Title',
-            sortable: true,
-            render: (_val, item: LearningCornerItem) => (
-                <span className="font-semibold text-gray-800 dark:text-white-light">{item.title}</span>
-            ),
-        },
-        {
-            key: 'description',
-            title: 'Description',
-            render: (_val, item: LearningCornerItem) => (
-                <p className="text-gray-500 dark:text-gray-400 max-w-sm truncate text-xs">{item.description || '-'}</p>
-            ),
-        },
-        {
-            key: 'assets',
-            title: 'Assets',
-            render: (_val, item: LearningCornerItem) => (
-                <div className="flex flex-wrap gap-1.5">
-                    {getBadges(item).length ? (
-                        getBadges(item).map((badge) => (
-                            <span key={badge} className="badge badge-outline-primary text-[11px] py-0.5">
-                                {badge}
-                            </span>
-                        ))
-                    ) : (
-                        <span className="text-gray-400 text-xs">No assets</span>
-                    )}
-                </div>
-            ),
-        },
-        {
-            key: 'actions',
-            title: 'Actions',
-            align: 'center',
-            width: '120px',
-            render: (_val, item: LearningCornerItem) => (
-                <div className="flex items-center justify-center gap-2">
-                    <button type="button" className="text-info hover:opacity-80" onClick={() => setPreviewItem(item)} title="Preview">
-                        <IconEye className="w-4 h-4" />
-                    </button>
-                    <button type="button" className="text-primary hover:opacity-80" onClick={() => openEditModal(item)} title="Edit">
-                        <IconPencil className="w-4 h-4" />
-                    </button>
-                    <button type="button" className="text-danger hover:opacity-80" onClick={() => handleDelete(item)} title="Delete">
-                        <IconTrashLines className="w-4 h-4" />
-                    </button>
-                </div>
-            ),
-        },
-    ];
-
-    const filterControls = (
-        <div className="flex flex-wrap items-center gap-2">
-            <select className="form-select w-36 text-xs" value={filterType} onChange={(e) => { setFilterType(e.target.value as FilterType); setCurrentPage(1); }}>
-                <option value="all">All Types</option>
-                <option value="image">Images Only</option>
-                <option value="video">Videos Only</option>
-                <option value="document">Documents Only</option>
-            </select>
-            <select className="form-select w-32 text-xs" value={sortType} onChange={(e) => { setSortType(e.target.value as SortType); setCurrentPage(1); }}>
-                <option value="newest">Newest First</option>
-                <option value="oldest">Oldest First</option>
-                <option value="az">A-Z</option>
-            </select>
-            <select className="form-select w-28 text-xs" value={viewType} onChange={(e) => setViewType(e.target.value as ViewType)}>
-                <option value="card">Card View</option>
-                <option value="table">Table View</option>
-            </select>
+    const actions = (r: Item) => (
+        <div className="flex justify-end">
+            <IconButton label={`Open ${r.title}`} onClick={() => setPreview(r)}>
+                <IconEye />
+            </IconButton>
+            <EditDelete name={r.title} onEdit={() => start(() => crud.edit(r), r)} onDelete={() => crud.remove(r, r.title, 'Its files and links are deleted too.')} />
         </div>
     );
+    const add = (
+        <Button onClick={() => start(crud.add)}>
+            <IconPlus /> Add resource
+        </Button>
+    );
+    const columns: Column<Item>[] = [
+        { key: 'title', header: 'Title', render: (r) => <span className="font-semibold text-slate-900">{r.title}</span> },
+        { key: 'description', header: 'Description', render: (r) => <span className="line-clamp-2 max-w-sm">{r.description || 'None'}</span> },
+        { key: 'contents', header: 'Contents', render: (r) => <Contents item={r} /> },
+        { key: 'actions', header: 'Actions', align: 'right', render: actions },
+    ];
 
     return (
-        <div>
-            <PageHeader
-                title="Learning Corner"
-                subtitle="Curate multimedia educational libraries, professional training materials, and company learning resources."
-                icon={<IconOpenBook />}
-                badge="Learning & Development"
-                variant="purple"
-                actions={
-                    <Button type="button"  onClick={() => openCreateModal()}>
-                        <IconPlus className="w-4 h-4" /> Add Material
-                    </Button>
+        <AdminPage description="Videos, documents and links that help your employees learn." actions={add}>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(r) => r.id}
+                noun="resources"
+                title="Resources"
+                searchPlaceholder="Title or description"
+                filters={
+                    <>
+                        <FilterSelect label="Type" allLabel="All types" value={table.filters.media_type} onChange={(v) => table.setFilter('media_type', v)} options={TYPES} />
+                        <FilterSelect
+                            label="Order"
+                            allLabel="Newest first"
+                            value={table.filters.sort === 'newest' ? '' : table.filters.sort}
+                            onChange={(v) => table.setFilter('sort', v || 'newest')}
+                            options={[
+                                { value: 'oldest', label: 'Oldest first' },
+                                { value: 'az', label: 'A to Z' },
+                            ]}
+                        />
+                        <Segmented
+                            label="View"
+                            value={view}
+                            onChange={setView}
+                            options={[
+                                { value: 'cards', label: 'Cards' },
+                                { value: 'table', label: 'Table' },
+                            ]}
+                        />
+                    </>
                 }
+                renderCard={
+                    view === 'cards'
+                        ? (r) => {
+                              const cover = r.media?.find((m) => m.media_type === 'image')?.url;
+                              return (
+                                  <article className="flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80">
+                                      {cover ? (
+                                          <img src={cover} alt="" loading="lazy" className="h-36 w-full object-cover" />
+                                      ) : (
+                                          <span className="flex h-36 items-center justify-center bg-brand-50 text-brand [&>svg]:h-9 [&>svg]:w-9">
+                                              <IconBook />
+                                          </span>
+                                      )}
+                                      <div className="flex flex-1 flex-col p-4">
+                                          <h3 className="font-bold text-slate-900">{r.title}</h3>
+                                          <p className="mt-1 line-clamp-3 text-sm text-slate-600">{r.description}</p>
+                                          <div className="mt-auto flex items-end justify-between gap-2 pt-3">
+                                              <span className="flex flex-wrap gap-1.5 pb-2">
+                                                  <Contents item={r} />
+                                              </span>
+                                              <span className="-mb-2 -mr-2 shrink-0">{actions(r)}</span>
+                                          </div>
+                                      </div>
+                                  </article>
+                              );
+                          }
+                        : undefined
+                }
+                emptyIcon={<IconBook />}
+                emptyTitle="No resources yet"
+                emptyDescription="Share a video, document or useful link with your employees."
+                emptyAction={add}
             />
 
-            {viewType === 'table' ? (
-                <DataTable
-                    columns={columns}
-                    data={filteredItems}
-                    loading={loading}
-                    page={currentPage}
-                    pageSize={itemsPerPage}
-                    totalCount={totalCount}
-                    onPageChange={(p) => setCurrentPage(p)}
-                    onPageSizeChange={(sz) => {
-                        setItemsPerPage(sz);
-                        setCurrentPage(1);
-                    }}
-                    searchValue={search}
-                    onSearchChange={(val) => {
-                        setSearch(val);
-                        setCurrentPage(1);
-                    }}
-                    searchPlaceholder="Search learning resources..."
-                    onRefresh={fetchItems}
-                    filters={filterControls}
-                    actionButton={
-                        <Button type="button"  onClick={openCreateModal}>
-                            <IconPlus /> Add Resource
-                        </Button>
-                    }
-                />
-            ) : (
-                <>
-                    <CardGrid
-                        items={filteredItems}
-                        loading={loading}
-                        page={currentPage}
-                        pageSize={itemsPerPage}
-                        totalCount={totalCount}
-                        pageSizeOptions={[6, 12, 24]}
-                        onPageChange={setCurrentPage}
-                        onPageSizeChange={(sz) => { setItemsPerPage(sz); setCurrentPage(1); }}
-                        searchValue={search}
-                        onSearchChange={(v) => { setSearch(v); setCurrentPage(1); }}
-                        searchPlaceholder="Search learning resources..."
-                        emptyMessage="No learning resources found"
-                        entityLabel="resources"
-                        cols={3}
-                        onRefresh={fetchItems}
-                        actions={
-                            <Button type="button" onClick={openCreateModal}><IconPlus /> Add Resource</Button>
-                        }
-                        filters={
-                            <>
-{filterControls}
-                            </>
-                        }
-                        renderCard={(item) => (
-                                <div className="panel overflow-hidden border-0 shadow-md">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div>
-                                            <h3 className="text-lg font-bold">{item.title}</h3>
-                                            <p className="text-sm text-gray-500 mt-1 line-clamp-3">{item.description || 'No description available.'}</p>
-                                        </div>
-                                        <div className="flex items-center gap-1">
-                                            <button type="button" className="text-info hover:text-info-dark" onClick={() => setPreviewItem(item)}>
-                                                <IconEye className="w-5 h-5" />
-                                            </button>
-                                            <button type="button" className="text-primary hover:text-primary-dark" onClick={() => openEditModal(item)}>
-                                                <IconPencil className="w-5 h-5" />
-                                            </button>
-                                            <button type="button" className="text-danger hover:text-danger-dark" onClick={() => handleDelete(item)}>
-                                                <IconTrashLines className="w-5 h-5" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div className="mt-4 flex flex-wrap gap-2">
-                                        {getBadges(item).map((badge) => (
-                                            <span key={badge} className="badge badge-outline-primary">
-                                                {badge}
-                                            </span>
-                                        ))}
-                                    </div>
-                                </div>
-
-                            )}
-                    />
-
-                </>
-            )}
-
-            <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingItem ? 'Edit Learning Resource' : 'Add Learning Resource'} size="3xl">
-                <form onSubmit={handleSave} className="space-y-4">
-                    <div>
-                        <label className="font-semibold mb-1 block">Title</label>
-                        <input className="form-input" required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} />
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Description</label>
-                        <textarea className="form-textarea min-h-[120px]" value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} />
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block">Files (images, videos, documents)</label>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Select multiple files. Type is detected from the file extension.</p>
-                        {editingItem && (editingItem.media?.length ?? 0) > 0 && (
-                            <ul className="mb-3 space-y-2 text-sm border border-[#ebedf2] dark:border-[#1b2e4b] rounded-md p-3 bg-gray-50 dark:bg-[#0e1726]">
-                                {(editingItem.media || []).map((m) => (
-                                    <li key={m.id ?? m.url} className="flex items-center justify-between gap-2">
-                                        <span className="truncate">
-                                            <span className="font-semibold capitalize">{m.media_type}:</span>{' '}
-                                            <a href={m.url} target="_blank" rel="noreferrer" className="text-primary underline">
-                                                {m.filename || 'Open'}
-                                            </a>
-                                        </span>
-                                        {m.id != null && (
-                                            <button
-                                                type="button"
-                                                className="text-danger shrink-0"
-                                                onClick={() => handleDeleteMedia(editingItem.id, m.id as number)}
-                                            >
-                                                <IconTrashLines className="w-4 h-4" />
-                                            </button>
-                                        )}
-                                    </li>
+            <FormModal open={crud.open} onClose={crud.close} size="lg" title={editing ? 'Edit resource' : 'Add resource'} saving={crud.saving} submitLabel={editing ? 'Save changes' : 'Add resource'} onSubmit={save}>
+                <div className="space-y-5">
+                    <FormField label="Title" htmlFor="title" required>
+                        <input id="title" className="form-input" required autoFocus value={form.title} onChange={(e) => set('title', e.target.value)} />
+                    </FormField>
+                    <FormField label="Description" htmlFor="description">
+                        <textarea id="description" className="form-textarea min-h-[110px]" value={form.description} onChange={(e) => set('description', e.target.value)} />
+                    </FormField>
+                    <FormField label="Files" htmlFor="files" hint="Images, videos, PDF, Office documents, text or zip. You can choose several.">
+                        {(media.length > 0 || files.length > 0) && (
+                            <ul className="mb-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                                {media.map((m) => (
+                                    <FileRow key={m.id ?? m.url} name={m.filename} onRemove={m.id == null ? undefined : () => removeMedia(m)} />
+                                ))}
+                                {files.map((f, i) => (
+                                    <FileRow key={`${f.name}-${i}`} name={f.name} fresh onRemove={() => setFiles(files.filter((_, j) => j !== i))} />
                                 ))}
                             </ul>
                         )}
                         <input
+                            id="files"
                             type="file"
                             multiple
                             accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip"
                             className="form-input"
                             onChange={(e) => {
-                                const list = e.target.files ? Array.from(e.target.files) : [];
-                                setPendingMediaFiles((prev) => [...prev, ...list]);
+                                setFiles([...files, ...Array.from(e.target.files || [])]);
                                 e.target.value = '';
                             }}
                         />
-                        {pendingMediaFiles.length > 0 && (
-                            <ul className="mt-2 space-y-1 text-xs">
-                                {pendingMediaFiles.map((f, i) => (
-                                    <li key={`${f.name}-${i}`} className="flex justify-between gap-2">
-                                        <span className="truncate">{f.name}</span>
-                                        <button
-                                            type="button"
-                                            className="text-danger"
-                                            onClick={() => setPendingMediaFiles((prev) => prev.filter((_, j) => j !== i))}
-                                        >
-                                            Remove
-                                        </button>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </div>
-
-                    <div className="border-t border-[#ebedf2] dark:border-[#1b2e4b] pt-4 mt-4">
-                        <div className="flex items-center justify-between mb-4">
-                            <label className="font-bold text-primary uppercase text-xs tracking-wider">External Links</label>
-                            <Button variant="outline" size="xs" 
-                                type="button" 
-                                
-                                onClick={() => setFormData({ ...formData, links: [...formData.links, { title: '', url: '' }] })}
-                            >
-                                <IconPlus className="w-3 h-3" /> Add Link
+                    </FormField>
+                    <fieldset>
+                        <legend className="mb-2 text-[13px] font-semibold text-slate-700">Links</legend>
+                        <div className="space-y-3">
+                            {form.links.map((link, i) => (
+                                <div key={i} className="grid gap-2 rounded-2xl bg-slate-50 p-3 sm:grid-cols-[1fr_1fr_auto]">
+                                    <input aria-label={`Name of link ${i + 1}`} className="form-input" placeholder="Name" value={link.title} onChange={(e) => setLink(i, { title: e.target.value })} />
+                                    <input aria-label={`Address of link ${i + 1}`} className="form-input" placeholder="https://example.com" value={link.url} onChange={(e) => setLink(i, { url: e.target.value })} />
+                                    <Button variant="ghost" onClick={() => set('links', form.links.filter((_, j) => j !== i))}>
+                                        Remove
+                                    </Button>
+                                </div>
+                            ))}
+                            <Button size="sm" variant="outline" onClick={() => set('links', [...form.links, { title: '', url: '' }])}>
+                                <IconPlus /> Add link
                             </Button>
                         </div>
-
-                        {formData.links.length === 0 ? (
-                            <div className="text-center py-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg border border-dashed border-gray-200 dark:border-gray-700">
-                                <p className="text-xs text-white-dark italic">No external links added yet.</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-3">
-                                {formData.links.map((link, idx) => (
-                                    <div key={idx} className="flex gap-2 items-start animate-fade-in">
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 flex-1">
-                                            <input 
-                                                className="form-input text-xs" 
-                                                placeholder="Link Title (e.g. Documentation)" 
-                                                value={link.title} 
-                                                onChange={(e) => {
-                                                    const newLinks = [...formData.links];
-                                                    newLinks[idx].title = e.target.value;
-                                                    setFormData({ ...formData, links: newLinks });
-                                                }}
-                                            />
-                                            <input 
-                                                className="form-input text-xs" 
-                                                placeholder="URL (e.g. https://example.com)" 
-                                                value={link.url} 
-                                                onChange={(e) => {
-                                                    const newLinks = [...formData.links];
-                                                    newLinks[idx].url = e.target.value;
-                                                    setFormData({ ...formData, links: newLinks });
-                                                }}
-                                            />
-                                        </div>
-                                        <button 
-                                            type="button" 
-                                            className="text-danger hover:text-red-700 p-2"
-                                            onClick={() => {
-                                                const newLinks = formData.links.filter((_, i) => i !== idx);
-                                                setFormData({ ...formData, links: newLinks });
-                                            }}
-                                        >
-                                            <IconTrashLines className="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-3">
-                        <Button variant="outline-danger" type="button"  onClick={() => setModalOpen(false)}>
-                            Cancel
-                        </Button>
-                        <Button type="submit"  disabled={saving}>
-                            {saving ? 'Saving...' : editingItem ? 'Update Resource' : 'Create Resource'}
-                        </Button>
-                    </div>
-                </form>
-
-            </Modal>
-
-            <LearningCornerDetailModal resource={previewItem} onClose={() => setPreviewItem(null)} />
-        </div>
+                    </fieldset>
+                </div>
+            </FormModal>
+            <LearningCornerDetailModal resource={preview} onClose={() => setPreview(null)} />
+        </AdminPage>
     );
 };
+
+const FileRow = ({ name, fresh, onRemove }: { name: string; fresh?: boolean; onRemove?: () => void }) => (
+    <li className="flex items-center justify-between gap-3 py-1.5 pl-3.5 pr-1.5 text-sm">
+        <span className="min-w-0 truncate font-semibold text-slate-800">{name}</span>
+        <span className="flex shrink-0 items-center gap-2">
+            {fresh && <Badge tone="primary">New</Badge>}
+            {onRemove && (
+                <Button size="sm" variant="ghost" aria-label={`Remove ${name}`} onClick={onRemove}>
+                    Remove
+                </Button>
+            )}
+        </span>
+    </li>
+);
 
 export default AdminLearningCorner;

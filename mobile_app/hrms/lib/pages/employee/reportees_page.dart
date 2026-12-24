@@ -332,13 +332,25 @@ class _ReporteesPageState extends State<ReporteesPage> {
                           ),
                           Expanded(
                             flex: 3,
-                            child: Text(
-                              reportee.fullName,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: Color(0xFF111827),
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  reportee.fullName,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF111827),
+                                  ),
+                                ),
+                                if (reportee.presence.outOfOffice && reportee.presence.oooMessage.isNotEmpty)
+                                  Text(
+                                    'Out of office: ${reportee.presence.oooMessage}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF805DCA)),
+                                  ),
+                              ],
                             ),
                           ),
                           Expanded(

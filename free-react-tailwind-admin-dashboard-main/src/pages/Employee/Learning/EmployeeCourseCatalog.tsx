@@ -1,419 +1,175 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
+import { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import IconBookmark from '../../../components/Icon/IconBookmark';
 import IconSearch from '../../../components/Icon/IconSearch';
-import IconClock from '../../../components/Icon/IconClock';
-import IconOpenBook from '../../../components/Icon/IconOpenBook';
-import PageHeader from '../../../components/Common/PageHeader';
+import { Course, Enrollment, hours, LearningBadge, levelLabel, LEVELS, plural, TrainingRequest } from '../../../components/Learning';
+import { AdminPage, apiRequest, Badge, Button, EmptyState, FilterSelect, FormField, FormModal, IconButton, masterButton, notifyError, notifySuccess, SearchInput, SectionCard, usePage } from '../../../components/Master';
+import { LoadError, Loading, useFetch } from '../../../components/Performance';
+import { CourseCard, CourseGrid, LEARN, player, Required, Wish } from './shared';
 
-import CardGrid from '../../../components/Common/CardGrid';
-import Button from '../../../components/Common/Button';
-import { buttonClasses } from '../../../components/Common/Button';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const COURSES_API = `${API_BASE_URL}/employee/courses/`;
-const ENROLLMENTS_API = `${API_BASE_URL}/employee/enrollments/`;
-const TRAINING_REQUESTS_API = `${API_BASE_URL}/employee/training-requests/`;
-const CATEGORIES_API = `${API_BASE_URL}/employee/course-categories/`;
-
-type CategoryType = {
-    id: number;
-    name: string;
-};
-
-type CourseType = {
-    id: number;
-    title: string;
-    description?: string;
-    category?: number | null;
-    category_name?: string | null;
-    difficulty: 'beginner' | 'intermediate' | 'advanced';
-    estimated_hours?: number | null;
-    is_published: boolean;
-    course_image?: string | null;
-};
-
-type EnrollmentType = {
-    id: number;
-    course: number;
-    status: string;
-    progress_percentage: number;
-};
-
-type TrainingRequestType = {
-    id: number;
-    course?: number | null;
-    final_status: 'pending' | 'approved' | 'rejected';
-    decided_by: 'manager' | 'admin' | null;
-    manager_remarks?: string;
-    admin_remarks?: string;
-    created_at: string;
-};
+const STEP = 12;
 
 const EmployeeCourseCatalog = () => {
-    const dispatch = useDispatch();
+    usePage('Course catalog');
     const navigate = useNavigate();
-    const [courses, setCourses] = useState<CourseType[]>([]);
-    const [categories, setCategories] = useState<CategoryType[]>([]);
-    const [enrollments, setEnrollments] = useState<EnrollmentType[]>([]);
-    const [trainingRequests, setTrainingRequests] = useState<TrainingRequestType[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [requestingId, setRequestingId] = useState<number | null>(null);
-    const [search, setSearch] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState<string>('all');
-    const [selectedDifficulty, setSelectedDifficulty] = useState<'all' | 'beginner' | 'intermediate' | 'advanced'>('all');
-    const [page, setPage] = useState(1);
-    const [limit, setLimit] = useState(9);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-    const [pageInput, setPageInput] = useState('1');
+    const [params] = useSearchParams();
+    const courses = useFetch<Course[]>('/employee/courses/?status=published&limit=100', []);
+    const joined = useFetch<Enrollment[]>('/employee/enrollments/?mine=true&limit=100', []);
+    const requests = useFetch<TrainingRequest[]>('/employee/training-requests/?mine=true&status=pending&limit=100', []);
+    const required = useFetch<Required[]>('/employee/compliance-assignments/?limit=100', []);
+    const saved = useFetch<Wish[]>('/employee/course-wishlists/?limit=100', []);
+    const [query, setQuery] = useState(params.get('q') || '');
+    const [category, setCategory] = useState('');
+    const [level, setLevel] = useState('');
+    const [limit, setLimit] = useState(STEP);
+    const [asking, setAsking] = useState<Course | null>(null);
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(0);
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = courses.data.filter((c) => (!category || c.category_name === category) && (!level || c.difficulty_level === level) && words.every((w) => `${c.title} ${c.description} ${c.category_name || ''}`.toLowerCase().includes(w)));
+    const categories = [...new Set(courses.data.map((c) => c.category_name).filter(Boolean) as string[])].sort();
 
-    useEffect(() => {
-        dispatch(setPageTitle('Course Catalog'));
-        fetchCategories();
-        fetchCatalogData(page);
-    }, [dispatch, page, limit, search, selectedCategory, selectedDifficulty]);
-
-    useEffect(() => {
-        setPage(1);
-        setPageInput('1');
-    }, [search, selectedCategory, selectedDifficulty]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
-    };
-
-    const fetchCategories = async () => {
+    const run = async (id: number, work: () => Promise<unknown>, done: string, failed: string, after: () => void) => {
+        setBusy(id);
         try {
-            const response = await authFetch(`${CATEGORIES_API}?limit=100`, { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                setCategories(data.results || data || []);
-            }
-        } catch (error) {
-            console.error('Error fetching categories:', error);
-        }
-    };
-
-    const fetchCatalogData = async (requestedPage = page) => {
-        setLoading(true);
-        try {
-            const params = new URLSearchParams({
-                page: requestedPage.toString(),
-                limit: limit.toString(),
-                status: 'published',
-            });
-            if (search.trim()) params.set('search', search.trim());
-            if (selectedDifficulty !== 'all') params.set('difficulty_level', selectedDifficulty);
-            if (selectedCategory !== 'all') params.set('category', selectedCategory);
-
-            const [coursesRes, enrollmentsRes, requestsRes] = await Promise.all([
-                authFetch(`${COURSES_API}?${params.toString()}`, { headers: getHeaders() }),
-                authFetch(ENROLLMENTS_API, { headers: getHeaders() }),
-                authFetch(TRAINING_REQUESTS_API, { headers: getHeaders() }),
-            ]);
-
-            if (coursesRes.ok && enrollmentsRes.ok) {
-                const coursesData = await coursesRes.json();
-                const enrollmentsData = await enrollmentsRes.json();
-
-                const coursesList = (coursesData.results || coursesData || []).map((c: any) => ({
-                    id: c.id,
-                    title: c.title,
-                    description: c.description,
-                    category: c.category,
-                    category_name: c.category_name,
-                    difficulty: c.difficulty_level || 'beginner',
-                    estimated_hours: Number(c.duration_hours) || 0,
-                    is_published: c.status === 'published',
-                    course_image: c.thumbnail_url || c.thumbnail || null,
-                }));
-                setCourses(coursesList.filter((c: any) => c.is_published));
-                setTotalCount(coursesData.count || coursesList.length || 0);
-                setTotalPages(coursesData.total_pages || 1);
-                setPageInput(String(requestedPage));
-                setEnrollments(enrollmentsData.results || enrollmentsData || []);
-            }
-
-            if (requestsRes.ok) {
-                const requestsData = await requestsRes.json();
-                setTrainingRequests(requestsData.results || requestsData || []);
-            }
-        } catch (error) {
-            console.error('Error fetching catalog data:', error);
+            await work();
+            notifySuccess(done);
+            after();
+            return true;
+        } catch (e: any) {
+            notifyError(e?.message, failed);
+            return false;
         } finally {
-            setLoading(false);
+            setBusy(0);
         }
     };
-
-    const handleRequestEnrollment = async (courseId: number) => {
-        const result = await Swal.fire({
-            title: 'Request Enrollment',
-            html: `
-                <p class="text-sm text-gray-500 mb-3">Your enrollment request will be sent to your manager and admin for approval.</p>
-                <textarea id="swal-reason" class="swal2-textarea" placeholder="Why do you want to enroll in this course? (optional)" style="font-size: 13px; min-height: 80px;"></textarea>
-            `,
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Submit Request',
-            cancelButtonText: 'Cancel',
-            customClass: { popup: 'sweet-alerts' },
-            preConfirm: () => {
-                const reason = (document.getElementById('swal-reason') as HTMLTextAreaElement)?.value || '';
-                return { reason };
-            },
-        });
-
-        if (!result.isConfirmed) return;
-
-        setRequestingId(courseId);
-        try {
-            const response = await authFetch(TRAINING_REQUESTS_API, {
-                method: 'POST',
-                headers: getHeaders(),
-                body: JSON.stringify({
-                    course: courseId,
-                    reason: result.value?.reason || 'Self-enrollment request from course catalog',
-                }),
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: 'Request Submitted!',
-                    text: 'Your enrollment request has been sent to your manager and admin for approval.',
-                    icon: 'success',
-                    timer: 2500,
-                    showConfirmButton: false,
-                });
-                fetchCatalogData(1);
-            } else {
-                const err = await response.json().catch(() => null);
-                const errMsg = err?.course?.[0] || err?.detail || err?.non_field_errors?.[0] || 'Failed to submit enrollment request.';
-                Swal.fire('Error!', errMsg, 'error');
-            }
-        } catch {
-            Swal.fire('Error!', 'Connection failure.', 'error');
-        } finally {
-            setRequestingId(null);
-        }
+    const toggle = (c: Course) => {
+        const w = saved.data.find((x) => x.course === c.id);
+        run(c.id, () => (w ? apiRequest(`/employee/course-wishlists/${w.id}/`, { method: 'DELETE' }) : apiRequest('/employee/course-wishlists/', { method: 'POST', body: { course: c.id } })), w ? 'Removed from saved courses' : 'Course saved', 'That did not work', saved.reload);
     };
-
-    // Map enrollments for rapid checkups
-    const enrollmentMap = useMemo(() => {
-        const map = new Map<number, EnrollmentType>();
-        enrollments.forEach((e) => map.set(e.course, e));
-        return map;
-    }, [enrollments]);
-
-    // Map training requests by course ID (latest request per course)
-    const requestMap = useMemo(() => {
-        const map = new Map<number, TrainingRequestType>();
-        // Sort by created_at desc so latest request per course wins
-        const sorted = [...trainingRequests].sort((a, b) =>
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-        sorted.forEach((r) => {
-            if (r.course && !map.has(r.course)) {
-                map.set(r.course, r);
-            }
-        });
-        return map;
-    }, [trainingRequests]);
-
-    const filteredCourses = useMemo(() => {
-        return courses.filter((c) => {
-            if (selectedCategory === 'all') return true;
-            return String(c.category) === selectedCategory || c.category_name === selectedCategory;
-        });
-    }, [courses, selectedCategory]);
-
-    // Render the action section for a course card
-    const renderCourseAction = (course: CourseType) => {
-        const isEnrolled = enrollmentMap.has(course.id);
-        const enr = enrollmentMap.get(course.id);
-        const request = requestMap.get(course.id);
-
-        // Already enrolled — show progress & syllabus link
-        if (isEnrolled && enr) {
+    const start = (c: Course) => {
+        let id = 0;
+        run(c.id, async () => (id = (await apiRequest<Enrollment>('/employee/enrollments/', { method: 'POST', body: { course: c.id } })).id), 'You joined the course', 'You could not join', () => navigate(player(id)));
+    };
+    const ask = async () => {
+        if (asking && (await run(asking.id, () => apiRequest('/employee/training-requests/', { method: 'POST', body: { course: asking.id, reason: reason.trim() } }), 'Request sent', 'The request was not sent', requests.reload))) setOpen(false);
+    };
+    const action = (c: Course) => {
+        const e = joined.data.find((x) => x.course === c.id);
+        if (e)
             return (
-                <div>
-                    <div className="flex items-center justify-between text-[10px] text-gray-400 mb-1 font-bold">
-                        <span>Enrolled</span>
-                        <span>{enr.progress_percentage}% completed</span>
-                    </div>
-                    <div className="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-1.5 mb-3">
-                        <div className="bg-primary h-1.5 rounded-full" style={{ width: `${enr.progress_percentage}%` }}></div>
-                    </div>
-                    <Link
-                        to={`/employee/learning-management/course-player/${enr.id}`}
-                        className={buttonClasses('outline', 'sm', 'w-full')}
-                    >
-                        Go to Syllabus
-                    </Link>
-                </div>
+                <Link to={player(e.id)} aria-label={`Open ${c.title}`} className={masterButton('outline', 'md')}>
+                    {e.status === 'completed' ? 'Open again' : 'Open course'}
+                </Link>
             );
-        }
-
-        // Pending approval request
-        if (request && request.final_status === 'pending') {
+        if (requests.data.some((r) => r.course === c.id))
             return (
-                <div>
-                    <div className={buttonClasses('outline', 'sm', 'w-full flex items-center justify-center gap-1.5')}>
-                        <span className="animate-pulse">⏳</span> Pending Approval
-                    </div>
-                    <p className="text-[9px] text-gray-400 mt-1 text-center">Awaiting manager/admin review</p>
-                </div>
+                <Link to={`${LEARN}/training-requests`} aria-label={`See your request for ${c.title}`} className={masterButton('secondary', 'md')}>
+                    Request sent
+                </Link>
             );
-        }
-
-        // Rejected — allow re-request
-        if (request && request.final_status === 'rejected') {
-            const rejectionRemark = request.decided_by === 'manager' ? request.manager_remarks : request.admin_remarks;
+        if (required.data.some((r) => r.course === c.id))
             return (
-                <div>
-                    <div className="flex items-center gap-1.5 mb-2">
-                        <span className="badge bg-danger/10 text-danger text-[9px] uppercase font-bold px-2 py-0.5 rounded">
-                            ❌ Rejected
-                        </span>
-                        <span className="text-[9px] text-gray-400 capitalize">by {request.decided_by}</span>
-                    </div>
-                    {rejectionRemark && (
-                        <p className="text-[9px] text-gray-500 italic mb-2 line-clamp-2" title={rejectionRemark}>
-                            "{rejectionRemark}"
-                        </p>
-                    )}
-                    <Button size="sm" className="w-full text-xs !py-1.5"
-                        type="button"
-                        
-                        onClick={() => handleRequestEnrollment(course.id)}
-                        disabled={requestingId === course.id}
-                    >
-                        {requestingId === course.id ? 'Submitting...' : '🔄 Re-request Enrollment'}
-                    </Button>
-                </div>
+                <Button loading={busy === c.id} aria-label={`Start ${c.title}`} onClick={() => start(c)}>
+                    Start course
+                </Button>
             );
-        }
-
-        // No request yet — show "Request Enrollment" button
         return (
-            <Button size="sm" className="w-full text-xs !py-1.5"
-                type="button"
-                
-                onClick={() => handleRequestEnrollment(course.id)}
-                disabled={requestingId === course.id}
+            <Button
+                aria-label={`Ask to join ${c.title}`}
+                onClick={() => {
+                    setAsking(c);
+                    setReason('');
+                    setOpen(true);
+                }}
             >
-                {requestingId === course.id ? 'Submitting...' : '📩 Request Enrollment'}
+                Ask to join
             </Button>
         );
     };
-
+    const reset = () => {
+        setQuery('');
+        setCategory('');
+        setLevel('');
+    };
+    const waiting = courses.loading || joined.loading || requests.loading || required.loading;
     return (
-        <div>
-            {/* Header Banner */}
-            <PageHeader
-                title="Interactive Course Catalog"
-                subtitle="Browse corporate learning materials, request course enrollments, and advance your professional skills."
-                icon={<IconOpenBook />}
-                badge="Employee Learning"
-                variant="purple"
-            />
-
-<CardGrid
-    items={filteredCourses}
-    loading={loading}
-    page={page}
-    pageSize={limit}
-    totalCount={totalCount}
-    pageSizeOptions={[6, 9, 12, 24]}
-    onPageChange={setPage}
-    onPageSizeChange={(sz) => { setLimit(sz); setPage(1); }}
-    searchValue={search}
-    onSearchChange={(v) => { setSearch(v); setPage(1); }}
-    searchPlaceholder="Search courses..."
-    emptyMessage="No published courses found"
-    entityLabel="courses"
-    cols={3}
-    onRefresh={() => fetchCatalogData(page)}
-    filters={
-        <>
-                        <select className="form-select h-10 w-44 rounded-xl" value={selectedCategory} onChange={(e) => setSelectedCategory(e.target.value)}>
-                            <option value="all">All Categories</option>
-                            {categories.map((cat) => (
-                                <option key={cat.id} value={String(cat.id)}>{cat.name}</option>
-                            ))}
-                        </select>
-                        <select className="form-select h-10 w-40 rounded-xl" value={selectedDifficulty} onChange={(e) => setSelectedDifficulty(e.target.value as 'all' | 'beginner' | 'intermediate' | 'advanced')}>
-                            <option value="all">All Levels</option>
-                            <option value="beginner">Beginner</option>
-                            <option value="intermediate">Intermediate</option>
-                            <option value="advanced">Advanced</option>
-                        </select>
-        </>
-    }
-    renderCard={(c) => (
-            <div
-                className="group relative rounded-2xl overflow-hidden flex flex-col justify-between bg-white dark:bg-[#0e1726] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none ring-1 ring-[#e0e6ed] dark:ring-[#1b2e4b] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_20px_40px_-12px_rgba(139,92,246,0.25)] hover:ring-brand/40"
-            >
-                <div className="h-44 relative overflow-hidden bg-gradient-to-br from-brand/25 via-brand-mid/15 to-[#0e1726]/10">
-                    {c.course_image ? (
-                        <img
-                            src={c.course_image.startsWith('http') ? c.course_image : `${API_BASE_URL}${c.course_image}`}
-                            alt={c.title}
-                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                    ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                            <IconOpenBook className="w-12 h-12 text-white/70" />
+        <AdminPage description="Ask to join a course. You can start once your manager or admin approves.">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="sm:w-80">
+                    <SearchInput value={query} onChange={setQuery} placeholder="Search courses" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:flex">
+                    <FilterSelect label="Category" allLabel="All categories" value={category} onChange={setCategory} options={categories.map((c) => ({ value: c, label: c }))} />
+                    <FilterSelect label="Level" allLabel="All levels" value={level} onChange={setLevel} options={LEVELS} />
+                </div>
+                {!waiting && <p className="text-sm text-slate-600 sm:ml-auto">{plural(shown.length, 'course')}</p>}
+            </div>
+            {courses.error ? (
+                <SectionCard>
+                    <LoadError message={courses.error} onRetry={courses.reload} />
+                </SectionCard>
+            ) : waiting && !courses.data.length ? (
+                <Loading rows={4} />
+            ) : !shown.length ? (
+                <SectionCard>
+                    <EmptyState
+                        icon={<IconSearch />}
+                        title={courses.data.length ? 'No course matches' : 'No courses yet'}
+                        description={courses.data.length ? 'Try other words or clear the filters.' : 'Courses appear here once your admin publishes them.'}
+                        action={
+                            courses.data.length ? (
+                                <Button variant="outline" onClick={reset}>
+                                    Clear filters
+                                </Button>
+                            ) : undefined
+                        }
+                    />
+                </SectionCard>
+            ) : (
+                <>
+                    <CourseGrid>
+                        {shown.slice(0, limit).map((c) => {
+                            const e = joined.data.find((x) => x.course === c.id);
+                            const kept = saved.data.some((x) => x.course === c.id);
+                            const must = required.data.some((r) => r.course === c.id && r.status !== 'completed');
+                            return (
+                                <CourseCard
+                                    key={c.id}
+                                    title={c.title}
+                                    image={c.thumbnail_url}
+                                    meta={[c.category_name, levelLabel(c.difficulty_level), hours(c.duration_hours), plural(c.contents.length, 'lesson')].filter(Boolean).join(', ')}
+                                    badge={e ? <LearningBadge status={e.status} /> : must ? <Badge tone="warning">Required for you</Badge> : undefined}
+                                    footer={
+                                        <>
+                                            {action(c)}
+                                            <IconButton label={kept ? `Remove ${c.title} from saved courses` : `Save ${c.title} for later`} disabled={busy === c.id} onClick={() => toggle(c)}>
+                                                <IconBookmark bookmark={false} className={`h-5 w-5 ${kept ? 'fill-brand text-brand' : ''}`} />
+                                            </IconButton>
+                                        </>
+                                    }
+                                >
+                                    {c.description && <p className="mt-3 line-clamp-3 text-pretty text-sm text-slate-700">{c.description}</p>}
+                                </CourseCard>
+                            );
+                        })}
+                    </CourseGrid>
+                    {shown.length > limit && (
+                        <div className="text-center">
+                            <Button variant="outline" onClick={() => setLimit(limit + STEP)}>
+                                Show more courses
+                            </Button>
                         </div>
                     )}
-                    {/* Gradient scrim for badge/text legibility */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/0 to-black/20 pointer-events-none" />
-
-                    <span className="absolute top-3 left-3 backdrop-blur-md bg-white/15 border border-white/25 text-white text-[9px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-full shadow-sm">
-                        {c.category_name || 'General'}
-                    </span>
-                    <span className={`absolute top-3 right-3 text-[9px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-full shadow-sm ring-1 ring-white/20 ${
-                        c.difficulty === 'beginner'
-                            ? 'bg-success/90 text-white'
-                            : c.difficulty === 'intermediate'
-                            ? 'bg-amber-500/90 text-white'
-                            : 'bg-danger/90 text-white'
-                    }`}>
-                        {c.difficulty}
-                    </span>
-
-                    <div className="absolute bottom-3 left-4 right-4 flex items-center gap-1.5 text-white/90 text-[11px] font-semibold drop-shadow">
-                        <IconClock className="w-3.5 h-3.5" />
-                        <span>{c.estimated_hours || 0} hrs &middot; Self-paced</span>
-                    </div>
-                </div>
-
-                <div className="p-5 flex flex-col justify-between flex-grow">
-                    <div>
-                        <h3 className="text-base font-bold text-gray-800 dark:text-white-light line-clamp-1 mb-1.5 group-hover:text-primary transition-colors duration-300">
-                            {c.title}
-                        </h3>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 leading-relaxed mb-4 min-h-[2rem]">
-                            {c.description || 'No description available for this course.'}
-                        </p>
-                    </div>
-
-                    <div className="border-t border-dashed border-[#e0e6ed] dark:border-[#1b2e4b] pt-4 mt-auto">
-                        {renderCourseAction(c)}
-                    </div>
-                </div>
-            </div>
-
-        )}
-/>
-        </div>
+                </>
+            )}
+            <FormModal open={open} onClose={() => setOpen(false)} title="Ask to join" description={asking?.title} saving={!!busy} submitLabel="Send request" onSubmit={ask}>
+                <FormField label="Why do you want to take it?" htmlFor="ask_reason" required hint="Your manager and admin read this.">
+                    <textarea id="ask_reason" required autoFocus rows={4} maxLength={1000} className="form-textarea" value={reason} onChange={(e) => setReason(e.target.value)} />
+                </FormField>
+            </FormModal>
+        </AdminPage>
     );
 };
 

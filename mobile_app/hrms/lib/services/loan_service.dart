@@ -212,9 +212,7 @@ class LoanService {
       } else {
         try {
           final error = jsonDecode(response.body);
-          final msg = error is Map
-              ? (error['detail'] ?? error['non_field_errors']?.toString() ?? 'Submission failed')
-              : 'Submission failed';
+          final msg = ApiConfig.errorOf(error) ?? 'Submission failed';
           return ApiResponse(success: false, message: msg);
         } catch (_) {
           return ApiResponse(success: false, message: 'Submission failed (${response.statusCode})');

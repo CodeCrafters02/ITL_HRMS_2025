@@ -1,322 +1,39 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
+import IconMenuWidgets from '../../../components/Icon/IconBook';
 import IconPlus from '../../../components/Icon/IconPlus';
-import IconSearch from '../../../components/Icon/IconSearch';
-import IconPencil from '../../../components/Icon/IconPencil';
-import IconTrashLines from '../../../components/Icon/IconTrashLines';
-import IconX from '../../../components/Icon/IconX';
+import { plural } from '../../../components/Learning';
+import { Button, Column, EditDelete, FormField, FormModal, ServerTable, useCrud, useServerTable } from '../../../components/Master';
 
-import Modal from '../../../components/Common/Modal';
-import Button from '../../../components/Common/Button';
-import CardGrid from '../../../components/Common/CardGrid';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const API_URL = `${API_BASE_URL}/employee/course-categories/`;
-
-export type CourseCategoryType = {
-    id: number;
-    name: string;
-    description: string;
-    courses_count?: number;
-};
+type Category = { id: number; name: string; description: string; courses_count: number };
+const URL = '/employee/course-categories/';
 
 const CourseCategory = () => {
-    const dispatch = useDispatch();
-    const [categories, setCategories] = useState<CourseCategoryType[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-
-    // Search & Filter
-    const [search, setSearch] = useState('');
-
-    // Pagination & Search States
-    const [page, setPage] = useState(1);
-    const [limit, setLimit] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    // Modal States
-    const [modalOpen, setModalOpen] = useState(false);
-    const [editingCategory, setEditingCategory] = useState<CourseCategoryType | null>(null);
-    const [formData, setFormData] = useState({ name: '', description: '' });
-
-    useEffect(() => {
-        dispatch(setPageTitle('Course Categories'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchCategories();
-        }, 500); // 500ms debounce
-        return () => clearTimeout(handler);
-    }, [search, page, limit]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
-    };
-
-    const fetchCategories = async () => {
-        setLoading(true);
-        try {
-            const url = new URL(API_URL);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('limit', limit.toString());
-            if (search) url.searchParams.append('search', search);
-
-            const response = await authFetch(url.toString(), { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.results) {
-                    setCategories(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(data.total_pages || Math.ceil(data.count / limit));
-                } else if (Array.isArray(data)) {
-                    setCategories(data);
-                    setTotalCount(data.length);
-                    setTotalPages(1);
-                } else {
-                    setCategories([]);
-                    setTotalCount(0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching course categories:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const resetForm = () => {
-        setFormData({ name: '', description: '' });
-        setEditingCategory(null);
-    };
-
-    const openCreateModal = () => {
-        resetForm();
-        setModalOpen(true);
-    };
-
-    const openEditModal = (cat: CourseCategoryType) => {
-        setEditingCategory(cat);
-        setFormData({
-            name: cat.name,
-            description: cat.description || '',
-        });
-        setModalOpen(true);
-    };
-
-    const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setSaving(true);
-        try {
-            const url = editingCategory ? `${API_URL}${editingCategory.id}/` : API_URL;
-            const method = editingCategory ? 'PUT' : 'POST';
-
-            const response = await authFetch(url, {
-                method: method,
-                headers: getHeaders(),
-                body: JSON.stringify(formData),
-            });
-
-            if (response.ok) {
-                Swal.fire({
-                    title: editingCategory ? 'Updated!' : 'Created!',
-                    text: editingCategory ? 'Category updated successfully.' : 'Category created successfully.',
-                    icon: 'success',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-                setModalOpen(false);
-                resetForm();
-                fetchCategories();
-            } else {
-                const err = await response.json().catch(() => null);
-                Swal.fire({
-                    title: 'Error!',
-                    text: err ? Object.values(err).flat().join(' ') : 'Failed to save category.',
-                    icon: 'error',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-            }
-        } catch (error) {
-            Swal.fire({
-                title: 'Error!',
-                text: 'Failed to connect to backend server.',
-                icon: 'error',
-                customClass: { popup: 'sweet-alerts' },
-            });
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const handleDelete = async (cat: CourseCategoryType) => {
-        const result = await Swal.fire({
-            title: 'Delete Category?',
-            text: `Are you sure you want to delete "${cat.name}"? This action cannot be undone.`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-            cancelButtonText: 'Cancel',
-            customClass: { popup: 'sweet-alerts' },
-        });
-
-        if (!result.isConfirmed) return;
-
-        try {
-            const response = await authFetch(`${API_URL}${cat.id}/`, {
-                method: 'DELETE',
-                headers: getHeaders(),
-            });
-
-            if (response.ok || response.status === 204) {
-                Swal.fire({
-                    title: 'Deleted!',
-                    text: 'Category has been deleted.',
-                    icon: 'success',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-                fetchCategories();
-            } else {
-                Swal.fire({
-                    title: 'Error!',
-                    text: 'Failed to delete category.',
-                    icon: 'error',
-                    customClass: { popup: 'sweet-alerts' },
-                });
-            }
-        } catch {
-            Swal.fire({
-                title: 'Error!',
-                text: 'Failed to connect to server.',
-                icon: 'error',
-                customClass: { popup: 'sweet-alerts' },
-            });
-        }
-    };
-
+    const table = useServerTable<Category>({ endpoint: URL });
+    const crud = useCrud<Category, { name: string; description: string }>({ endpoint: URL, blank: { name: '', description: '' }, toForm: (c) => ({ name: c.name, description: c.description || '' }), noun: 'category', onSaved: table.reload });
+    const add = (
+        <Button size="sm" onClick={crud.add}>
+            <IconPlus /> Add category
+        </Button>
+    );
+    const columns: Column<Category>[] = [
+        { key: 'name', header: 'Category', render: (c) => <span className="font-semibold text-slate-900">{c.name}</span> },
+        { key: 'description', header: 'Description', render: (c) => <span className="line-clamp-2 max-w-md text-pretty">{c.description || 'None'}</span> },
+        { key: 'courses', header: 'Courses', render: (c) => c.courses_count },
+        { key: 'actions', header: 'Actions', align: 'right', render: (c) => <EditDelete name={c.name} onEdit={() => crud.edit(c)} onDelete={() => crud.remove(c, c.name, c.courses_count ? `${plural(c.courses_count, 'course')} must move to another category first.` : 'No course uses it.')} /> },
+    ];
     return (
-        <div>
-            <CardGrid
-                items={categories}
-                loading={loading}
-                page={page}
-                pageSize={limit}
-                totalCount={totalCount}
-                pageSizeOptions={[6, 9, 12, 24]}
-                onPageChange={setPage}
-                onPageSizeChange={(sz) => { setLimit(sz); setPage(1); }}
-                searchValue={search}
-                onSearchChange={(v) => { setSearch(v); setPage(1); }}
-                searchPlaceholder="Search categories..."
-                emptyMessage="No categories found"
-                entityLabel="categories"
-                cols={3}
-                onRefresh={fetchCategories}
-                actions={
-                    <Button type="button" onClick={openCreateModal}><IconPlus /> Add Category</Button>
-                }
-                renderCard={(cat) => (
-                        <div
-                            className="panel border border-[#e0e6ed] dark:border-[#1b2e4b] hover:shadow-lg transition-all duration-300 rounded-xl relative overflow-hidden group flex flex-col justify-between"
-                        >
-                            {/* Decorative gradient top edge */}
-                            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-brand-500 to-brand-600"></div>
-
-                            <div>
-                                <div className="flex items-start justify-between mb-4">
-                                    <h3 className="text-lg font-bold text-gray-800 dark:text-white-light group-hover:text-primary transition-colors">
-                                        {cat.name}
-                                    </h3>
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            type="button"
-                                            className="text-primary hover:text-primary-dark p-1 rounded-md hover:bg-primary/10 transition"
-                                            onClick={() => openEditModal(cat)}
-                                            title="Edit Category"
-                                        >
-                                            <IconPencil className="w-4.5 h-4.5" />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="text-danger hover:text-danger-dark p-1 rounded-md hover:bg-danger/10 transition"
-                                            onClick={() => handleDelete(cat)}
-                                            title="Delete Category"
-                                        >
-                                            <IconTrashLines className="w-4.5 h-4.5" />
-                                        </button>
-                                    </div>
-                                </div>
-                                <p className="text-gray-500 dark:text-gray-400 text-sm line-clamp-3 mb-6">
-                                    {cat.description || 'No description provided.'}
-                                </p>
-                            </div>
-
-                            <div className="border-t border-[#f1f2f3] dark:border-[#191e3a] pt-4 flex items-center justify-between mt-auto">
-                                <span className="text-xs text-gray-400 font-semibold uppercase tracking-wider">
-                                    Curriculum
-                                </span>
-                                <span className="badge badge-outline-primary rounded-full px-3 py-1 font-bold text-xs">
-                                    {cat.courses_count || 0} {cat.courses_count === 1 ? 'Course' : 'Courses'}
-                                </span>
-                            </div>
-                        </div>
-
-                    )}
-            />
-
-            {/* Create/Edit Modal */}
-            <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingCategory ? 'Edit Course Category' : 'Add Course Category'} size="lg">
-                <form onSubmit={handleSave} className="space-y-4">
-                    <div>
-                        <label className="font-semibold mb-1 block text-gray-700 dark:text-gray-300">
-                            Category Name <span className="text-danger">*</span>
-                        </label>
-                        <input
-                            className="form-input rounded-lg"
-                            required
-                            placeholder="e.g. Technical Skills"
-                            value={formData.name}
-                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                        />
-                    </div>
-                    <div>
-                        <label className="font-semibold mb-1 block text-gray-700 dark:text-gray-300">
-                            Description
-                        </label>
-                        <textarea
-                            className="form-textarea min-h-[100px] rounded-lg"
-                            placeholder="Provide details about what this category covers..."
-                            value={formData.description}
-                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                        />
-                    </div>
-                    <div className="flex justify-end gap-3 pt-4 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                        <Button variant="outline-danger"
-                            type="button"
-                            
-                            onClick={() => setModalOpen(false)}
-                        >
-                            Cancel
-                        </Button>
-                        <Button className="!px-5"
-                            type="submit"
-                            
-                            disabled={saving}>
-                            {saving ? 'Saving...' : editingCategory ? 'Save Changes' : 'Create Category'}
-                        </Button>
-                    </div>
-                </form>
-
-            </Modal>
-        </div>
+        <>
+            <ServerTable table={table} columns={columns} rowKey={(c) => c.id} noun="categories" title="Course categories" actions={add} searchPlaceholder="Search categories" emptyIcon={<IconMenuWidgets />} emptyTitle="No categories yet" emptyDescription="Categories help people find courses in the catalog." emptyAction={add} />
+            <FormModal open={crud.open} onClose={crud.close} title={crud.editing ? 'Edit category' : 'Add category'} saving={crud.saving} submitLabel={crud.editing ? 'Save changes' : 'Add category'} onSubmit={() => crud.save({ name: crud.form.name.trim(), description: crud.form.description.trim() })}>
+                <div className="space-y-5">
+                    <FormField label="Name" htmlFor="cat_name" required>
+                        <input id="cat_name" required autoFocus maxLength={100} className="form-input" value={crud.form.name} onChange={(e) => crud.set('name', e.target.value)} />
+                    </FormField>
+                    <FormField label="Description" htmlFor="cat_description">
+                        <textarea id="cat_description" rows={3} className="form-textarea" value={crud.form.description} onChange={(e) => crud.set('description', e.target.value)} />
+                    </FormField>
+                </div>
+            </FormModal>
+        </>
     );
 };
 

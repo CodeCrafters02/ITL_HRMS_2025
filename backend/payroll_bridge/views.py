@@ -443,6 +443,8 @@ class PayslipsView(BridgeView):
             month, year = int(d['month']), int(d['year'])
         except (KeyError, TypeError, ValueError):
             raise ValidationError({'month': 'month and year are required.'})
+        if not (1 <= month <= 12 and 2000 <= year <= 2100):
+            raise ValidationError({'month': 'month must be 1-12 and year 2000-2100.'})
         ref = f'PAYROLL-{e.pk}-{year}{month:02d}'
         slip = Payslip.objects.select_for_update().filter(payslip_id=ref).first()
         if d.get('status') != 'valid':
@@ -462,7 +464,7 @@ class PayslipsView(BridgeView):
         elif slip.file:
             slip.file.delete(save=False)
         slip.status = 'Published'
-        slip.file.save(d.get('filename') or f'{ref}.pdf', ContentFile(pdf), save=False)
+        slip.file.save(_pdf_name(d.get('filename'), ref), ContentFile(pdf), save=False)
         slip.save()
         # A payslip the old HRMS payroll made for the same month is replaced by this one.
         Payslip.objects.filter(employee=e, month=month, year=year, status='Published').exclude(pk=slip.pk) \
@@ -470,6 +472,15 @@ class PayslipsView(BridgeView):
         if newly:
             transaction.on_commit(lambda: _notify_payslip(slip))
         return Response({'ok': True, 'payslip_id': ref, 'status': 'published'}, status=status.HTTP_201_CREATED)
+
+
+def _pdf_name(raw, ref):
+    """Safe file name for a pushed payslip: no folders, only plain characters, always .pdf."""
+    import re
+    name = re.sub(r'[^A-Za-z0-9._-]+', '_', str(raw or '').replace('\\', '/').rsplit('/', 1)[-1]).strip('._')
+    if not name:
+        name = ref
+    return (name if name.lower().endswith('.pdf') else f'{name}.pdf')[-120:]
 
 
 def _notify_payslip(slip):

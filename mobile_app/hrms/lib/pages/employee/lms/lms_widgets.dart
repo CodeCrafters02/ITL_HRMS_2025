@@ -1,3 +1,4 @@
+import 'package:hrms/config/api_config.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -134,7 +135,7 @@ class CourseThumb extends StatelessWidget {
       child: url == null
           ? placeholder
           : CachedNetworkImage(
-              imageUrl: url!,
+              imageUrl: ApiConfig.fileUrl(url!),
               httpHeaders: StorageService.fileHeaders,
               height: height,
               width: width ?? double.infinity,

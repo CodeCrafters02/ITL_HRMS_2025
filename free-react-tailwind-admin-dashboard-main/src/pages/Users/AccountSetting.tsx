@@ -1,432 +1,283 @@
-import { Link } from 'react-router-dom';
-import { useEffect, useState } from 'react';
-import { setPageTitle } from '../../store/themeConfigSlice';
-import { useDispatch } from 'react-redux';
-import IconHome from '../../components/Icon/IconHome';
-import IconDollarSignCircle from '../../components/Icon/IconDollarSignCircle';
-import IconUser from '../../components/Icon/IconUser';
-import IconPhone from '../../components/Icon/IconPhone';
-import IconLinkedin from '../../components/Icon/IconLinkedin';
-import IconTwitter from '../../components/Icon/IconTwitter';
-import IconFacebook from '../../components/Icon/IconFacebook';
-import IconGithub from '../../components/Icon/IconGithub';
-import { authFetch } from '../../utils/authFetch';
-import Swal from 'sweetalert2';
-
-import PageHeader from '../../components/Common/PageHeader';
-import IconSettings from '../../components/Icon/IconSettings';
+import { ChangeEvent, FormEvent, ReactNode, useState } from 'react';
+import { AdminPage, apiRequest, Button, DetailGrid, FilePicker, FormField, formatDate, FormGrid, notifyError, notifySuccess, SectionCard, usePage } from '../../components/Master';
+import { Loading, LoadError, useFetch } from '../../components/Performance';
 import { DobPasswordHint } from '../../components/Common/PayslipPasswordHint';
+import { hasRecord, PROFILE_CHANGED, UserProfile } from './profileData';
+
+type Values = Record<string, string>;
+const PUT = '/app/updateusernamepassword/';
+
 const AccountSetting = () => {
-    const dispatch = useDispatch();
-    useEffect(() => {
-        dispatch(setPageTitle('Account Setting'));
-        fetchUserProfile();
-    }, []);
-
-    const [tabs, setTabs] = useState<string>('home');
-    const [loading, setLoading] = useState(false);
-    const [userData, setUserData] = useState({
-        username: '',
-        first_name: '',
-        last_name: '',
-        email: '',
-        mobile: '',
-        address: '',
-        location: '',
-        new_password: '',
-        role: '',
-        designation: '',
-        department_name: '',
-        employee_id: '',
-        reporting_manager_name: '',
-        aadhar_no: '',
-        pan_no: '',
-        guardian_name: '',
-        guardian_mobile: '',
-        gender: '',
-        date_of_birth: '',
-        bank_name: '',
-        account_no: '',
-        ifsc_code: '',
-        payment_method: '',
-        photo: '',
-        aadhar_card: '',
-        pan_card: '',
-    });
-
-    const [files, setFiles] = useState({
-        photo: null as File | null,
-        aadhar_card: null as File | null,
-        pan_card: null as File | null,
-    });
-
-    const fetchUserProfile = async () => {
-        try {
-            const response = await authFetch(`${import.meta.env.VITE_API_BASE_URL}/app/user-profile/`);
-            if (response.ok) {
-                const text = await response.text();
-                try {
-                    const data = JSON.parse(text);
-                    setUserData({
-                        username: data.username || '',
-                        first_name: data.first_name || '',
-                        last_name: data.last_name || '',
-                        email: data.email || '',
-                        mobile: data.mobile || '',
-                        address: data.address || '',
-                        location: data.location || '',
-                        new_password: '',
-                        role: data.role || '',
-                        designation: data.designation || '',
-                        department_name: data.department_name || '',
-                        employee_id: data.employee_id || '',
-                        reporting_manager_name: data.reporting_manager_name || '',
-                        aadhar_no: data.aadhar_no || '',
-                        pan_no: data.pan_no || '',
-                        guardian_name: data.guardian_name || '',
-                        guardian_mobile: data.guardian_mobile || '',
-                        gender: data.gender || '',
-                        date_of_birth: data.date_of_birth || '',
-                        bank_name: data.bank_name || '',
-                        account_no: data.account_no || '',
-                        ifsc_code: data.ifsc_code || '',
-                        payment_method: data.payment_method || '',
-                        photo: data.photo || '',
-                        aadhar_card: data.aadhar_card || '',
-                        pan_card: data.pan_card || '',
-                    });
-                } catch (e) {
-                    console.error('Failed to parse profile JSON. Response was:', text);
-                }
-            } else {
-                console.error('Profile fetch failed with status:', response.status);
-            }
-        } catch (error) {
-            console.error('Error fetching profile:', error);
-        }
+    usePage('Account settings');
+    const me = useFetch<UserProfile | null>('/app/user-profile/', null);
+    if (me.error) return <LoadError message={me.error} onRetry={me.reload} />;
+    if (!me.data) return <Loading rows={5} />;
+    const user = me.data;
+    const saved = () => {
+        window.dispatchEvent(new Event(PROFILE_CHANGED));
+        me.reload();
     };
-
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, field: string) => {
-        if (e.target.files && e.target.files[0]) {
-            setFiles({ ...files, [field]: e.target.files[0] });
-        }
-    };
-
-    const handleSave = async () => {
-        setLoading(true);
-        try {
-            const formData = new FormData();
-            Object.keys(userData).forEach((key) => {
-                if (key === 'new_password' && !userData.new_password) return;
-                if (['photo', 'aadhar_card', 'pan_card'].includes(key)) return;
-                formData.append(key, (userData as any)[key]);
-            });
-
-            if (files.photo) formData.append('photo', files.photo);
-            if (files.aadhar_card) formData.append('aadhar_card', files.aadhar_card);
-            if (files.pan_card) formData.append('pan_card', files.pan_card);
-
-            const response = await authFetch(`${import.meta.env.VITE_API_BASE_URL}/app/updateusernamepassword/`, {
-                method: 'PUT',
-                body: formData,
-            });
-
-            const text = await response.text();
-            let result: any = {};
-            try {
-                result = JSON.parse(text);
-            } catch (e) {
-                console.error('Failed to parse update response JSON. Response was:', text);
-            }
-
-            if (response.ok) {
-                Swal.fire({
-                    title: 'Success!',
-                    text: 'Profile updated successfully.',
-                    icon: 'success',
-                    customClass: {
-                        popup: 'sweet-alerts',
-                    },
-                });
-                setUserData((prev) => ({ ...prev, new_password: '' }));
-                setFiles({ photo: null, aadhar_card: null, pan_card: null });
-                fetchUserProfile(); // Refresh data to update photo URL etc.
-            } else {
-                const errorMsg = result.detail || 'Failed to update profile';
-                Swal.fire({
-                    title: 'Error!',
-                    text: errorMsg,
-                    icon: 'error',
-                    customClass: {
-                        popup: 'sweet-alerts',
-                    },
-                });
-            }
-        } catch (error) {
-            console.error('Error updating profile:', error);
-            Swal.fire({
-                title: 'Error!',
-                text: 'An unexpected error occurred.',
-                icon: 'error',
-                customClass: {
-                    popup: 'sweet-alerts',
-                },
-            });
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const toggleTabs = (name: string) => {
-        setTabs(name);
-    };
-
+    const own = hasRecord(user);
     return (
-        <div>
-            <PageHeader title="Account Settings" subtitle="Manage your personal details, security and preferences." icon={<IconSettings />} />
-            <div className="pt-6">
-                <div className="flex items-center justify-between mb-5">
-                    <h5 className="font-semibold text-lg dark:text-white-light">Settings</h5>
-                </div>
-                <div>
-                    <div className="border border-[#ebedf2] dark:border-[#191e3a] rounded-md p-4 mb-5 bg-white dark:bg-black">
-                        <h6 className="text-lg font-bold mb-5">General Information</h6>
-                        <div className="flex flex-col sm:flex-row">
-                            <div className="ltr:sm:mr-4 rtl:sm:ml-4 w-full sm:w-2/12 mb-5">
-                                <img 
-                                    src={userData?.photo || "/assets/images/profile-34.jpeg"} 
-                                    alt="img" 
-                                    className="w-20 h-20 md:w-32 md:h-32 rounded-full object-cover mx-auto" 
-                                />
-                            </div>
-                            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-5">
-                                <div>
-                                    <label htmlFor="username">Username</label>
-                                    <input
-                                        id="username"
-                                        type="text"
-                                        value={userData.username}
-                                        onChange={(e) => setUserData({ ...userData, username: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="email">Email</label>
-                                    <input id="email" type="email" value={userData.email} className="form-input bg-gray-100 dark:bg-gray-800 cursor-not-allowed" readOnly />
-                                </div>
-                                <div>
-                                    <label htmlFor="first_name">First Name</label>
-                                    <input
-                                        id="first_name"
-                                        type="text"
-                                        value={userData.first_name}
-                                        onChange={(e) => setUserData({ ...userData, first_name: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="last_name">Last Name</label>
-                                    <input
-                                        id="last_name"
-                                        type="text"
-                                        value={userData.last_name}
-                                        onChange={(e) => setUserData({ ...userData, last_name: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="phone">Phone</label>
-                                    <input
-                                        id="phone"
-                                        type="text"
-                                        value={userData.mobile}
-                                        onChange={(e) => setUserData({ ...userData, mobile: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="address">Address</label>
-                                    <input
-                                        id="address"
-                                        type="text"
-                                        value={userData.address}
-                                        onChange={(e) => setUserData({ ...userData, address: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="location">Location</label>
-                                    <input
-                                        id="location"
-                                        type="text"
-                                        value={userData.location}
-                                        onChange={(e) => setUserData({ ...userData, location: e.target.value })}
-                                        className="form-input"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="password">New Password (Leave blank to keep current)</label>
-                                    <input
-                                        id="password"
-                                        type="password"
-                                        value={userData.new_password}
-                                        onChange={(e) => setUserData({ ...userData, new_password: e.target.value })}
-                                        placeholder="Enter new password"
-                                        className="form-input"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {userData.role === 'employee' && (
-                        <div className="border border-[#ebedf2] dark:border-[#191e3a] rounded-md p-4 mb-5 bg-white dark:bg-black">
-                            <h6 className="text-lg font-bold mb-5">Personal & Family Details</h6>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                                <div>
-                                    <label htmlFor="dob">Date of Birth</label>
-                                    <input id="dob" type="date" value={userData.date_of_birth} onChange={(e) => setUserData({ ...userData, date_of_birth: e.target.value })} className="form-input" />
-                                    <DobPasswordHint dob={userData.date_of_birth} />
-                                </div>
-                                <div>
-                                    <label htmlFor="gender">Gender</label>
-                                    <select id="gender" value={userData.gender} onChange={(e) => setUserData({ ...userData, gender: e.target.value })} className="form-select">
-                                        <option value="">Select Gender</option>
-                                        <option value="male">Male</option>
-                                        <option value="female">Female</option>
-                                        <option value="other">Other</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label htmlFor="aadhar_no">Aadhar Number</label>
-                                    <input id="aadhar_no" type="text" value={userData.aadhar_no} onChange={(e) => setUserData({ ...userData, aadhar_no: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="pan_no">PAN Number</label>
-                                    <input id="pan_no" type="text" value={userData.pan_no} onChange={(e) => setUserData({ ...userData, pan_no: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="guardian">Guardian Name</label>
-                                    <input id="guardian" type="text" value={userData.guardian_name} onChange={(e) => setUserData({ ...userData, guardian_name: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="g_mobile">Guardian Mobile</label>
-                                    <input id="g_mobile" type="text" value={userData.guardian_mobile} onChange={(e) => setUserData({ ...userData, guardian_mobile: e.target.value })} className="form-input" />
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {userData.role === 'employee' && (
-                        <div className="border border-[#ebedf2] dark:border-[#191e3a] rounded-md p-4 mb-5 bg-white dark:bg-black">
-                            <h6 className="text-lg font-bold mb-5">Bank & Payment Details</h6>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                                <div>
-                                    <label htmlFor="bank_name">Bank Name</label>
-                                    <input id="bank_name" type="text" value={userData.bank_name} onChange={(e) => setUserData({ ...userData, bank_name: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="acc_no">Account Number</label>
-                                    <input id="acc_no" type="text" value={userData.account_no} onChange={(e) => setUserData({ ...userData, account_no: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="ifsc">IFSC Code</label>
-                                    <input id="ifsc" type="text" value={userData.ifsc_code} onChange={(e) => setUserData({ ...userData, ifsc_code: e.target.value })} className="form-input" />
-                                </div>
-                                <div>
-                                    <label htmlFor="pay_method">Payment Method</label>
-                                    <select id="pay_method" value={userData.payment_method} onChange={(e) => setUserData({ ...userData, payment_method: e.target.value })} className="form-select">
-                                        <option value="">Select Method</option>
-                                        <option value="bank">Bank Transfer</option>
-                                        <option value="cash">Cash</option>
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    <div className="border border-[#ebedf2] dark:border-[#191e3a] rounded-md p-4 mb-5 bg-white dark:bg-black">
-                        <h6 className="text-lg font-bold mb-5">Profile & Documents</h6>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                            <div>
-                                <label htmlFor="photo">Profile Photo</label>
-                                <input id="photo" type="file" accept="image/*" onChange={(e) => handleFileChange(e, 'photo')} className="form-input p-1" />
-                                {userData.photo && <p className="text-xs mt-1 text-primary"><a href={userData.photo} target="_blank" rel="noreferrer">View Current Photo</a></p>}
-                            </div>
-                            {userData.role === 'employee' && (
+        <AdminPage description="Each part is saved on its own.">
+            <div className="grid items-start gap-4 sm:gap-6 xl:grid-cols-2">
+                <Section user={user} onSaved={saved} title="Personal details" done="Personal details saved" keys={['username', 'first_name', 'last_name', ...(own ? ['mobile', 'gender', 'date_of_birth', 'address', 'location'] : [])]}>
+                    {(f) => (
+                        <>
+                            <FormField label="First name" htmlFor="first_name" required>
+                                <input {...f('first_name')} className="form-input" required maxLength={100} autoComplete="given-name" />
+                            </FormField>
+                            <FormField label="Last name" htmlFor="last_name">
+                                <input {...f('last_name')} className="form-input" maxLength={100} autoComplete="family-name" />
+                            </FormField>
+                            <FormField label="Username" htmlFor="username" required hint="You can sign in with it.">
+                                <input {...f('username')} className="form-input" required maxLength={150} autoComplete="username" />
+                            </FormField>
+                            <FormField label="Email" htmlFor="email" hint={own ? 'Only HR can change this.' : 'This cannot be changed here.'}>
+                                <input id="email" type="email" value={user.email} disabled className="form-input" />
+                            </FormField>
+                            {own && (
                                 <>
-                                    <div>
-                                        <label htmlFor="aadhar">Aadhar Card</label>
-                                        <input id="aadhar" type="file" onChange={(e) => handleFileChange(e, 'aadhar_card')} className="form-input p-1" />
-                                        {userData.aadhar_card && <p className="text-xs mt-1 text-primary"><a href={userData.aadhar_card} target="_blank" rel="noreferrer">View Current Aadhar</a></p>}
+                                    <FormField label="Mobile" htmlFor="mobile">
+                                        <input {...f('mobile')} type="tel" className="form-input" maxLength={14} autoComplete="tel-national" />
+                                    </FormField>
+                                    <FormField label="Gender" htmlFor="gender">
+                                        <select {...f('gender')} className="form-select">
+                                            {!user.gender && <option value="">Choose</option>}
+                                            <option value="male">Male</option>
+                                            <option value="female">Female</option>
+                                            <option value="other">Other</option>
+                                        </select>
+                                    </FormField>
+                                    <div className="sm:col-span-2">
+                                        <FormField label="Date of birth" htmlFor="date_of_birth">
+                                            <input {...f('date_of_birth')} type="date" className="form-input" required={!!user.date_of_birth} autoComplete="bday" />
+                                        </FormField>
+                                        <DobPasswordHint dob={f('date_of_birth').value} />
                                     </div>
-                                    <div>
-                                        <label htmlFor="pan">PAN Card</label>
-                                        <input id="pan" type="file" onChange={(e) => handleFileChange(e, 'pan_card')} className="form-input p-1" />
-                                        {userData.pan_card && <p className="text-xs mt-1 text-primary"><a href={userData.pan_card} target="_blank" rel="noreferrer">View Current PAN</a></p>}
-                                    </div>
+                                    <FormField label="Permanent address" htmlFor="address" wide>
+                                        <textarea {...f('address')} className="form-textarea min-h-[72px]" maxLength={255} />
+                                    </FormField>
+                                    <FormField label="Current address" htmlFor="location" wide>
+                                        <textarea {...f('location')} className="form-textarea min-h-[72px]" maxLength={255} />
+                                    </FormField>
                                 </>
                             )}
-                        </div>
-                    </div>
+                        </>
+                    )}
+                </Section>
 
-                    {/* Employment & Organizational Information */}
-                    <div className="border border-[#ebedf2] dark:border-[#191e3a] rounded-md p-4 mb-5 bg-gray-50 dark:bg-gray-900/20">
-                        <h6 className="text-lg font-bold mb-5 text-warning">
-                            {userData.role === 'master' ? 'Platform Administration Details' : 
-                             userData.role === 'admin' ? 'Administrative Information' : 
-                             'Employment Information (Read-Only)'}
-                        </h6>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                            <div>
-                                <label>System Role</label>
-                                <input type="text" value={userData.role === 'master' ? 'Super Administrator' : userData.role.charAt(0).toUpperCase() + userData.role.slice(1)} className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                            </div>
-                            {userData.role !== 'master' ? (
+                <div className="space-y-4 sm:space-y-6">
+                    <Password username={user.username} />
+                    {own && (
+                        <SectionCard title="Employment" description="HR keeps these up to date. Ask them if something is wrong.">
+                            <DetailGrid
+                                items={[
+                                    ['Employee ID', user.employee_id],
+                                    ['Joined on', formatDate(user.date_of_joining)],
+                                    ['Department', user.department_name],
+                                    ['Designation', user.designation],
+                                    ['Reports to', user.reporting_manager_name || 'Nobody'],
+                                ]}
+                            />
+                        </SectionCard>
+                    )}
+                </div>
+
+                {own && (
+                    <>
+                        <Section user={user} onSaved={saved} title="Identity and family" done="Identity and family details saved" keys={['aadhar_no', 'pan_no', 'guardian_name', 'guardian_mobile']}>
+                            {(f) => (
                                 <>
-                                    <div>
-                                        <label>Employee ID</label>
-                                        <input type="text" value={userData.employee_id} className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
-                                    <div>
-                                        <label>Designation</label>
-                                        <input type="text" value={userData.designation} className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
-                                    <div>
-                                        <label>Department</label>
-                                        <input type="text" value={userData.department_name} className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
-                                    <div>
-                                        <label>Reporting Manager</label>
-                                        <input type="text" value={userData.reporting_manager_name} className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
-                                </>
-                            ) : (
-                                <>
-                                    <div>
-                                        <label>Platform Access</label>
-                                        <input type="text" value="Full Access (All Companies)" className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
-                                    <div>
-                                        <label>Account Status</label>
-                                        <input type="text" value="Active (Master Owner)" className="form-input cursor-not-allowed bg-gray-100 dark:bg-gray-800" readOnly />
-                                    </div>
+                                    <FormField label="Aadhaar number" htmlFor="aadhar_no" hint="12 digits">
+                                        <input {...f('aadhar_no')} className="form-input" inputMode="numeric" maxLength={14} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="PAN" htmlFor="pan_no" hint="Like ABCDE1234F">
+                                        <input {...f('pan_no')} className="form-input uppercase" maxLength={10} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="Guardian name" htmlFor="guardian_name">
+                                        <input {...f('guardian_name')} className="form-input" maxLength={100} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="Guardian mobile" htmlFor="guardian_mobile">
+                                        <input {...f('guardian_mobile')} type="tel" className="form-input" maxLength={16} autoComplete="off" />
+                                    </FormField>
                                 </>
                             )}
-                        </div>
-                        {userData.role === 'employee' && (
-                            <p className="text-xs text-white-dark mt-4">* Please contact HR or your Manager to update these fields.</p>
-                        )}
-                    </div>
-
-                    <div className="flex justify-end mt-5">
-                        <button type="button" className="btn btn-primary" onClick={handleSave} disabled={loading}>
-                            {loading ? 'Saving...' : 'Save All Changes'}
-                        </button>
-                    </div>
-                </div>
+                        </Section>
+                        <Section user={user} onSaved={saved} title="Bank account" done="Bank account saved" keys={['bank_name', 'account_no', 'ifsc_code', 'payment_method']}>
+                            {(f) => (
+                                <>
+                                    <FormField label="Bank" htmlFor="bank_name">
+                                        <input {...f('bank_name')} className="form-input" maxLength={50} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="Account number" htmlFor="account_no">
+                                        <input {...f('account_no')} className="form-input" inputMode="numeric" maxLength={24} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="IFSC code" htmlFor="ifsc_code" hint="Like HDFC0001234">
+                                        <input {...f('ifsc_code')} className="form-input uppercase" maxLength={11} autoComplete="off" />
+                                    </FormField>
+                                    <FormField label="Salary is paid by" htmlFor="payment_method">
+                                        <select {...f('payment_method')} className="form-select">
+                                            <option value="">Not chosen</option>
+                                            <option value="bank">Bank transfer</option>
+                                            <option value="cash">Cash</option>
+                                        </select>
+                                    </FormField>
+                                </>
+                            )}
+                        </Section>
+                        <Files user={user} onSaved={saved} />
+                    </>
+                )}
             </div>
-        </div>
+        </AdminPage>
+    );
+};
+
+type Field = (name: string) => { id: string; name: string; value: string; onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => void };
+
+/** One card with its own save button. Only what was changed is sent. */
+const Section = ({ user, keys, title, done, onSaved, children }: { user: UserProfile; keys: string[]; title: string; done: string; onSaved: () => void; children: (f: Field) => ReactNode }) => {
+    const [edits, setEdits] = useState<Values>({});
+    const [saving, setSaving] = useState(false);
+    const stored = (k: string) => String((user as any)[k] ?? '');
+    const changed = Object.fromEntries(keys.filter((k) => k in edits && edits[k].trim() !== stored(k)).map((k) => [k, edits[k].trim()]));
+    const dirty = Object.keys(changed).length > 0;
+    const save = async (e: FormEvent) => {
+        e.preventDefault();
+        setSaving(true);
+        try {
+            await apiRequest(PUT, { method: 'PUT', body: changed });
+            notifySuccess(done);
+            onSaved();
+        } catch (err: any) {
+            notifyError(err.message, `${title} not saved`);
+        } finally {
+            setSaving(false);
+        }
+    };
+    return (
+        <SectionCard title={title}>
+            <form onSubmit={save}>
+                <FormGrid>{children((name) => ({ id: name, name, value: edits[name] ?? stored(name), onChange: (e) => setEdits((v) => ({ ...v, [name]: e.target.value })) }))}</FormGrid>
+                <Buttons dirty={dirty} saving={saving} onUndo={() => setEdits({})} />
+            </form>
+        </SectionCard>
+    );
+};
+
+const Buttons = ({ dirty, saving, onUndo, label = 'Save changes' }: { dirty: boolean; saving: boolean; onUndo: () => void; label?: string }) => (
+    <div className="mt-5 flex flex-wrap gap-2.5 max-sm:[&>button]:flex-1">
+        <Button type="submit" loading={saving} disabled={!dirty}>
+            {label}
+        </Button>
+        {dirty && !saving && (
+            <Button variant="ghost" onClick={onUndo}>
+                Undo
+            </Button>
+        )}
+    </div>
+);
+
+const Files = ({ user, onSaved }: { user: UserProfile; onSaved: () => void }) => {
+    const none = { photo: null, aadhar_card: null, pan_card: null } as Record<string, File | null>;
+    const [files, setFiles] = useState(none);
+    const [saving, setSaving] = useState(false);
+    const save = async (e: FormEvent) => {
+        e.preventDefault();
+        const body = new FormData();
+        Object.entries(files).forEach(([k, f]) => f && body.append(k, f));
+        setSaving(true);
+        try {
+            await apiRequest(PUT, { method: 'PUT', body });
+            notifySuccess('Files saved');
+            setFiles(none);
+            onSaved();
+        } catch (err: any) {
+            notifyError(err.message, 'The files were not saved');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const card = (key: 'aadhar_card' | 'pan_card', label: string) => (
+        <FormField label={label} htmlFor={key}>
+            <FilePicker id={key} accept=".pdf,.png,.jpg,.jpeg" file={files[key]} onPick={(f) => setFiles((v) => ({ ...v, [key]: f }))} hint={user[key] ? 'Saved. Choose a file to replace it.' : 'PDF, PNG or JPG'} />
+            {user[key] && (
+                <a href={user[key]!} target="_blank" rel="noreferrer" className="mt-1 inline-flex min-h-[44px] items-center text-[13px] font-bold text-brand hover:underline">
+                    Open the saved file
+                </a>
+            )}
+        </FormField>
+    );
+    return (
+        <SectionCard title="Photo and documents" className="xl:col-span-2">
+            <form onSubmit={save}>
+                <div className="grid gap-4 sm:gap-5 lg:grid-cols-3">
+                    <FormField label="Photo" htmlFor="photo">
+                        <FilePicker id="photo" accept=".png,.jpg,.jpeg,.webp" file={files.photo} onPick={(photo) => setFiles((v) => ({ ...v, photo }))} currentImage={user.photo} hint="PNG, JPG or WebP, up to 5 MB" />
+                    </FormField>
+                    {card('aadhar_card', 'Aadhaar card')}
+                    {card('pan_card', 'PAN card')}
+                </div>
+                <Buttons dirty={Object.values(files).some(Boolean)} saving={saving} onUndo={() => setFiles(none)} label="Save files" />
+            </form>
+        </SectionCard>
+    );
+};
+
+const Password = ({ username }: { username: string }) => {
+    const empty = { current_password: '', new_password: '', confirm: '' };
+    const [form, setForm] = useState(empty);
+    const [show, setShow] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const mismatch = !!form.confirm && form.confirm !== form.new_password;
+    const save = async (e: FormEvent) => {
+        e.preventDefault();
+        if (form.confirm !== form.new_password) return;
+        setSaving(true);
+        try {
+            await apiRequest(PUT, { method: 'PUT', body: { new_password: form.new_password, current_password: form.current_password } });
+            notifySuccess('Password changed');
+            setForm(empty);
+        } catch (err: any) {
+            notifyError(err.message, 'The password was not changed');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const field = (name: keyof typeof empty, autoComplete: string) => ({
+        id: name,
+        type: show ? 'text' : 'password',
+        value: form[name],
+        autoComplete,
+        className: 'form-input',
+        onChange: (e: ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [name]: e.target.value })),
+    });
+    return (
+        <SectionCard title="Password">
+            <form onSubmit={save}>
+                <input type="text" autoComplete="username" value={username} readOnly hidden />
+                <FormGrid>
+                    <FormField label="Current password" htmlFor="current_password" wide hint="Leave it empty if you have only signed in with Microsoft so far.">
+                        <input {...field('current_password', 'current-password')} />
+                    </FormField>
+                    <FormField label="New password" htmlFor="new_password" required hint="At least 8 characters, not only numbers.">
+                        <input {...field('new_password', 'new-password')} required minLength={8} />
+                    </FormField>
+                    <FormField label="Repeat new password" htmlFor="confirm" required>
+                        <input {...field('confirm', 'new-password')} required aria-invalid={mismatch} aria-describedby="confirm-error" />
+                        <p id="confirm-error" aria-live="polite" className="mt-1.5 text-xs font-semibold text-rose-700">
+                            {mismatch ? 'The two passwords are different.' : ''}
+                        </p>
+                    </FormField>
+                </FormGrid>
+                <label className="mb-0 mt-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                    <input type="checkbox" className="form-checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />
+                    Show passwords
+                </label>
+                <Buttons dirty={!!form.new_password && !!form.confirm && !mismatch} saving={saving} onUndo={() => setForm(empty)} label="Change password" />
+            </form>
+        </SectionCard>
     );
 };
 

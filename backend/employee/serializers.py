@@ -17,6 +17,8 @@ from app.models import (
     CompanyPolicies,
 )
 from .models import *
+from .access import SameCompany, is_admin
+from .scoring import hike_for, missing_roles, perf_score, role_rating
 
 class ReportingManagerSerializer(serializers.ModelSerializer):
     designation_name = serializers.CharField(source='designation.designation_name', default=None, read_only=True)
@@ -176,6 +178,19 @@ class TaskSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'taskOwner': 'Task owner is required.'})
             if str(task_owner) not in [str(emp_id) for emp_id in assigned_employees]:
                 raise serializers.ValidationError({'taskOwner': 'Task owner must be one of assigned employees.'})
+
+        request = self.context.get('request')
+        manager = getattr(getattr(request, 'user', None), 'employee_profile', None)
+        if manager:
+            people = {str(e) for group in [assigned_employees, *[s.get('assignedEmployees') or [] for s in subtasks_data]] for e in group}
+            team = {str(pk) for pk in Employee.objects.filter(reporting_manager=manager).values_list('id', flat=True)}
+            if people - team:
+                raise serializers.ValidationError({'assignedEmployees': 'You can only assign work to people who report to you.'})
+            parent = attrs.get('parent_task')
+            if parent and (parent.created_by_id != manager.id or parent.parent_task_id or parent == self.instance):
+                raise serializers.ValidationError({'parent_task': 'Choose one of your own tasks.'})
+        if is_create and attrs.get('deadline') and attrs['deadline'] < timezone.localdate():
+            raise serializers.ValidationError({'deadline': "The deadline can't be in the past."})
 
         for idx, subtask in enumerate(subtasks_data):
             sub_assignees = subtask.get('assignedEmployees', []) or []
@@ -341,7 +356,7 @@ class EmpLeaveSerializer(serializers.ModelSerializer):
             'to_date',
             'created_at',
         ]
-        read_only_fields = ['company', 'employee_name', 'employee_id', 'reporting_manager_name','leave_type_name', 'status', 'created_at']
+        read_only_fields = ['rejection_reason', 'company', 'employee_name', 'employee_id', 'reporting_manager_name','leave_type_name', 'status', 'created_at']
 
     def validate(self, attrs):
         from_date = attrs.get('from_date')
@@ -354,6 +369,11 @@ class EmpLeaveSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {'leave_duration': 'Half day leave requires the same from and to date.'}
                 )
+
+        if from_date and to_date and to_date < from_date:
+            raise serializers.ValidationError({'to_date': "The last day can't be before the first day."})
+        if from_date and to_date and (to_date - from_date).days > 365:
+            raise serializers.ValidationError({'to_date': 'A leave request can cover at most one year.'})
 
         today = timezone.localdate()
         if from_date is not None and from_date < today:
@@ -384,13 +404,14 @@ class LeaveSerializer(serializers.ModelSerializer):
     carried_in = serializers.SerializerMethodField()
     period_total = serializers.SerializerMethodField()
     period_label = serializers.SerializerMethodField()
+    pending_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Leave
         fields = [
             'id', 'leave_name', 'count', 'is_paid', 'used_count', 'remaining_count',
             'accrual', 'carry_forward_month', 'carry_forward_year', 'carry_forward_max',
-            'carried_in', 'period_total', 'period_label',
+            'carried_in', 'period_total', 'period_label', 'pending_count',
         ]
 
     def _balance(self, obj):
@@ -408,6 +429,15 @@ class LeaveSerializer(serializers.ModelSerializer):
     def get_remaining_count(self, obj):
         b = self._balance(obj)
         return b['remaining'] if b else obj.count
+
+    def get_pending_count(self, obj):
+        """Days in this period that wait for a decision. They cannot be asked for twice."""
+        from app.utils import leave_units_in
+        b = self._balance(obj)
+        if not b:
+            return 0
+        employee = self.context['request'].user.employee_profile
+        return sum(leave_units_in(lv, b['period_start'], b['period_end']) for lv in EmpLeave.objects.filter(employee=employee, leave_type=obj, status='Pending'))
 
     def get_carried_in(self, obj):
         b = self._balance(obj)
@@ -540,7 +570,7 @@ class EmployeeUpdateSerializer(serializers.ModelSerializer):
             'first_name', 'middle_name', 'last_name',
             'mobile', 'temporary_address', 'permanent_address',
             'photo', 'aadhar_card', 'pan_card','aadhar_no','pan_no',
-            'date_of_birth','employee_id', 'status']        
+            'date_of_birth', 'status']        
         
         
 class EmployeeBreakConfigSerializer(serializers.ModelSerializer):
@@ -602,6 +632,8 @@ class EmployeeReferenceSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'employee',
             'submitted_at',
+            'status',
+            'admin_comment',
             'updated_at',
             'employee_name',
             'employee_id',
@@ -610,8 +642,12 @@ class EmployeeReferenceSerializer(serializers.ModelSerializer):
             'employee_department',
         ]
 
+    def validate_resume(self, value):
+        from app.utils import check_upload
+        return check_upload(value)
 
-class MultiRaterMappingSerializer(serializers.ModelSerializer):
+
+class MultiRaterMappingSerializer(SameCompany, serializers.ModelSerializer):
     reviewer_name        = serializers.SerializerMethodField()
     reviewer_designation = serializers.SerializerMethodField()
     reviewer_initials    = serializers.SerializerMethodField()
@@ -630,6 +666,7 @@ class MultiRaterMappingSerializer(serializers.ModelSerializer):
             'employee_name', 'employee_designation', 'employee_department', 'employee_initials',
             'cycle_name',
         ]
+        read_only_fields = ['status']
         extra_kwargs = {'cycle': {'required': False}}
 
     def get_employee_name(self, obj):
@@ -673,6 +710,7 @@ class MultiRaterMappingSerializer(serializers.ModelSerializer):
         return 'bg-gray-500'
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         employee = attrs.get('employee')
         reviewer = attrs.get('reviewer')
         if employee and reviewer:
@@ -683,7 +721,7 @@ class MultiRaterMappingSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class KRAMasterSerializer(serializers.ModelSerializer):
+class KRAMasterSerializer(SameCompany, serializers.ModelSerializer):
     department_names = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
@@ -694,7 +732,7 @@ class KRAMasterSerializer(serializers.ModelSerializer):
         return [d.department_name for d in obj.departments.all()]
 
 
-class KPIMasterSerializer(serializers.ModelSerializer):
+class KPIMasterSerializer(SameCompany, serializers.ModelSerializer):
     department_names = serializers.SerializerMethodField(read_only=True)
     kra_title = serializers.CharField(source='kra_master.title', read_only=True)
 
@@ -707,7 +745,7 @@ class KPIMasterSerializer(serializers.ModelSerializer):
         return [d.department_name for d in obj.departments.all()]
 
 
-class ContinuousFeedbackSerializer(serializers.ModelSerializer):
+class ContinuousFeedbackSerializer(SameCompany, serializers.ModelSerializer):
     sender_name = serializers.SerializerMethodField(read_only=True)
     receiver_name = serializers.SerializerMethodField(read_only=True)
     category_display = serializers.CharField(source='get_category_display', read_only=True)
@@ -717,8 +755,13 @@ class ContinuousFeedbackSerializer(serializers.ModelSerializer):
         fields = ['id', 'sender', 'receiver', 'sender_name', 'receiver_name', 'feedback_text',
                   'category', 'category_display', 'rating', 'visibility', 'acknowledged',
                   'created_at', 'updated_at']
-        read_only_fields = ['created_at', 'updated_at']
-        extra_kwargs = {'sender': {'required': False, 'allow_null': True}}
+        read_only_fields = ['sender', 'created_at', 'updated_at']
+        extra_kwargs = {'rating': {'min_value': 1, 'max_value': 5}}
+
+    def validate_receiver(self, value):
+        if self.instance and value != self.instance.receiver:
+            raise serializers.ValidationError('Feedback can’t be moved to another person.')
+        return value
 
     def get_sender_name(self, obj):
         return f"{obj.sender.first_name} {obj.sender.last_name}".strip() if obj.sender else "System"
@@ -727,7 +770,7 @@ class ContinuousFeedbackSerializer(serializers.ModelSerializer):
         return f"{obj.receiver.first_name} {obj.receiver.last_name}".strip() if obj.receiver else None
 
 
-class EmployeeKRASerializer(serializers.ModelSerializer):
+class EmployeeKRASerializer(SameCompany, serializers.ModelSerializer):
     kra_title = serializers.CharField(source='kra_master.title', read_only=True)
     kra_description = serializers.CharField(source='kra_master.description', read_only=True)
     reviewer_name = serializers.SerializerMethodField(read_only=True)
@@ -740,7 +783,9 @@ class EmployeeKRASerializer(serializers.ModelSerializer):
         model = EmployeeKRA
         fields = ['id', 'employee', 'employee_name', 'employee_designation', 'employee_department',
                   'kra_master', 'kra_title', 'kra_description', 'reviewer', 'reviewer_name',
-                  'weightage', 'target_description', 'created_at', 'evaluation']
+                  'weightage', 'target_description', 'self_mapped', 'created_at', 'evaluation']
+        read_only_fields = ['self_mapped']
+        extra_kwargs = {'weightage': {'min_value': 1, 'max_value': 100, 'required': True}}
 
     def get_reviewer_name(self, obj):
         if obj.reviewer:
@@ -754,36 +799,26 @@ class EmployeeKRASerializer(serializers.ModelSerializer):
 
     def get_evaluation(self, obj):
         ev = getattr(obj, 'evaluation', None)
-        if ev is None:
-            try:
-                from .models import KRAEvaluation
-                ev = KRAEvaluation.objects.filter(employee_kra=obj).first()
-            except Exception:
-                return None
-        if ev:
-            return {'id': ev.id, 'score': float(ev.score), 'remarks': ev.remarks, 'evaluated_at': ev.evaluated_at.strftime('%Y-%m-%d')}
-        return None
+        return {'id': ev.id, 'score': float(ev.score), 'remarks': ev.remarks, 'evaluated_at': ev.updated_at.strftime('%Y-%m-%d')} if ev else None
 
     def validate(self, attrs):
-        employee = attrs.get('employee')
-        weightage = attrs.get('weightage', 0)
-        kra_master = attrs.get('kra_master')
-        
-        # If updating, exclude self from weightage sum
-        instance_id = self.instance.id if self.instance else None
-        
-        existing_kras = EmployeeKRA.objects.filter(employee=employee)
-        if instance_id:
-            existing_kras = existing_kras.exclude(id=instance_id)
-            
-        total_weight = sum([k.weightage for k in existing_kras]) + weightage
-        if total_weight > 100:
-            raise serializers.ValidationError(f"Total weightage cannot exceed 100%. Current total with this assignment would be {total_weight}%.")
-            
+        attrs = super().validate(attrs)
+        now = lambda k: attrs[k] if k in attrs else getattr(self.instance, k, None)
+        employee, kra, reviewer = now('employee'), now('kra_master'), now('reviewer')
+        if reviewer and reviewer == employee:
+            raise serializers.ValidationError({'detail': 'An employee can’t review their own KRA.'})
+        others = EmployeeKRA.objects.filter(employee=employee).exclude(pk=getattr(self.instance, 'pk', None))
+        if others.filter(kra_master=kra).exists():
+            raise serializers.ValidationError({'detail': 'This KRA is already assigned to this employee.'})
+        if not self.instance and kra.status != 'active':
+            raise serializers.ValidationError({'detail': 'This KRA is inactive.'})
+        used = sum(others.values_list('weightage', flat=True))
+        if used + (now('weightage') or 0) > 100:
+            raise serializers.ValidationError({'detail': f'Weightage can’t go over 100%. {max(100 - used, 0)}% is left for this employee.'})
         return attrs
 
 
-class KRAEvaluationSerializer(serializers.ModelSerializer):
+class KRAEvaluationSerializer(SameCompany, serializers.ModelSerializer):
     kra_title = serializers.CharField(source='employee_kra.kra_master.title', read_only=True)
     weightage = serializers.IntegerField(source='employee_kra.weightage', read_only=True)
     employee_name = serializers.SerializerMethodField(read_only=True)
@@ -807,7 +842,7 @@ class KRAEvaluationSerializer(serializers.ModelSerializer):
         return value
 
 
-class AppraisalExtensionSerializer(serializers.ModelSerializer):
+class AppraisalExtensionSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_initials = serializers.SerializerMethodField()
     employee_designation = serializers.CharField(source='employee.designation.designation_name', read_only=True, default='')
@@ -823,6 +858,8 @@ class AppraisalExtensionSerializer(serializers.ModelSerializer):
             'requester', 'requester_name', 'original_deadline', 'extended_deadline',
             'reason', 'status',
         ]
+        read_only_fields = ['requester', 'status']
+        extra_kwargs = {'employee': {'required': False}}
 
     def get_employee_name(self, obj):
         return f"{obj.employee.first_name} {obj.employee.last_name}".strip()
@@ -837,7 +874,7 @@ class AppraisalExtensionSerializer(serializers.ModelSerializer):
         return f"{obj.requester.first_name} {obj.requester.last_name}".strip()
 
 
-class SalaryHikeConfigSerializer(serializers.ModelSerializer):
+class SalaryHikeConfigSerializer(SameCompany, serializers.ModelSerializer):
     cycle_name = serializers.CharField(source='cycle.name', read_only=True)
 
     class Meta:
@@ -845,19 +882,24 @@ class SalaryHikeConfigSerializer(serializers.ModelSerializer):
         fields = ['id', 'cycle', 'cycle_name', 'min_rating', 'max_rating', 'recommended_hike_percentage']
 
     def validate(self, attrs):
-        min_r = attrs.get('min_rating', 0)
-        max_r = attrs.get('max_rating', 0)
-        if min_r >= max_r:
-            raise serializers.ValidationError('min_rating must be less than max_rating.')
+        attrs = super().validate(attrs)
+        now = lambda k: attrs[k] if k in attrs else getattr(self.instance, k, None)
+        low, high, hike = now('min_rating'), now('max_rating'), now('recommended_hike_percentage')
+        if not 0 <= low < high <= 5:
+            raise serializers.ValidationError({'detail': 'Ratings run from 0 to 5, and the lowest must be below the highest.'})
+        if not 0 <= hike <= 100:
+            raise serializers.ValidationError({'detail': 'The hike must be between 0 and 100%.'})
+        if SalaryHikeConfig.objects.filter(cycle=now('cycle'), min_rating__lt=high, max_rating__gt=low).exclude(pk=getattr(self.instance, 'pk', None)).exists():
+            raise serializers.ValidationError({'detail': 'This band overlaps another one in the cycle.'})
         return attrs
 
 
 class AppraisalCycleSerializer(serializers.ModelSerializer):
-    question_count = serializers.SerializerMethodField()
-    self_count = serializers.SerializerMethodField()
-    manager_count = serializers.SerializerMethodField()
-    peer_count = serializers.SerializerMethodField()
-    hr_count = serializers.SerializerMethodField()
+    question_count = serializers.IntegerField(read_only=True, default=0)
+    self_count = serializers.IntegerField(read_only=True, default=0)
+    manager_count = serializers.IntegerField(read_only=True, default=0)
+    peer_count = serializers.IntegerField(read_only=True, default=0)
+    hr_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = AppraisalCycle
@@ -867,14 +909,23 @@ class AppraisalCycleSerializer(serializers.ModelSerializer):
             'question_count', 'self_count', 'manager_count', 'peer_count', 'hr_count',
         ]
 
-    def get_question_count(self, obj): return obj.questions.count()
-    def get_self_count(self, obj): return obj.questions.filter(role_type='self').count()
-    def get_manager_count(self, obj): return obj.questions.filter(role_type='manager').count()
-    def get_peer_count(self, obj): return obj.questions.filter(role_type='peer').count()
-    def get_hr_count(self, obj): return obj.questions.filter(role_type='hr').count()
+    def validate_status(self, value):
+        if value not in ('draft', 'active', 'completed') and value != getattr(self.instance, 'status', None):
+            raise serializers.ValidationError('Choose draft, active or completed.')
+        return value
+
+    def validate(self, attrs):
+        now = lambda k: attrs[k] if k in attrs else getattr(self.instance, k, None)
+        start, end = now('start_date'), now('end_date')
+        if end < start:
+            raise serializers.ValidationError({'detail': 'The end date must be on or after the start date.'})
+        for field, label in (('self_appraisal_deadline', 'self appraisal'), ('peer_deadline', 'peer review'), ('manager_eval_deadline', 'manager review')):
+            if field in attrs and attrs[field] and not start <= timezone.localdate(attrs[field]) <= end:
+                raise serializers.ValidationError({'detail': f'The {label} deadline must fall between the start and end dates.'})
+        return super().validate(attrs)
 
 
-class AppraisalQuestionSerializer(serializers.ModelSerializer):
+class AppraisalQuestionSerializer(SameCompany, serializers.ModelSerializer):
     cycle_name = serializers.CharField(source='cycle.name', read_only=True)
     max_score = serializers.IntegerField(required=False, allow_null=True, default=5)
 
@@ -882,9 +933,21 @@ class AppraisalQuestionSerializer(serializers.ModelSerializer):
         model = AppraisalQuestion
         fields = ['id', 'cycle', 'cycle_name', 'question_text', 'question_type', 'role_type', 'max_score']
 
+    def validate_question_type(self, value):
+        if value not in ('scale', 'yes_no'):
+            raise serializers.ValidationError('Choose a rating or a yes/no question.')
+        return value
+
+    def validate_role_type(self, value):
+        if value not in ('self', 'manager', 'peer', 'hr'):
+            raise serializers.ValidationError('Choose who answers this question.')
+        return value
+
     def validate_max_score(self, value):
         if value is None:
             return 5
+        if not 2 <= value <= 10:
+            raise serializers.ValidationError('The highest rating must be between 2 and 10.')
         return value
 
 
@@ -901,6 +964,13 @@ class AppraisalAnswerSerializer(serializers.ModelSerializer):
                   'max_score', 'role_type', 'submitted_by', 'submitted_by_name', 'rating_score', 'comment']
         read_only_fields = ['submitted_by']
 
+    def to_representation(self, obj):
+        # Colleagues review in confidence: only HR and the reviewer see who wrote a peer review.
+        data, user = super().to_representation(obj), self.context['request'].user
+        if data['role_type'] == 'peer' and not is_admin(user) and getattr(obj.submitted_by, 'user_id', None) != user.pk:
+            data['submitted_by'] = data['submitted_by_name'] = None
+        return data
+
     def get_submitted_by_name(self, obj):
         if not obj.submitted_by:
             return None
@@ -908,72 +978,58 @@ class AppraisalAnswerSerializer(serializers.ModelSerializer):
         return emp.full_name or f"{emp.first_name} {emp.last_name}".strip() or f"Employee #{emp.id}"
 
 
-class AppraisalEvaluationSerializer(serializers.ModelSerializer):
+class AppraisalEvaluationSerializer(SameCompany, serializers.ModelSerializer):
     answers = AppraisalAnswerSerializer(many=True, read_only=True)
     cycle_name = serializers.CharField(source='cycle.name', read_only=True)
     employee_name = serializers.SerializerMethodField()
     perf_score = serializers.SerializerMethodField()
     peer_overall_rating = serializers.SerializerMethodField()
     recommended_hike = serializers.SerializerMethodField()
+    waiting_for = serializers.SerializerMethodField()
 
     class Meta:
         model = AppraisalEvaluation
         fields = ['id', 'employee', 'employee_name', 'manager', 'cycle', 'cycle_name',
                   'self_overall_rating', 'manager_overall_rating', 'hr_overall_rating',
-                  'peer_overall_rating', 'perf_score', 'status', 'answers', 'recommended_hike']
+                  'peer_overall_rating', 'perf_score', 'status', 'answers', 'recommended_hike',
+                  'waiting_for', 'hike_percent', 'hike_applied_at']
         read_only_fields = ['employee', 'manager', 'self_overall_rating',
-                            'manager_overall_rating', 'hr_overall_rating']
+                            'manager_overall_rating', 'hr_overall_rating', 'status', 'hike_percent', 'hike_applied_at']
 
     def get_employee_name(self, obj):
         return f"{obj.employee.first_name} {obj.employee.last_name}".strip() if obj.employee else ""
 
-    def get_recommended_hike(self, obj):
-        rating = self.get_perf_score(obj)
-        if rating is not None and obj.status == 'completed':
-            config = SalaryHikeConfig.objects.filter(
-                cycle=obj.cycle,
-                min_rating__lte=rating,
-                max_rating__gte=rating
-            ).first()
-            if config:
-                return float(config.recommended_hike_percentage)
-        return None
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        if not is_admin(self.context['request'].user):
+            for k in ('recommended_hike', 'waiting_for', 'hike_percent', 'hike_applied_at'):
+                data.pop(k)
+        return data
 
-    def _role_avg(self, answers, role_type):
-        """Raw score average for a given role_type (same scale as self/manager/hr fields)."""
-        vals = [float(a.rating_score) for a in answers
-                if a.question.role_type == role_type and a.rating_score is not None]
-        return sum(vals) / len(vals) if vals else None
+    def get_recommended_hike(self, obj):
+        hike = hike_for(obj.cycle, perf_score(obj))
+        return float(hike) if hike is not None else None
+
+    def get_waiting_for(self, obj):
+        return missing_roles(obj)
 
     def get_peer_overall_rating(self, obj):
-        avg = self._role_avg(list(obj.answers.all()), 'peer')
-        return round(avg, 2) if avg is not None else None
+        return role_rating(obj.answers.all(), 'peer')
 
     def get_perf_score(self, obj):
-        """Equal-weight average of per-role-type raw averages (self/manager/peer/hr)."""
-        answers = list(obj.answers.all())
-        candidates = [
-            float(obj.self_overall_rating)    if obj.self_overall_rating    is not None else None,
-            float(obj.manager_overall_rating) if obj.manager_overall_rating is not None else None,
-            self._role_avg(answers, 'peer'),
-            float(obj.hr_overall_rating)      if obj.hr_overall_rating      is not None else None,
-        ]
-        valid = [v for v in candidates if v is not None]
-        return round(sum(valid) / len(valid), 2) if valid else None
+        return perf_score(obj)
 
 
 class CourseCategorySerializer(serializers.ModelSerializer):
-    courses_count = serializers.SerializerMethodField(read_only=True)
+    courses_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = CourseCategory
         fields = ['id', 'name', 'description', 'courses_count']
 
-    def get_courses_count(self, obj):
-        return obj.courses.count()
 
 
-class CourseContentSerializer(serializers.ModelSerializer):
+class CourseContentSerializer(SameCompany, serializers.ModelSerializer):
     file_url = serializers.SerializerMethodField()
     filename = serializers.SerializerMethodField()
 
@@ -983,6 +1039,15 @@ class CourseContentSerializer(serializers.ModelSerializer):
             'id', 'course', 'title', 'content_type', 'file', 'file_url', 'filename',
             'external_url', 'duration_minutes', 'sequence', 'created_at'
         ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        now = lambda k: attrs[k] if k in attrs else getattr(self.instance, k, None)
+        if now('content_type') == 'link' and not now('external_url'):
+            raise serializers.ValidationError({'detail': 'Enter the web address of this lesson.'})
+        if not now('file') and not now('external_url'):
+            raise serializers.ValidationError({'detail': 'Upload a file or enter a web address.'})
+        return attrs
 
     def get_file_url(self, obj):
         request = self.context.get('request')
@@ -1002,7 +1067,7 @@ class CourseSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     thumbnail_url = serializers.SerializerMethodField()
     contents = CourseContentSerializer(many=True, read_only=True)
-    enrollments_count = serializers.SerializerMethodField(read_only=True)
+    enrollments_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Course
@@ -1023,11 +1088,9 @@ class CourseSerializer(serializers.ModelSerializer):
             return obj.thumbnail.url
         return None
 
-    def get_enrollments_count(self, obj):
-        return obj.enrollments.count()
 
 
-class LearningPathCourseSerializer(serializers.ModelSerializer):
+class LearningPathCourseSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
     course_difficulty = serializers.CharField(source='course.difficulty_level', read_only=True)
     course_duration = serializers.DecimalField(source='course.duration_hours', max_digits=6, decimal_places=2, read_only=True)
@@ -1055,7 +1118,7 @@ class LearningPathSerializer(serializers.ModelSerializer):
         return obj.assignments.count()
 
 
-class LearningPathAssignmentSerializer(serializers.ModelSerializer):
+class LearningPathAssignmentSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_email = serializers.CharField(source='employee.email', read_only=True)
@@ -1074,7 +1137,7 @@ class LearningPathAssignmentSerializer(serializers.ModelSerializer):
         read_only_fields = ['assigned_by', 'assigned_at']
 
 
-class ComplianceAssignmentSerializer(serializers.ModelSerializer):
+class ComplianceAssignmentSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
@@ -1090,9 +1153,10 @@ class ComplianceAssignmentSerializer(serializers.ModelSerializer):
             'status', 'completed_at', 'reminder_sent_at', 'assigned_at'
         ]
         read_only_fields = ['completed_at', 'reminder_sent_at', 'assigned_at']
+        validators = []  # the view explains a repeated assignment in plain words
 
 
-class CertificateSerializer(serializers.ModelSerializer):
+class CertificateSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_email = serializers.CharField(source='employee.email', read_only=True)
@@ -1138,7 +1202,7 @@ class CertificateSignatureSerializer(serializers.ModelSerializer):
         return None
 
 
-class TrainingRequestSerializer(serializers.ModelSerializer):
+class TrainingRequestSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_email = serializers.CharField(source='employee.email', read_only=True)
@@ -1173,9 +1237,9 @@ class TrainingRequestSerializer(serializers.ModelSerializer):
         return None
 
 
-class TrainingSessionSerializer(serializers.ModelSerializer):
+class TrainingSessionSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True, default=None)
-    attendees_count = serializers.SerializerMethodField(read_only=True)
+    attendees_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = TrainingSession
@@ -1186,11 +1250,9 @@ class TrainingSessionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created_by', 'created_at']
 
-    def get_attendees_count(self, obj):
-        return obj.attendance.count()
 
 
-class SessionAttendanceSerializer(serializers.ModelSerializer):
+class SessionAttendanceSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_email = serializers.CharField(source='employee.email', read_only=True)
@@ -1207,22 +1269,49 @@ class SessionAttendanceSerializer(serializers.ModelSerializer):
         ]
 
 
-class AssessmentQuestionSerializer(serializers.ModelSerializer):
+class AssessmentQuestionSerializer(SameCompany, serializers.ModelSerializer):
     class Meta:
         model = AssessmentQuestion
         fields = ['id', 'assessment', 'question_text', 'question_type', 'options', 'correct_answer', 'marks']
+        extra_kwargs = {'marks': {'min_value': 1}}
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        if not is_admin(self.context['request'].user):
+            data.pop('correct_answer')
+        return data
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        now = lambda k: attrs[k] if k in attrs else getattr(self.instance, k, None)
+        answer, options = (now('correct_answer') or '').strip(), [str(o).strip() for o in now('options') or [] if str(o).strip()]
+        if not answer:
+            raise serializers.ValidationError({'detail': 'Enter the correct answer.'})
+        if now('question_type') == 'mcq' and len(options) < 2:
+            raise serializers.ValidationError({'detail': 'Add at least two options.'})
+        if now('question_type') == 'mcq' and answer.casefold() not in [o.casefold() for o in options]:
+            raise serializers.ValidationError({'detail': 'The correct answer must be one of the options.'})
+        return attrs
 
 
 class AssessmentAnswerSerializer(serializers.ModelSerializer):
     question_text = serializers.CharField(source='question.question_text', read_only=True)
     question_type = serializers.CharField(source='question.question_type', read_only=True)
 
+    correct_answer = serializers.SerializerMethodField()
+
     class Meta:
         model = AssessmentAnswer
-        fields = ['id', 'attempt', 'question', 'question_text', 'question_type', 'answer_text', 'is_correct', 'marks_awarded']
+        fields = ['id', 'attempt', 'question', 'question_text', 'question_type', 'answer_text', 'is_correct', 'marks_awarded', 'correct_answer']
+
+    def get_correct_answer(self, obj):
+        """Shown to the learner only when there is nothing left to retake."""
+        attempt = obj.attempt
+        last = attempt.is_passed or attempt.attempt_number >= attempt.assessment.max_attempts
+        return obj.question.correct_answer if last or is_admin(self.context['request'].user) else None
 
 
-class AssessmentAttemptSerializer(serializers.ModelSerializer):
+class AssessmentAttemptSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     assessment_title = serializers.CharField(source='assessment.title', read_only=True)
@@ -1235,39 +1324,38 @@ class AssessmentAttemptSerializer(serializers.ModelSerializer):
             'enrollment', 'attempt_number', 'score', 'is_passed', 'started_at', 'submitted_at',
             'answers'
         ]
-        read_only_fields = ['employee', 'attempt_number', 'started_at', 'submitted_at']
+        read_only_fields = ['employee', 'enrollment', 'attempt_number', 'score', 'is_passed', 'started_at', 'submitted_at']
 
 
-class AssessmentSerializer(serializers.ModelSerializer):
+class AssessmentSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
-    questions_count = serializers.SerializerMethodField(read_only=True)
+    questions_count = serializers.IntegerField(read_only=True, default=0)
+
+    attempts_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Assessment
         fields = [
             'id', 'course', 'course_title', 'title', 'assessment_type', 'pass_marks',
-            'time_limit_minutes', 'max_attempts', 'created_at', 'questions_count'
+            'time_limit_minutes', 'max_attempts', 'created_at', 'questions_count', 'attempts_count'
         ]
         read_only_fields = ['created_at']
-
-    def get_questions_count(self, obj):
-        return obj.questions.count()
+        extra_kwargs = {'pass_marks': {'max_value': 100}, 'max_attempts': {'min_value': 1}}
 
 
-class AssignmentSerializer(serializers.ModelSerializer):
+
+class AssignmentSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
-    submissions_count = serializers.SerializerMethodField(read_only=True)
+    submissions_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Assignment
         fields = ['id', 'course', 'course_title', 'title', 'description', 'due_date', 'max_marks', 'created_at', 'submissions_count']
         read_only_fields = ['created_at']
 
-    def get_submissions_count(self, obj):
-        return obj.submissions.count()
 
 
-class AssignmentSubmissionSerializer(serializers.ModelSerializer):
+class AssignmentSubmissionSerializer(SameCompany, serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     employee_email = serializers.CharField(source='employee.email', read_only=True)
@@ -1292,7 +1380,7 @@ class AssignmentSubmissionSerializer(serializers.ModelSerializer):
         return None
 
 
-class EnrollmentSerializer(serializers.ModelSerializer):
+class EnrollmentSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
     course_description = serializers.CharField(source='course.description', read_only=True)
     course_image_url = serializers.SerializerMethodField(read_only=True)
@@ -1311,7 +1399,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             'employee_code', 'department_name',
             'enrolled_at', 'status', 'enrolled_by', 'progress_percentage', 'completed_at'
         ]
-        read_only_fields = ['employee', 'enrolled_at', 'completed_at', 'enrolled_by']
+        read_only_fields = ['employee', 'status', 'enrolled_at', 'completed_at', 'enrolled_by']
 
     def get_department_name(self, obj):
         return obj.employee.department.department_name if obj.employee.department else None
@@ -1325,21 +1413,19 @@ class EnrollmentSerializer(serializers.ModelSerializer):
         return None
 
     def get_progress_percentage(self, obj):
-        total_contents = obj.course.contents.count()
-        if total_contents == 0:
-            return 0
-        completed = LessonProgress.objects.filter(enrollment=obj, is_completed=True).count()
-        return round((completed / total_contents) * 100, 2)
+        if not hasattr(obj, 'lessons'):
+            return obj.progress_percentage
+        return round(min(obj.lessons_done / obj.lessons, 1) * 100, 2) if obj.lessons else (100 if obj.status == 'completed' else 0)
 
 
-class LessonProgressSerializer(serializers.ModelSerializer):
+class LessonProgressSerializer(SameCompany, serializers.ModelSerializer):
     class Meta:
         model = LessonProgress
         fields = ['id', 'enrollment', 'content', 'is_completed', 'completed_at']
         read_only_fields = ['completed_at']
 
 
-class CourseReviewSerializer(serializers.ModelSerializer):
+class CourseReviewSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
 
@@ -1347,9 +1433,10 @@ class CourseReviewSerializer(serializers.ModelSerializer):
         model = CourseReview
         fields = ['id', 'course', 'course_title', 'employee', 'employee_name', 'rating', 'review_text', 'created_at']
         read_only_fields = ['employee', 'created_at']
+        extra_kwargs = {'rating': {'min_value': 1, 'max_value': 5}}
 
 
-class CourseWishlistSerializer(serializers.ModelSerializer):
+class CourseWishlistSerializer(SameCompany, serializers.ModelSerializer):
     course_title = serializers.CharField(source='course.title', read_only=True)
     course_image_url = serializers.SerializerMethodField(read_only=True)
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)

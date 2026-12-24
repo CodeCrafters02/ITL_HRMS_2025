@@ -1,382 +1,287 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { Dialog, Transition } from '@headlessui/react';
-import { setPageTitle } from '../../../store/themeConfigSlice';
-import { authFetch } from '../../../utils/authFetch';
-import IconSearch from '../../../components/Icon/IconSearch';
-import IconX from '../../../components/Icon/IconX';
-import IconOpenBook from '../../../components/Icon/IconOpenBook';
-import PageHeader from '../../../components/Common/PageHeader';
+import { useEffect, useState } from 'react';
+import IconChecks from '../../../components/Icon/IconChecks';
+import IconPlus from '../../../components/Icon/IconPlus';
+import IconUsersGroup from '../../../components/Icon/IconUsersGroup';
+import { Course, Enrollment, LearningBadge, Lesson, lessonType, plural } from '../../../components/Learning';
+import { AdminPage, apiRequest, Button, Column, confirmDanger, EditDelete, fetchOptions, FilterSelect, FormField, FormGrid, FormModal, formatDate, Identity, MasterModal, ModalBody, notifyError, notifySuccess, SearchInput, Segmented, ServerTable, useCrud, usePage, useServerTable } from '../../../components/Master';
+import { LoadError, Loading, useFetch, usePeople } from '../../../components/Performance';
+import { learnerColumns } from './CourseDetail';
 
-import Button from '../../../components/Common/Button';
-import CardGrid from '../../../components/Common/CardGrid';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-const ENROLLMENTS_API = `${API_BASE_URL}/employee/enrollments/`;
-const CONTENTS_API = `${API_BASE_URL}/employee/course-contents/`;
-const PROGRESS_API = `${API_BASE_URL}/employee/lesson-progresses/`;
-
-type EnrollmentType = {
+interface Assignment {
     id: number;
     course: number;
     course_title: string;
-    course_difficulty?: string;
-    course_estimated_hours?: number;
     employee: number;
     employee_name: string;
-    employee_code: string | null;
-    department_name: string | null;
-    status: 'waitlisted' | 'enrolled' | 'in_progress' | 'completed' | 'cancelled';
-    progress_percentage: number;
-    enrolled_at: string;
-    completed_at?: string | null;
+    employee_designation: string | null;
+    employee_department: string | null;
+    due_date: string;
+    status: string;
+    completed_at: string | null;
+}
+const URL = '/employee/compliance-assignments/';
+const day = (offset: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-type ContentType = {
-    id: number;
-    title: string;
-    content_type: string;
-    sequence: number;
+const Required = ({ courses }: { courses: Course[] }) => {
+    const people = usePeople();
+    const table = useServerTable<Assignment>({ endpoint: URL, filters: { status: '', course: '' } });
+    const crud = useCrud<Assignment, { due_date: string }>({ endpoint: URL, blank: { due_date: '' }, toForm: (a) => ({ due_date: a.due_date }), noun: 'due date', onSaved: table.reload });
+    const [open, setOpen] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [course, setCourse] = useState('');
+    const [due, setDue] = useState('');
+    const [picked, setPicked] = useState<number[]>([]);
+    const [query, setQuery] = useState('');
+    const published = courses.filter((c) => c.status === 'published');
+    const shown = people.data.filter((p) => `${p.full_name} ${p.designation_name} ${p.department_name}`.toLowerCase().includes(query.trim().toLowerCase()));
+    const allShown = shown.length > 0 && shown.every((p) => picked.includes(p.id));
+    const choose = (id: string) => {
+        setCourse(id);
+        setDue(day(published.find((c) => String(c.id) === id)?.compliance_due_days || 30));
+    };
+    const start = () => {
+        setCourse('');
+        setDue(day(30));
+        setPicked([]);
+        setQuery('');
+        setOpen(true);
+    };
+    const assign = async () => {
+        if (!picked.length) return notifyError('Tick at least one person.', 'Nobody chosen');
+        setSaving(true);
+        const failed: { id: number; why: string }[] = [];
+        for (const employee of picked) {
+            try {
+                await apiRequest(URL, { method: 'POST', body: { course: Number(course), employee, due_date: due } });
+            } catch (e: any) {
+                failed.push({ id: employee, why: e?.message || 'The server did not answer.' });
+            }
+        }
+        setSaving(false);
+        table.reload();
+        const done = picked.length - failed.length;
+        if (!failed.length) {
+            notifySuccess(`Assigned to ${plural(done, 'person', 'people')}`);
+            return setOpen(false);
+        }
+        setPicked(failed.map((f) => f.id));
+        notifyError(`${done ? `Assigned to ${plural(done, 'person', 'people')}. ` : ''}Not assigned: ${[...new Set(failed.map((f) => f.why))].slice(0, 5).join(' ')}`, `${plural(failed.length, 'person', 'people')} left out`);
+    };
+    const remove = async (a: Assignment) => {
+        if (!(await confirmDanger(`Take ${a.course_title} off ${a.employee_name}’s list?`, 'It is no longer required. They stay in the course and keep their progress.', 'Remove requirement'))) return;
+        try {
+            await apiRequest(`${URL}${a.id}/`, { method: 'DELETE' });
+            notifySuccess('Requirement removed');
+            table.reload();
+        } catch (e: any) {
+            notifyError(e?.message, 'The requirement was not removed');
+        }
+    };
+    const add = (
+        <Button size="sm" onClick={start}>
+            <IconPlus /> Assign a course
+        </Button>
+    );
+    const columns: Column<Assignment>[] = [
+        { key: 'employee', header: 'Employee', render: (a) => <Identity name={a.employee_name} secondary={[a.employee_designation, a.employee_department].filter(Boolean).join(', ')} /> },
+        { key: 'course', header: 'Course', render: (a) => <span className="text-pretty font-semibold text-slate-900">{a.course_title}</span> },
+        { key: 'due', header: 'Due', render: (a) => formatDate(a.due_date) },
+        { key: 'done', header: 'Finished', hideBelow: 'xl', render: (a) => (a.completed_at ? formatDate(a.completed_at) : 'Not yet') },
+        { key: 'status', header: 'Status', render: (a) => <LearningBadge status={a.status} /> },
+        { key: 'actions', header: 'Actions', align: 'right', render: (a) => <EditDelete name={`${a.course_title} for ${a.employee_name}`} onEdit={() => crud.edit(a)} onDelete={() => remove(a)} /> },
+    ];
+    return (
+        <>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(a) => a.id}
+                noun="assignments"
+                title="Assigned courses"
+                actions={add}
+                searchPlaceholder="Search name or course"
+                filters={
+                    <>
+                        <FilterSelect label="Course" allLabel="All courses" value={table.filters.course} onChange={(v) => table.setFilter('course', v)} options={courses.map((c) => ({ value: String(c.id), label: c.title }))} />
+                        <FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={[{ value: 'pending', label: 'Waiting' }, { value: 'overdue', label: 'Overdue' }, { value: 'completed', label: 'Completed' }]} />
+                    </>
+                }
+                emptyIcon={<IconChecks />}
+                emptyTitle="Nothing is assigned yet"
+                emptyDescription="Choose a course, tick the people who must take it and set a due date."
+                emptyAction={add}
+            />
+            <FormModal open={crud.open} onClose={crud.close} title="Change due date" description={crud.editing ? `${crud.editing.course_title}, ${crud.editing.employee_name}` : undefined} saving={crud.saving} submitLabel="Save date" onSubmit={() => crud.save({ due_date: crud.form.due_date })}>
+                <FormField label="Due date" htmlFor="ca_edit_due" required>
+                    <input id="ca_edit_due" type="date" required className="form-input" value={crud.form.due_date} onChange={(e) => crud.set('due_date', e.target.value)} />
+                </FormField>
+            </FormModal>
+            <FormModal open={open} onClose={() => setOpen(false)} size="lg" title="Assign a course" description="People join the course straight away and get a notification." saving={saving} submitLabel={picked.length ? `Assign to ${plural(picked.length, 'person', 'people')}` : 'Assign course'} onSubmit={assign}>
+                <div className="space-y-5">
+                    <FormGrid>
+                        <FormField label="Course" htmlFor="ca_course" required hint={published.length ? undefined : 'Publish a course first.'}>
+                            <select id="ca_course" required className="form-select" value={course} onChange={(e) => choose(e.target.value)}>
+                                <option value="">Choose a course</option>
+                                {published.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.title}
+                                    </option>
+                                ))}
+                            </select>
+                        </FormField>
+                        <FormField label="Due date" htmlFor="ca_due" required>
+                            <input id="ca_due" type="date" required min={day(0)} className="form-input" value={due} onChange={(e) => setDue(e.target.value)} />
+                        </FormField>
+                    </FormGrid>
+                    <fieldset>
+                        <legend className="mb-2 text-[13px] font-semibold text-slate-700">Who must take it</legend>
+                        <SearchInput value={query} onChange={setQuery} placeholder="Search name, job or department" />
+                        {people.error ? (
+                            <LoadError message={people.error} onRetry={people.reload} />
+                        ) : (
+                            <div className="mt-3 max-h-64 overflow-y-auto rounded-xl border border-slate-200">
+                                {shown.length > 0 && (
+                                    <label className="flex min-h-[44px] cursor-pointer items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 text-sm font-bold text-slate-900">
+                                        <input type="checkbox" className="form-checkbox" checked={allShown} onChange={() => setPicked(allShown ? picked.filter((id) => !shown.some((p) => p.id === id)) : [...new Set([...picked, ...shown.map((p) => p.id)])])} />
+                                        {query ? `Everyone found (${shown.length})` : `Everyone (${shown.length})`}
+                                    </label>
+                                )}
+                                {shown.map((p) => (
+                                    <label key={p.id} className="flex min-h-[44px] cursor-pointer items-center gap-3 px-4 py-1.5 text-sm hover:bg-slate-50">
+                                        <input type="checkbox" className="form-checkbox" checked={picked.includes(p.id)} onChange={() => setPicked(picked.includes(p.id) ? picked.filter((x) => x !== p.id) : [...picked, p.id])} />
+                                        <span className="min-w-0">
+                                            <span className="block font-semibold text-slate-900">{p.full_name}</span>
+                                            <span className="block truncate text-[13px] text-slate-600">{[p.designation_name, p.department_name].filter(Boolean).join(', ')}</span>
+                                        </span>
+                                    </label>
+                                ))}
+                                {!shown.length && <p className="p-4 text-sm text-slate-600">{people.loading ? 'Loading people' : 'Nobody matches this search.'}</p>}
+                            </div>
+                        )}
+                    </fieldset>
+                </div>
+            </FormModal>
+        </>
+    );
 };
 
-type LessonProgressType = {
-    id: number;
-    content: number;
-    is_completed: boolean;
+const LessonList = ({ joined }: { joined: Enrollment }) => {
+    const lessons = useFetch<Lesson[]>(`/employee/course-contents/?course_id=${joined.course}`, []);
+    const done = useFetch<{ content: number; is_completed: boolean; completed_at: string }[]>(`/employee/lesson-progresses/?enrollment=${joined.id}`, []);
+    const error = lessons.error || done.error;
+    if (error) return <LoadError message={error} onRetry={() => (lessons.reload(), done.reload())} />;
+    if (lessons.loading || done.loading) return <Loading />;
+    if (!lessons.data.length) return <p className="text-sm text-slate-600">This course has no lessons.</p>;
+    return (
+        <ol className="divide-y divide-slate-100">
+            {lessons.data.map((l, i) => {
+                const p = done.data.find((d) => d.content === l.id && d.is_completed);
+                return (
+                    <li key={l.id} className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                        <span className="min-w-0">
+                            <span className="block text-pretty text-sm font-semibold text-slate-900">
+                                {i + 1}. {l.title}
+                            </span>
+                            <span className="block text-[13px] text-slate-600">{lessonType(l.content_type)}</span>
+                        </span>
+                        <span className={`shrink-0 text-sm font-semibold ${p ? 'text-emerald-700' : 'text-slate-600'}`}>{p ? `Done ${formatDate(p.completed_at)}` : 'Not done'}</span>
+                    </li>
+                );
+            })}
+        </ol>
+    );
+};
+
+const Everyone = ({ courses }: { courses: Course[] }) => {
+    const table = useServerTable<Enrollment>({ endpoint: '/employee/enrollments/', filters: { course: '', status: '' } });
+    const [row, setRow] = useState<Enrollment | null>(null);
+    const [open, setOpen] = useState(false);
+    const remove = async (e: Enrollment) => {
+        if (!(await confirmDanger(`Remove ${e.employee_name} from ${e.course_title}?`, 'Their lesson progress is deleted. Quiz results and certificates stay.', 'Remove from course'))) return;
+        try {
+            await apiRequest(`/employee/enrollments/${e.id}/`, { method: 'DELETE' });
+            notifySuccess('Removed from the course');
+            table.reload();
+        } catch (err: any) {
+            notifyError(err?.message, 'They were not removed');
+        }
+    };
+    const columns: Column<Enrollment>[] = [
+        learnerColumns[0],
+        { key: 'course', header: 'Course', render: (e) => <span className="text-pretty font-semibold text-slate-900">{e.course_title}</span> },
+        ...learnerColumns.slice(1).map((c) => (c.key === 'joined' ? { ...c, hideBelow: 'xl' as const } : c)),
+        {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (e) => (
+                <div className="flex justify-end gap-1.5">
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Lessons of ${e.employee_name} in ${e.course_title}`}
+                        onClick={() => {
+                            setRow(e);
+                            setOpen(true);
+                        }}
+                    >
+                        Lessons
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label={`Remove ${e.employee_name} from ${e.course_title}`} onClick={() => remove(e)}>
+                        Remove
+                    </Button>
+                </div>
+            ),
+        },
+    ];
+    return (
+        <>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(e) => e.id}
+                noun="enrolments"
+                title="Course progress"
+                searchPlaceholder="Search name, department or course"
+                filters={
+                    <>
+                        <FilterSelect label="Course" allLabel="All courses" value={table.filters.course} onChange={(v) => table.setFilter('course', v)} options={courses.map((c) => ({ value: String(c.id), label: c.title }))} />
+                        <FilterSelect label="Status" allLabel="All statuses" value={table.filters.status} onChange={(v) => table.setFilter('status', v)} options={[{ value: 'enrolled', label: 'Not started' }, { value: 'in_progress', label: 'In progress' }, { value: 'completed', label: 'Completed' }, { value: 'cancelled', label: 'Cancelled' }]} />
+                    </>
+                }
+                emptyIcon={<IconUsersGroup />}
+                emptyTitle="Nobody has joined a course yet"
+                emptyDescription="People appear here once you assign a course or approve a request."
+            />
+            <MasterModal open={open} onClose={() => setOpen(false)} title={row?.course_title || 'Lessons'} description={row?.employee_name}>
+                <ModalBody>{row && <LessonList key={row.id} joined={row} />}</ModalBody>
+            </MasterModal>
+        </>
+    );
 };
 
 const Compliance = () => {
-    const dispatch = useDispatch();
-
-    // Employee Course Activity state
-    const [enrollments, setEnrollments] = useState<EnrollmentType[]>([]);
-    const [enrollmentsLoading, setEnrollmentsLoading] = useState(true);
-    const [activitySearch, setActivitySearch] = useState('');
-
-    // Pagination states
-    const [page, setPage] = useState(1);
-    const [limit, setLimit] = useState(10);
-    const [totalCount, setTotalCount] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-
-    const [activityModalOpen, setActivityModalOpen] = useState(false);
-    const [activeEmployeeId, setActiveEmployeeId] = useState<number | null>(null);
-    const [expandedEnrollmentId, setExpandedEnrollmentId] = useState<number | null>(null);
-    const [contentsCache, setContentsCache] = useState<Record<number, ContentType[]>>({});
-    const [progressCache, setProgressCache] = useState<Record<number, LessonProgressType[]>>({});
-    const [detailLoading, setDetailLoading] = useState(false);
-
-    useEffect(() => {
-        dispatch(setPageTitle('Employee Course Activity'));
-    }, [dispatch]);
-
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            fetchEnrollments();
-        }, 500); // 500ms debounce
-        return () => clearTimeout(handler);
-    }, [activitySearch, page, limit]);
-
-    const getHeaders = () => {
-        const token = localStorage.getItem('access_token');
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        return headers;
-    };
-
-    const fetchEnrollments = async () => {
-        setEnrollmentsLoading(true);
-        try {
-            const url = new URL(ENROLLMENTS_API);
-            url.searchParams.append('page', page.toString());
-            url.searchParams.append('limit', limit.toString());
-            if (activitySearch) url.searchParams.append('search', activitySearch);
-
-            const response = await authFetch(url.toString(), { headers: getHeaders() });
-            if (response.ok) {
-                const data = await response.json();
-                if (data.results) {
-                    setEnrollments(data.results);
-                    setTotalCount(data.count);
-                    setTotalPages(data.total_pages || Math.ceil(data.count / limit));
-                } else if (Array.isArray(data)) {
-                    setEnrollments(data);
-                    setTotalCount(data.length);
-                    setTotalPages(1);
-                } else {
-                    setEnrollments([]);
-                    setTotalCount(0);
-                    setTotalPages(1);
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching enrollments:', error);
-        } finally {
-            setEnrollmentsLoading(false);
-        }
-    };
-
-    const fetchEnrollmentDetail = async (enrollment: EnrollmentType) => {
-        if (contentsCache[enrollment.course] && progressCache[enrollment.id]) return;
-        setDetailLoading(true);
-        try {
-            const [contentsRes, progressRes] = await Promise.all([
-                contentsCache[enrollment.course]
-                    ? Promise.resolve(null)
-                    : authFetch(`${CONTENTS_API}?course_id=${enrollment.course}`, { headers: getHeaders() }),
-                authFetch(`${PROGRESS_API}?enrollment=${enrollment.id}`, { headers: getHeaders() }),
-            ]);
-
-            if (contentsRes && contentsRes.ok) {
-                const data = await contentsRes.json();
-                setContentsCache((prev) => ({ ...prev, [enrollment.course]: data.results || data || [] }));
-            }
-            if (progressRes.ok) {
-                const data = await progressRes.json();
-                setProgressCache((prev) => ({ ...prev, [enrollment.id]: data.results || data || [] }));
-            }
-        } catch (error) {
-            console.error('Error fetching enrollment detail:', error);
-        } finally {
-            setDetailLoading(false);
-        }
-    };
-
-    // One card per employee who has at least one enrollment, with aggregate counts
-    const employeeActivitySummaries = useMemo(() => {
-        const map = new Map<number, {
-            employee: number;
-            employee_name: string;
-            employee_code: string | null;
-            department_name: string | null;
-            total: number;
-            completed: number;
-            inProgress: number;
-            pending: number;
-        }>();
-
-        enrollments.forEach((e) => {
-            const existing = map.get(e.employee) || {
-                employee: e.employee,
-                employee_name: e.employee_name,
-                employee_code: e.employee_code,
-                department_name: e.department_name,
-                total: 0,
-                completed: 0,
-                inProgress: 0,
-                pending: 0,
-            };
-            existing.total += 1;
-            if (e.status === 'completed') existing.completed += 1;
-            else if (e.status === 'in_progress') existing.inProgress += 1;
-            else existing.pending += 1;
-            map.set(e.employee, existing);
-        });
-
-        return Array.from(map.values()).filter((s) => {
-            const q = activitySearch.toLowerCase();
-            return (
-                s.employee_name.toLowerCase().includes(q) ||
-                (s.employee_code || '').toLowerCase().includes(q) ||
-                (s.department_name || '').toLowerCase().includes(q)
-            );
-        }).sort((a, b) => a.employee_name.localeCompare(b.employee_name));
-    }, [enrollments, activitySearch]);
-
-    const activeEmployeeEnrollments = useMemo(() => {
-        if (activeEmployeeId === null) return [];
-        return enrollments.filter((e) => e.employee === activeEmployeeId);
-    }, [enrollments, activeEmployeeId]);
-
-    const activeEmployeeSummary = useMemo(() => {
-        return employeeActivitySummaries.find((s) => s.employee === activeEmployeeId) || null;
-    }, [employeeActivitySummaries, activeEmployeeId]);
-
-    const openActivityModal = (employeeId: number) => {
-        setActiveEmployeeId(employeeId);
-        setExpandedEnrollmentId(null);
-        setActivityModalOpen(true);
-    };
-
-    const toggleEnrollmentExpand = (enrollment: EnrollmentType) => {
-        if (expandedEnrollmentId === enrollment.id) {
-            setExpandedEnrollmentId(null);
-            return;
-        }
-        setExpandedEnrollmentId(enrollment.id);
-        fetchEnrollmentDetail(enrollment);
-    };
-
+    usePage('Required training');
+    const [view, setView] = useState<'required' | 'everyone'>('required');
+    const [courses, setCourses] = useState<Course[]>([]);
+    useEffect(() => void fetchOptions<Course>('/employee/courses/').then(setCourses), []);
     return (
-        <div>
-            {/* Header Banner */}
-            <PageHeader
-                title="Employee Course Activity"
-                subtitle="Track learner progress across teams, monitor course enrollments, completion rates, and syllabus milestones in real-time."
-                icon={<IconOpenBook />}
-                badge="Learning Analytics & Compliance"
-                variant="purple"
+        <AdminPage description="Courses people must finish by a date, and how far everyone is in every course.">
+            <Segmented
+                label="Show"
+                value={view}
+                onChange={(v: 'required' | 'everyone') => setView(v)}
+                options={[
+                    { value: 'required', label: 'Required training' },
+                    { value: 'everyone', label: 'All course progress' },
+                ]}
             />
-
-            <CardGrid
-                items={employeeActivitySummaries}
-                loading={enrollmentsLoading}
-                page={page}
-                pageSize={limit}
-                totalCount={totalCount}
-                pageSizeOptions={[6, 9, 12, 24]}
-                onPageChange={setPage}
-                onPageSizeChange={(sz) => { setLimit(sz); setPage(1); }}
-                searchValue={activitySearch}
-                onSearchChange={(v) => { setActivitySearch(v); setPage(1); }}
-                searchPlaceholder="Search employee, ID, or department..."
-                emptyMessage="No employees have enrolled in any course yet"
-                entityLabel="enrollments"
-                cols={3}
-                onRefresh={fetchEnrollments}
-                renderCard={(s) => (
-                        <button
-                            type="button"
-                            onClick={() => openActivityModal(s.employee)}
-                            className="panel text-left border border-[#e0e6ed] dark:border-[#1b2e4b] hover:shadow-lg hover:border-primary/40 transition-all duration-300 rounded-xl p-5"
-                        >
-                            <div className="flex items-start justify-between mb-3">
-                                <div>
-                                    <div className="font-bold text-gray-800 dark:text-white-light">{s.employee_name}</div>
-                                    <div className="text-xs text-gray-400">{s.employee_code || '—'} • {s.department_name || 'No Dept'}</div>
-                                </div>
-                                <span className="badge badge-outline-primary rounded-full px-2.5 py-0.5 text-[11px] font-bold">{s.total} course{s.total === 1 ? '' : 's'}</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-[10px] font-bold uppercase">
-                                <span className="badge bg-success text-white rounded-full px-2 py-0.5">{s.completed} Completed</span>
-                                <span className="badge bg-primary text-white rounded-full px-2 py-0.5">{s.inProgress} In Progress</span>
-                                <span className="badge bg-amber-500 text-white rounded-full px-2 py-0.5">{s.pending} Pending</span>
-                            </div>
-                        </button>
-
-                    )}
-            />
-
-            {/* Employee Course Activity Modal */}
-            <Transition appear show={activityModalOpen} as={Fragment}>
-                <Dialog as="div" open={activityModalOpen} onClose={() => setActivityModalOpen(false)} className="relative z-50">
-                    <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0" enterTo="opacity-100" leave="ease-in duration-200" leaveFrom="opacity-100" leaveTo="opacity-0">
-                        <div className="fixed inset-0 bg-[black]/65 backdrop-blur-sm" />
-                    </Transition.Child>
-                    <div className="fixed inset-0 overflow-y-auto">
-                        <div className="flex min-h-full items-center justify-center px-4 py-8">
-                            <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0 scale-95" enterTo="opacity-100 scale-100" leave="ease-in duration-200" leaveFrom="opacity-100 scale-100" leaveTo="opacity-0 scale-95">
-                                <Dialog.Panel className="panel border-0 p-0 rounded-xl overflow-hidden w-full max-w-3xl text-black dark:text-white-dark shadow-2xl relative">
-                                    <button type="button" onClick={() => setActivityModalOpen(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-800 dark:hover:text-gray-250 outline-none">
-                                        <IconX className="w-5 h-5" />
-                                    </button>
-                                    <div className="bg-[#fbfbfb] dark:bg-[#121c2c] py-4 px-6 border-b border-[#ebedf2] dark:border-[#1b2e4b]">
-                                        <div className="text-lg font-bold">{activeEmployeeSummary?.employee_name || 'Employee'} — Course Activity</div>
-                                        <div className="text-xs text-gray-400 mt-0.5">
-                                            {activeEmployeeSummary?.employee_code || '—'} • {activeEmployeeSummary?.department_name || 'No Dept'}
-                                        </div>
-                                    </div>
-                                    <div className="p-6">
-                                        {activeEmployeeSummary && (
-                                            <div className="flex items-center gap-2 mb-5 text-[10px] font-bold uppercase">
-                                                <span className="badge badge-outline-primary rounded-full px-2.5 py-1">{activeEmployeeSummary.total} Total</span>
-                                                <span className="badge bg-success text-white rounded-full px-2.5 py-1">{activeEmployeeSummary.completed} Completed</span>
-                                                <span className="badge bg-primary text-white rounded-full px-2.5 py-1">{activeEmployeeSummary.inProgress} In Progress</span>
-                                                <span className="badge bg-amber-500 text-white rounded-full px-2.5 py-1">{activeEmployeeSummary.pending} Pending</span>
-                                            </div>
-                                        )}
-
-                                        <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
-                                            {activeEmployeeEnrollments.map((en) => {
-                                                const expanded = expandedEnrollmentId === en.id;
-                                                const contents = (contentsCache[en.course] || []).slice().sort((a, b) => a.sequence - b.sequence);
-                                                const completedContentIds = new Set(
-                                                    (progressCache[en.id] || []).filter((p) => p.is_completed).map((p) => p.content)
-                                                );
-
-                                                return (
-                                                    <div key={en.id} className="border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-lg overflow-hidden">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => toggleEnrollmentExpand(en)}
-                                                            className="w-full text-left p-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-gray-850 transition-colors"
-                                                        >
-                                                            <div className="flex-1 min-w-0">
-                                                                <div className="font-bold text-gray-800 dark:text-white-light truncate">{en.course_title}</div>
-                                                                <div className="text-[10px] text-gray-400 mt-0.5">
-                                                                    Enrolled {new Date(en.enrolled_at).toLocaleDateString()}
-                                                                    {en.completed_at && ` • Completed ${new Date(en.completed_at).toLocaleDateString()}`}
-                                                                </div>
-                                                            </div>
-                                                            <div className="flex items-center gap-3 shrink-0">
-                                                                <div className="w-24">
-                                                                    <div className="flex justify-between text-[9px] text-gray-400 font-bold mb-0.5">
-                                                                        <span>{en.progress_percentage}%</span>
-                                                                    </div>
-                                                                    <div className="w-full bg-gray-100 dark:bg-gray-850 rounded-full h-1.5">
-                                                                        <div className="bg-primary h-1.5 rounded-full" style={{ width: `${en.progress_percentage}%` }}></div>
-                                                                    </div>
-                                                                </div>
-                                                                <span className={`badge uppercase text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${
-                                                                    en.status === 'completed'
-                                                                        ? 'bg-success text-white'
-                                                                        : en.status === 'in_progress'
-                                                                        ? 'bg-primary text-white'
-                                                                        : en.status === 'cancelled'
-                                                                        ? 'bg-gray-400 text-white'
-                                                                        : 'bg-amber-500 text-white'
-                                                                }`}>
-                                                                    {en.status.replace('_', ' ')}
-                                                                </span>
-                                                                <span className="text-gray-400 text-xs">{expanded ? '▲' : '▼'}</span>
-                                                            </div>
-                                                        </button>
-
-                                                        {expanded && (
-                                                            <div className="border-t border-[#ebedf2] dark:border-[#1b2e4b] p-4 bg-gray-50 dark:bg-[#0e1726]/20">
-                                                                {detailLoading && !contentsCache[en.course] ? (
-                                                                    <div className="text-xs text-gray-400 animate-pulse text-center py-3">Loading syllabus details...</div>
-                                                                ) : contents.length === 0 ? (
-                                                                    <div className="text-xs text-gray-400 italic text-center py-3">No syllabus items in this course.</div>
-                                                                ) : (
-                                                                    <ul className="space-y-1.5">
-                                                                        {contents.map((c) => {
-                                                                            const done = completedContentIds.has(c.id);
-                                                                            return (
-                                                                                <li key={c.id} className="flex items-center justify-between text-xs bg-white dark:bg-[#0e1726]/40 border border-[#e0e6ed] dark:border-[#1b2e4b] rounded-lg px-3 py-2">
-                                                                                    <div className="flex items-center gap-2 truncate">
-                                                                                        <span>{c.content_type === 'video' ? '🎥' : c.content_type === 'link' ? '🔗' : '📄'}</span>
-                                                                                        <span className="truncate font-medium">{c.title}</span>
-                                                                                    </div>
-                                                                                    {done ? (
-                                                                                        <span className="text-success font-bold shrink-0">✓ Completed</span>
-                                                                                    ) : (
-                                                                                        <span className="text-gray-400 shrink-0">Pending</span>
-                                                                                    )}
-                                                                                </li>
-                                                                            );
-                                                                        })}
-                                                                    </ul>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-
-                                        <div className="flex justify-end pt-6 border-t border-[#ebedf2] dark:border-[#1b2e4b] mt-6">
-                                            <Button variant="outline-danger" type="button"  onClick={() => setActivityModalOpen(false)}>Close</Button>
-                                        </div>
-                                    </div>
-                                </Dialog.Panel>
-                            </Transition.Child>
-                        </div>
-                    </div>
-                </Dialog>
-            </Transition>
-        </div>
+            {view === 'required' ? <Required courses={courses} /> : <Everyone courses={courses} />}
+        </AdminPage>
     );
 };
 

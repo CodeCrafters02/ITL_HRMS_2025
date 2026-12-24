@@ -11,9 +11,14 @@ export const payslipPassword = (dob?: string | null): string => {
 export const DobPasswordHint = ({ dob }: { dob?: string | null }) => {
     const pwd = payslipPassword(dob);
     return (
-        <p className="mt-1 text-xs text-white-dark">
-            Also the payslip PDF password, in <b>DDMMYYYY</b> format
-            {pwd ? <> - for this date: <code className="font-semibold">{pwd}</code></> : <> (e.g. 15 Aug 1995 → <code>15081995</code>). Without a date of birth, payslips are not password-protected.</>}
+        <p className="mt-1.5 text-xs text-slate-600">
+            {pwd ? (
+                <>
+                    Payslip PDFs open with this date as the password: <b>{pwd}</b>
+                </>
+            ) : (
+                'Payslip PDFs use this date as their password, day first: 15 Aug 1995 is 15081995. Without a date, they open without a password.'
+            )}
         </p>
     );
 };

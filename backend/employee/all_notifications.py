@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from app.models import Notification, CalendarEvent, LearningCorner,Employee
 from employee.models import Announcement
 from notifications.models import UserNotification, DismissedNotification
+from django.db.models import Min
 from django.utils import timezone
 from datetime import datetime
 import json
@@ -57,6 +58,12 @@ class NotificationPagination(PageNumberPagination):
 
 class AllNotificationsAPIView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        """Mark the person's own notifications as read."""
+        employee = getattr(request.user, 'employee_profile', None)
+        done = UserNotification.objects.filter(recipient=employee, read=False).update(read=True) if employee else 0
+        return Response({"read": done})
 
     def get(self, request):
         user = request.user
@@ -131,7 +138,7 @@ class AllNotificationsAPIView(APIView):
 
         # Learning Corner (company-wide)
         if hasattr(user, 'employee_profile') and user.employee_profile and user.employee_profile.company_id:
-            for l in LearningCorner.objects.filter(company_id=user.employee_profile.company_id).distinct():
+            for l in LearningCorner.objects.filter(company_id=user.employee_profile.company_id).annotate(added=Min('media_items__created_at')):
                 unique_id = f"learning_{l.id}"
                 if unique_id not in seen_ids:
                     seen_ids.add(unique_id)
@@ -139,7 +146,7 @@ class AllNotificationsAPIView(APIView):
                         "id": f"learning_{l.id}",
                         "title": l.title or "Learning Corner",
                         "description": getattr(l, 'description', "Learning Corner"),
-                        "date": getattr(l, 'created_at', timezone.now()).isoformat() if hasattr(l, 'created_at') else timezone.now().isoformat(),
+                        "date": l.added.isoformat() if l.added else None,
                         "type": "learning_corner"
                     })
 
@@ -178,8 +185,8 @@ class AllNotificationsAPIView(APIView):
                     seen_ids.add(unique_id)
                     notifications.append({
                         "id": f"birthday_{emp.id}_{today}",
-                        "title": "🎂 Birthday Wish",
-                        "description": f"Happy Birthday, {emp.full_name}! May your day be filled with joy and success 🎉.",
+                        "title": "Birthday",
+                        "description": f"Happy Birthday, {emp.full_name}! May your day be filled with joy and success.",
                         "date": today.isoformat(),
                         "type": "birthday"
                     })
@@ -189,7 +196,7 @@ class AllNotificationsAPIView(APIView):
             # If date is None, use a very old date so it appears last
             d = x["date"]
             if d is None or d == "None":
-                return "2026-01-01T00:00:00"
+                return ""
             return d
         
         # Remove duplicates based on unique combination of title, description, and date
@@ -232,4 +239,11 @@ class AllNotificationsAPIView(APIView):
 
         paginator = NotificationPagination()
         paginated = paginator.paginate_queryset(filtered_notifications, request, view=self)
-        return paginator.get_paginated_response(paginated)
+        response = paginator.get_paginated_response(paginated)
+        start = today.isoformat()
+        response.data["counts"] = {
+            "total": len(unique_notifications),
+            "unread": sum(n.get("read") is False for n in unique_notifications),
+            "today": sum(str(n.get("date") or "")[:10] == start for n in unique_notifications),
+        }
+        return response

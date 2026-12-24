@@ -25,6 +25,7 @@ import IconAward from '../../components/Icon/IconAward';
 import IconSearch from '../../components/Icon/IconSearch';
 import IconCaretDown from '../../components/Icon/IconCaretDown';
 import IconChecks from '../../components/Icon/IconChecks';
+import { plainError } from '../../components/Master/api';
 import { authFetch } from '../../utils/authFetch';
 
 const API = `${import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'}/app/microsoft-entra`;
@@ -170,20 +171,20 @@ const Section = ({ title, count, shown, children }: { title: string; count: numb
         <div className="overflow-hidden rounded-xl border border-slate-200/80">
             <div className="flex items-center justify-between bg-slate-50 px-3.5 py-2">
                 <h5 className="text-xs font-bold text-slate-700">{title}</h5>
-                <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-extrabold text-brand">{count}</span>
+                <span className="rounded-full bg-brand/10 px-2 py-0.5 text-xs font-extrabold text-brand">{count}</span>
             </div>
             <ul className="max-h-52 divide-y divide-slate-100 overflow-auto text-xs">{children}</ul>
-            {shown !== undefined && count > shown && <p className="border-t border-slate-100 bg-slate-50 px-3.5 py-1.5 text-[11px] font-semibold text-slate-500">+ {count - shown} more not listed</p>}
+            {shown !== undefined && count > shown && <p className="border-t border-slate-100 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-500">+ {count - shown} more not listed</p>}
         </div>
     );
 
 const LevelBadge = ({ name }: { name?: string }) =>
-    name ? <span className="rounded-md bg-brand/10 px-1.5 py-0.5 text-[10px] font-extrabold text-brand">{name}</span> : null;
+    name ? <span className="rounded-md bg-brand/10 px-1.5 py-0.5 text-xs font-extrabold text-brand">{name}</span> : null;
 
 const Avatar = ({ user, size = 'md' }: { user: Pick<EntraUserRecord, 'display_name' | 'primary_email'>; size?: 'sm' | 'md' | 'lg' }) => (
     <div
-        className={`flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-mid font-bold text-white shadow-sm ${
-            size === 'lg' ? 'h-14 w-14 text-lg' : size === 'sm' ? 'h-8 w-8 text-[10px]' : 'h-10 w-10 text-xs'
+        className={`flex shrink-0 items-center justify-center rounded-xl bg-brand/10 font-bold text-brand ${
+            size === 'lg' ? 'h-14 w-14 text-lg' : size === 'sm' ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-xs'
         }`}
     >
         {initialsOf(user)}
@@ -193,30 +194,30 @@ const Avatar = ({ user, size = 'md' }: { user: Pick<EntraUserRecord, 'display_na
 const SyncBadge = ({ user, compact }: { user: Pick<EntraUserRecord, 'sync_status' | 'hrms_employee_code'>; compact?: boolean }) => {
     if (user.sync_status === 'synced') {
         return (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold text-emerald-700">
                 <IconCircleCheck className="h-3 w-3" />
-                {compact ? 'Synced' : `Synced (${user.hrms_employee_code || 'Linked'})`}
+                Synced
             </span>
         );
     }
     if (user.sync_status === 'needs_update') {
         return (
-            <span className="inline-flex items-center gap-1 rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-brand/20 bg-brand/10 px-2.5 py-1 text-xs font-bold text-brand">
                 <IconRefresh className="h-3 w-3" />
                 Update available
             </span>
         );
     }
     return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-600">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-xs font-bold text-amber-700">
             <IconUserPlus className="h-3 w-3" />
-            {compact ? 'Pending' : 'Pending import'}
+            {compact ? 'Not in HRMS' : 'Not in HRMS yet'}
         </span>
     );
 };
 
 const EntraStatus = ({ enabled }: { enabled: boolean }) => (
-    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
         <span className={`h-1.5 w-1.5 rounded-full ${enabled ? 'bg-emerald-500' : 'bg-rose-500'}`} />
         {enabled ? 'Active' : 'Disabled'}
     </span>
@@ -248,18 +249,17 @@ const TreeNode: React.FC<TreeNodeProps> = memo(({ node, depth, expanded, cache, 
                     <div className="flex min-w-0 items-center gap-3.5">
                         <div className="relative">
                             <Avatar user={node} size="md" />
-                            {depth === 0 && <span className="absolute -right-1.5 -top-1.5 rounded-full bg-amber-500 px-1.5 py-0.5 text-[8px] font-black uppercase text-white">Lead</span>}
                         </div>
                         <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                                 <h4 className="truncate text-sm font-bold text-slate-900">{node.display_name}</h4>
                                 <LevelBadge name={node.level_name} />
-                                {node.hrms_employee_code && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-brand">{node.hrms_employee_code}</span>}
+                                {node.hrms_employee_code && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-bold text-brand">{node.hrms_employee_code}</span>}
                                 {!node.account_enabled && <EntraStatus enabled={false} />}
                             </div>
                             <p className="mt-0.5 truncate text-xs font-semibold text-brand">{node.job_title || 'No job title'}</p>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">{node.department || 'General'}</span>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">{node.department || 'No department'}</span>
                                 <span className="flex items-center gap-1">
                                     <IconMail className="h-3 w-3" />
                                     {node.primary_email}
@@ -294,7 +294,7 @@ const TreeNode: React.FC<TreeNodeProps> = memo(({ node, depth, expanded, cache, 
             {isOpen && reports > 0 && (
                 <div className="relative ml-5 mt-3 space-y-3 border-l-2 border-brand/25 pl-5 sm:pl-8">
                     {loadingIds[node.entra_id] && kids.length === 0 ? (
-                        <div className="flex items-center gap-2 py-3 text-xs font-semibold text-slate-400">
+                        <div className="flex items-center gap-2 py-3 text-xs font-semibold text-slate-500">
                             <IconRefresh className="h-4 w-4 animate-spin text-brand" />
                             Loading {reports} direct report{reports === 1 ? '' : 's'}…
                         </div>
@@ -355,7 +355,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
     const filtersNow: SyncFilters = useMemo(() => ({ status, department: dept === 'all' ? undefined : dept, account: account === 'all' ? undefined : account, search: debouncedSearch.trim() || undefined }), [status, dept, account, debouncedSearch]);
 
     const fail = (title: string, err: unknown): void => {
-        Swal.fire({ icon: 'error', title, text: err instanceof Error ? err.message : 'Unable to reach Microsoft Entra ID.', customClass: { popup: 'sweet-alerts' } });
+        Swal.fire({ icon: 'error', title, text: plainError(err instanceof Error ? err.message : ''), customClass: { popup: 'sweet-alerts' } });
     };
 
     useEffect(() => {
@@ -376,7 +376,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                 setDeptOptions(d.departments || []);
                 if (d.page && d.page !== page) setPage(d.page);
             })
-            .catch((e) => e?.name !== 'AbortError' && fail('Directory fetch error', e))
+            .catch((e) => e?.name !== 'AbortError' && fail('Could not load the directory', e))
             .finally(() => !ctl.signal.aborted && setListLoading(false));
         return () => ctl.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -453,7 +453,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                 const j: JobState = await res.json();
                 if (!res.ok) throw new Error((j as unknown as { detail?: string }).detail || 'Lost track of the sync job.');
                 setJob(j);
-                if (j.state === 'error') throw new Error(j.error || 'Synchronization failed.');
+                if (j.state === 'error') throw new Error(j.error || 'Sync failed. Try again in a moment.');
                 if (j.state === 'done') {
                     setSyncResult(j.result || null);
                     setSyncStage('done');
@@ -487,10 +487,10 @@ export const MicrosoftEntraDirectory: React.FC = () => {
     const runSync = async (payload: { user_ids?: string[]; filters?: SyncFilters }, title: string, count: number) => {
         const ok = await Swal.fire({
             title,
-            text: `This will create or update ${count} HRMS employee profile${count === 1 ? '' : 's'} (designations, departments and reporting managers) from Microsoft Entra.`,
+            text: `${count} employee profile${count === 1 ? '' : 's'} will be created or updated, with department, designation and manager.`,
             icon: 'question',
             showCancelButton: true,
-            confirmButtonText: 'Yes, sync to HRMS',
+            confirmButtonText: 'Sync to HRMS',
             cancelButtonText: 'Cancel',
             customClass: { popup: 'sweet-alerts' },
         });
@@ -499,11 +499,11 @@ export const MicrosoftEntraDirectory: React.FC = () => {
         try {
             const res = await authFetch(`${API}/sync/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, auto_create_meta: true }) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Synchronization failed.');
+            if (!res.ok) throw new Error(data.detail || 'Sync failed. Try again in a moment.');
             Swal.fire({
                 icon: data.errors?.length ? 'warning' : 'success',
-                title: 'Synchronization complete',
-                html: `<b>${data.imported_count}</b> imported · <b>${data.updated_count}</b> updated · <b>${data.skipped_count || 0}</b> unchanged<br/><small>${data.departments_created || 0} departments · ${data.designations_created || 0} designations · ${data.levels_created || 0} levels created · ${data.managers_linked || 0} manager links</small>${data.errors?.length ? `<br/><small>${data.errors.length} issue(s): ${data.errors.slice(0, 2).join('; ')}</small>` : ''}`,
+                title: data.errors?.length ? 'Synced with some problems' : 'Sync finished',
+                text: [`${data.imported_count} imported, ${data.updated_count} updated, ${data.skipped_count || 0} unchanged.`, data.managers_linked ? `${data.managers_linked} managers linked.` : '', data.errors?.length ? `${data.errors.length} could not be synced: ${data.errors.slice(0, 2).join('; ')}` : ''].filter(Boolean).join(' '),
                 customClass: { popup: 'sweet-alerts' },
             });
             setSelected([]);
@@ -550,7 +550,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
         },
         {
             key: 'display_name',
-            title: 'Personnel',
+            title: 'Employee',
             sortable: true,
             render: (_v, r) => (
                 <div className="flex items-center gap-3">
@@ -558,25 +558,25 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                     <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-slate-900">{r.display_name || `${r.given_name} ${r.surname}`.trim() || 'Unnamed user'}</p>
                         <p className="flex items-center gap-1 truncate text-xs text-slate-500">
-                            <IconMail className="h-3 w-3 shrink-0" />
                             {r.primary_email}
                         </p>
+                        {r.hrms_employee_code && <p className="text-xs text-slate-500">{r.hrms_employee_code}</p>}
                     </div>
                 </div>
             ),
         },
         {
             key: 'job_title',
-            title: 'Role & department',
+            title: 'Job title',
             sortable: true,
             hideBelow: 'md',
             render: (_v, r) => (
                 <div className="min-w-0">
                     <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                         <LevelBadge name={r.level_name} />
-                        {r.job_title || <span className="italic text-slate-400">No job title</span>}
+                        {r.job_title || <span className="text-slate-500">No job title</span>}
                     </p>
-                    <p className="truncate text-[11px] text-slate-500">{r.department || 'General'}</p>
+                    <p className="truncate text-xs text-slate-500">{r.department || 'No department'}</p>
                 </div>
             ),
         },
@@ -588,27 +588,25 @@ export const MicrosoftEntraDirectory: React.FC = () => {
             render: (_v, r) =>
                 r.manager_name ? (
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                        <span className="h-1.5 w-1.5 rounded-full bg-brand" />
                         {r.manager_name}
                     </span>
                 ) : (
-                    <span className="text-xs italic text-slate-400">Top level</span>
+                    <span className="text-xs text-slate-500">Top level</span>
                 ),
         },
         {
             key: 'office_location',
             title: 'Office',
             sortable: true,
-            hideBelow: 'xl',
+            hideBelow: '2xl',
             render: (_v, r) => (
                 <span className="flex items-center gap-1.5 text-xs text-slate-600">
-                    <IconMapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    {r.office_location || 'Not specified'}
+                                        {r.office_location || 'Not specified'}
                 </span>
             ),
         },
         { key: 'sync_status', title: 'HRMS status', sortable: true, align: 'center', render: (_v, r) => <SyncBadge user={r} /> },
-        { key: 'account_enabled', title: 'Entra', sortable: true, align: 'center', hideBelow: 'lg', render: (_v, r) => <EntraStatus enabled={r.account_enabled} /> },
+        { key: 'account_enabled', title: 'Account', sortable: true, align: 'center', hideBelow: 'lg', render: (_v, r) => <EntraStatus enabled={r.account_enabled} /> },
         {
             key: 'actions',
             title: 'Actions',
@@ -730,11 +728,11 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 {!isDept && g.departments && (
                                     <div className="mt-1 flex flex-wrap gap-1.5">
                                         {g.departments.map((d) => (
-                                            <span key={d} className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                            <span key={d} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
                                                 {d}
                                             </span>
                                         ))}
-                                        {(g.department_count || 0) > g.departments.length && <span className="text-[10px] font-semibold text-slate-400">+{(g.department_count || 0) - g.departments.length}</span>}
+                                        {(g.department_count || 0) > g.departments.length && <span className="text-xs font-semibold text-slate-500">+{(g.department_count || 0) - g.departments.length}</span>}
                                     </div>
                                 )}
                             </div>
@@ -747,16 +745,16 @@ export const MicrosoftEntraDirectory: React.FC = () => {
 
                     <div className="my-3.5 grid grid-cols-3 gap-2 rounded-xl border border-slate-200/60 bg-slate-50 p-3 text-center">
                         <div>
-                            <span className="text-[10px] font-bold uppercase text-emerald-600">Synced</span>
-                            <p className="mt-0.5 text-base font-black text-slate-900">{g.synced}</p>
+                            <span className="text-xs font-semibold text-emerald-700">Synced</span>
+                            <p className="mt-0.5 text-base font-extrabold text-slate-900">{g.synced}</p>
                         </div>
                         <div>
-                            <span className="text-[10px] font-bold uppercase text-amber-600">Pending</span>
-                            <p className="mt-0.5 text-base font-black text-slate-900">{g.pending}</p>
+                            <span className="text-xs font-semibold text-amber-700">Pending</span>
+                            <p className="mt-0.5 text-base font-extrabold text-slate-900">{g.pending}</p>
                         </div>
                         <div>
-                            <span className="text-[10px] font-bold uppercase text-brand">Coverage</span>
-                            <p className="mt-0.5 text-base font-black text-slate-900">{g.percent}%</p>
+                            <span className="text-xs font-semibold text-brand">Coverage</span>
+                            <p className="mt-0.5 text-base font-extrabold text-slate-900">{g.percent}%</p>
                         </div>
                     </div>
 
@@ -826,7 +824,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                     <Avatar user={r} size="sm" />
                     <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-slate-900">{r.display_name}</p>
-                        <p className="truncate text-[11px] text-slate-500">{membersOf?.kind === 'department' ? r.job_title || 'No job title' : r.department || 'General'}</p>
+                        <p className="truncate text-xs text-slate-500">{membersOf?.kind === 'department' ? r.job_title || 'No job title' : r.department || 'No department'}</p>
                     </div>
                 </div>
             ),
@@ -871,8 +869,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
         <div className="space-y-6">
             <PageHeader
                 title="Microsoft Entra Directory"
-                subtitle="Browse your Microsoft Entra ID (Azure AD) directory by list, org chart, department and designation, and sync people into HRMS with their managers."
-                badge="Live enterprise directory"
+                subtitle="Find people in Microsoft Entra and copy them into HRMS with their managers."
                 icon={<IconMicrosoft />}
                 actions={
                     <>
@@ -890,23 +887,23 @@ export const MicrosoftEntraDirectory: React.FC = () => {
             />
 
             <StatGrid cols={4} className="!mb-0">
-                <StatCard label="Total in Entra" value={stats.total_entra} tone="primary" icon={<IconUsersGroup />} hint="Azure AD tenant" onClick={() => goList('all')} active={tab === 'list' && status === 'all'} />
-                <StatCard label="Synced in HRMS" value={stats.synced_count} tone="success" icon={<IconCircleCheck />} hint="Profiles linked" onClick={() => goList('synced')} active={tab === 'list' && status === 'synced'} />
-                <StatCard label="Pending import" value={stats.pending_count} tone="warning" icon={<IconUserPlus />} hint="Ready for one-click sync" onClick={() => goList('pending')} active={tab === 'list' && status === 'pending'} />
+                <StatCard label="Total in Entra" value={stats.total_entra} tone="primary" icon={<IconUsersGroup />} hint="All accounts" onClick={() => goList('all')} active={tab === 'list' && status === 'all'} />
+                <StatCard label="Synced in HRMS" value={stats.synced_count} tone="success" icon={<IconCircleCheck />} hint="Linked to an employee" onClick={() => goList('synced')} active={tab === 'list' && status === 'synced'} />
+                <StatCard label="Not in HRMS yet" value={stats.pending_count} tone="warning" icon={<IconUserPlus />} hint="Ready to import" onClick={() => goList('pending')} active={tab === 'list' && status === 'pending'} />
                 <StatCard label="Active accounts" value={stats.active_count} tone="info" icon={<IconMicrosoft />} hint={`${stats.disabled_count} disabled in Entra`} />
             </StatGrid>
 
             {autoSync && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-sm">
                     <div className="flex items-center gap-3">
-                        <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${autoSync.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-100 text-slate-400'}`}>
-                            <IconRefresh className={`h-5 w-5 ${autoSync.enabled ? 'animate-[spin_6s_linear_infinite]' : ''}`} />
+                        <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${autoSync.enabled ? 'bg-emerald-500/10 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            <IconRefresh className={`h-5 w-5 ${autoSync.enabled ? '' : ''}`} />
                         </div>
                         <div>
                             <p className="text-sm font-bold text-slate-900">Auto-sync every 5 minutes</p>
                             <p className="text-xs text-slate-500">
                                 {autoSync.enabled
-                                    ? `Departments, designations, L1–Ln levels, employees and managers follow Entra; nothing is written unless Entra changed. ${autoSync.last_sync_at ? `Last change applied ${new Date(autoSync.last_sync_at).toLocaleString()}.` : 'Waiting for the first run.'}`
+                                    ? `Departments, designations, levels, employees and managers follow Entra. ${autoSync.last_sync_at ? `Last change applied ${new Date(autoSync.last_sync_at).toLocaleString()}.` : 'Waiting for the first run.'}`
                                     : 'Off. Turn on to keep HRMS in step with Microsoft Entra automatically.'}
                             </p>
                         </div>
@@ -932,8 +929,8 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                         role="tab"
                         aria-selected={tab === t.key}
                         onClick={() => setTab(t.key)}
-                        className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-all focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 ${
-                            tab === t.key ? 'bg-gradient-to-r from-brand to-brand-mid text-white shadow-md shadow-brand/25' : 'text-slate-600 hover:bg-slate-100'
+                        className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-[13px] font-bold transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 ${
+                            tab === t.key ? 'bg-brand text-white' : 'text-slate-600 hover:bg-slate-100'
                         }`}
                     >
                         {t.icon}
@@ -977,19 +974,19 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                         sortDirection={sort.dir}
                         onSortChange={(field, dir) => { setSort({ field, dir }); setPage(1); }}
                         onRefresh={() => setReloadKey((k) => k + 1)}
-                        searchPlaceholder="Search by name, email, title, department, manager or EMP ID…"
+                        searchPlaceholder="Name, email or job title"
                         entityLabel="people"
                         emptyMessage="No Microsoft Entra records match your filters"
                         emptyIcon={<IconMicrosoft className="h-10 w-10" />}
                         filters={
                             <>
-                                <select className="form-select h-10 w-44 rounded-xl text-xs" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
+                                <select className="form-select h-11 w-44 rounded-xl text-sm" aria-label="HRMS status" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
                                     <option value="all">All HRMS statuses</option>
-                                    <option value="pending">Pending import</option>
+                                    <option value="pending">Not in HRMS yet</option>
                                     <option value="synced">Synced</option>
                                     <option value="update">Update available</option>
                                 </select>
-                                <select className="form-select h-10 w-44 rounded-xl text-xs" value={dept} onChange={(e) => setDept(e.target.value)}>
+                                <select className="form-select h-11 w-44 rounded-xl text-sm" aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)}>
                                     <option value="all">All departments</option>
                                     {deptOptions.map((d) => (
                                         <option key={d} value={d}>
@@ -997,7 +994,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                         </option>
                                     ))}
                                 </select>
-                                <select className="form-select h-10 w-36 rounded-xl text-xs" value={account} onChange={(e) => setAccount(e.target.value)}>
+                                <select className="form-select h-11 w-40 rounded-xl text-sm" aria-label="Account" value={account} onChange={(e) => setAccount(e.target.value)}>
                                     <option value="all">All accounts</option>
                                     <option value="active">Active</option>
                                     <option value="disabled">Disabled</option>
@@ -1013,18 +1010,18 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                 <div className="space-y-4">
                     <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm md:flex-row">
                         <div className="relative w-full md:w-96">
-                            <IconSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                            <input type="text" value={treeSearch} onChange={(e) => { setTreeSearch(e.target.value); setRootsPage(1); }} placeholder="Find anyone by name, title or email…" className="form-input h-10 w-full rounded-xl pl-9 text-xs" />
+                            <IconSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                            <input type="text" aria-label="Find a person" value={treeSearch} onChange={(e) => { setTreeSearch(e.target.value); setRootsPage(1); }} placeholder="Find anyone by name, title or email…" className="form-input h-11 w-full rounded-xl pl-9 text-sm" />
                         </div>
                         <p className="text-xs font-semibold text-slate-500">
-                            {debouncedTree.trim() ? `${searchHits.length} match${searchHits.length === 1 ? '' : 'es'}` : `${rootsTotal} top-level branch${rootsTotal === 1 ? '' : 'es'} · ${standalone} standalone account${standalone === 1 ? '' : 's'}`} · open a branch to load its direct reports
+                            {debouncedTree.trim() ? `${searchHits.length} match${searchHits.length === 1 ? '' : 'es'}` : `${rootsTotal} team lead${rootsTotal === 1 ? '' : 's'} and ${standalone} account${standalone === 1 ? '' : 's'} with no manager or reports`}
                         </p>
                     </div>
 
                     {treeLoading && roots.length === 0 && searchHits.length === 0 ? (
                         <div className="rounded-2xl border border-slate-200/90 bg-white p-12 text-center shadow-sm">
                             <IconRefresh className="mx-auto mb-2 h-8 w-8 animate-spin text-brand" />
-                            <p className="text-xs font-semibold text-slate-400">Building the organization chart…</p>
+                            <p className="text-xs font-semibold text-slate-500">Building the organization chart…</p>
                         </div>
                     ) : debouncedTree.trim() ? (
                         <div className="space-y-3">
@@ -1038,7 +1035,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                         <div className="rounded-2xl border border-slate-200/90 bg-white p-12 text-center shadow-sm">
                             <IconShare className="mx-auto mb-2 h-12 w-12 text-slate-300" />
                             <p className="text-sm font-bold text-slate-700">No hierarchy found.</p>
-                            <p className="mt-1 text-xs text-slate-400">Make sure reporting managers are configured in Microsoft Entra.</p>
+                            <p className="mt-1 text-xs text-slate-500">Make sure reporting managers are configured in Microsoft Entra.</p>
                         </div>
                     ) : (
                         <>
@@ -1085,7 +1082,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                 dismissible={syncStage !== 'running'}
                 hideClose={syncStage === 'running'}
                 title="Sync everything from Microsoft Entra"
-                subtitle={syncStage === 'preview' ? 'Review exactly what will be created and changed' : syncStage === 'running' ? 'Importing, please keep this window open' : 'Synchronization finished'}
+                subtitle={syncStage === 'preview' ? 'Check what will change before you sync' : syncStage === 'running' ? 'Importing, please keep this window open' : 'Finished'}
                 icon={<IconChecks />}
                 size="3xl"
                 footer={
@@ -1095,7 +1092,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 Cancel
                             </Button>
                             <Button leftIcon={<IconCloudDownload />} disabled={!preview || previewLoading} onClick={confirmSyncAll}>
-                                Confirm &amp; sync
+                                Sync everything
                             </Button>
                         </>
                     ) : syncStage === 'done' ? (
@@ -1110,11 +1107,10 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 <p className="text-sm font-bold text-slate-900">{job.phase}</p>
                                 <p className="mt-0.5 text-xs text-slate-500">{job.total ? `${job.done} of ${job.total} people processed` : 'Reading the Microsoft Entra directory…'}</p>
                             </div>
-                            <span className="text-3xl font-black text-brand">{job.percent}%</span>
+                            <span className="text-3xl font-extrabold text-brand">{job.percent}%</span>
                         </div>
                         <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}>
-                            <div className="relative h-full rounded-full bg-gradient-to-r from-brand to-brand-mid transition-all duration-500" style={{ width: `${Math.max(job.percent, 2)}%` }}>
-                                <span className="absolute inset-0 animate-pulse rounded-full bg-white/25" />
+                            <div className="relative h-full rounded-full bg-brand transition-all duration-500" style={{ width: `${Math.max(job.percent, 2)}%` }}>
                             </div>
                         </div>
                         <ol className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
@@ -1124,7 +1120,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 ['Link managers', job.percent >= 100],
                             ].map(([label, doneStep], i) => (
                                 <li key={String(label)} className={`flex items-center gap-2 rounded-xl border px-3 py-2 font-semibold ${doneStep ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-                                    <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-black ${doneStep ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>{doneStep ? '✓' : i + 1}</span>
+                                    <span className={`flex h-5 w-5 items-center justify-center rounded-full text-xs font-extrabold ${doneStep ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>{doneStep ? '✓' : i + 1}</span>
                                     {label}
                                 </li>
                             ))}
@@ -1135,11 +1131,11 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                 {syncStage === 'done' && syncResult && (
                     <div className="space-y-4">
                         <div className={`flex items-center gap-3 rounded-2xl border p-4 ${syncResult.errors.length ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50'}`}>
-                            <IconCircleCheck className={`h-8 w-8 ${syncResult.errors.length ? 'text-amber-600' : 'text-emerald-600'}`} />
+                            <IconCircleCheck className={`h-8 w-8 ${syncResult.errors.length ? 'text-amber-700' : 'text-emerald-700'}`} />
                             <div>
                                 <p className="text-sm font-bold text-slate-900">{syncResult.errors.length ? 'Completed with issues' : 'Everything is in sync'}</p>
                                 <p className="text-xs text-slate-600">
-                                    {syncResult.imported_count} imported · {syncResult.updated_count} updated · {syncResult.skipped_count} unchanged · {syncResult.managers_linked} manager links
+                                    {syncResult.imported_count} imported, {syncResult.updated_count} updated, {syncResult.skipped_count} unchanged, {syncResult.managers_linked} managers linked
                                 </p>
                             </div>
                         </div>
@@ -1154,8 +1150,8 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 ] as [string, number][]
                             ).map(([label, n]) => (
                                 <div key={label} className="rounded-xl border border-slate-200/60 bg-slate-50 p-3 text-center">
-                                    <p className="text-xl font-black text-slate-900">{n}</p>
-                                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label} {label === 'Level changes' ? '' : 'created'}</p>
+                                    <p className="text-xl font-extrabold text-slate-900">{n}</p>
+                                    <p className="text-xs font-semibold text-slate-500">{label} {label === 'Level changes' ? '' : 'created'}</p>
                                 </div>
                             ))}
                         </div>
@@ -1171,7 +1167,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
 
                 {syncStage === 'preview' &&
                     (previewLoading || !preview ? (
-                        <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-slate-400">
+                        <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-slate-500">
                             <IconRefresh className="h-4 w-4 animate-spin text-brand" /> Calculating changes…
                         </div>
                     ) : (
@@ -1180,9 +1176,9 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                             const createN = preview.departments_created + preview.locations_created + preview.levels_created + preview.designations_created + preview.imported_count;
                             const editN = preview.designations_level_changed + preview.updated_count;
                             const tabsDef: { key: 'create' | 'edit' | 'managers'; label: string; n: number; tone: string }[] = [
-                                { key: 'create', label: 'To create', n: createN, tone: 'text-emerald-600' },
+                                { key: 'create', label: 'To create', n: createN, tone: 'text-emerald-700' },
                                 { key: 'edit', label: 'To update', n: editN, tone: 'text-brand' },
-                                { key: 'managers', label: 'Reporting managers', n: preview.managers_linked, tone: 'text-amber-600' },
+                                { key: 'managers', label: 'Reporting managers', n: preview.managers_linked, tone: 'text-amber-700' },
                             ];
                             return (
                                 <div className="space-y-4">
@@ -1192,13 +1188,13 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                                         {tabsDef.map((t) => (
                                             <div key={t.key} className="rounded-xl border border-slate-200/60 bg-slate-50 p-3 text-center">
-                                                <p className={`text-2xl font-black ${t.tone}`}>{t.n}</p>
-                                                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{t.label}</p>
+                                                <p className={`text-2xl font-extrabold ${t.tone}`}>{t.n}</p>
+                                                <p className="text-xs font-semibold text-slate-500">{t.label}</p>
                                             </div>
                                         ))}
                                         <div className="rounded-xl border border-slate-200/60 bg-slate-50 p-3 text-center">
-                                            <p className="text-2xl font-black text-slate-700">{preview.skipped_count}</p>
-                                            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Already up to date</p>
+                                            <p className="text-2xl font-extrabold text-slate-700">{preview.skipped_count}</p>
+                                            <p className="text-xs font-semibold text-slate-500">Already up to date</p>
                                         </div>
                                     </div>
 
@@ -1214,7 +1210,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                         <div className="space-y-3">
                                             {previewTab === 'create' && (
                                                 <>
-                                                    {createN === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-400">Nothing new to create.</p>}
+                                                    {createN === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-500">Nothing new to create.</p>}
                                                     <Section title="Departments" count={preview.departments_created} shown={det.departments.length}>
                                                         <li className="flex flex-wrap gap-1.5 p-3">
                                                             {det.departments.map((x) => (
@@ -1244,7 +1240,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                                         {det.designations.map((x) => (
                                                             <li key={`${x.name}|${x.department}`} className="flex items-center justify-between gap-3 px-3.5 py-2">
                                                                 <span className="font-semibold text-slate-800">
-                                                                    {x.name} <span className="font-normal text-slate-400">· {x.department}</span>
+                                                                    {x.name} <span className="font-normal text-slate-500">in {x.department}</span>
                                                                 </span>
                                                                 <LevelBadge name={x.level} />
                                                             </li>
@@ -1255,8 +1251,8 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                                             <li key={x.email} className="flex items-center justify-between gap-3 px-3.5 py-2">
                                                                 <span className="min-w-0">
                                                                     <span className="block truncate font-semibold text-slate-800">{x.name}</span>
-                                                                    <span className="block truncate text-[11px] text-slate-500">
-                                                                        {x.designation} · {x.department} · {x.email}
+                                                                    <span className="block truncate text-xs text-slate-500">
+                                                                        {x.designation}, {x.department}<br />{x.email}
                                                                     </span>
                                                                 </span>
                                                                 <LevelBadge name={x.level} />
@@ -1267,15 +1263,15 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                             )}
                                             {previewTab === 'edit' && (
                                                 <>
-                                                    {editN === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-400">No existing records need changes.</p>}
+                                                    {editN === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-500">No existing records need changes.</p>}
                                                     <Section title="Designation level changes" count={preview.designations_level_changed} shown={det.designation_levels.length}>
                                                         {det.designation_levels.map((x) => (
                                                             <li key={`${x.name}|${x.department}`} className="flex items-center justify-between gap-3 px-3.5 py-2">
                                                                 <span className="font-semibold text-slate-800">
-                                                                    {x.name} <span className="font-normal text-slate-400">· {x.department}</span>
+                                                                    {x.name} <span className="font-normal text-slate-500">in {x.department}</span>
                                                                 </span>
                                                                 <span className="flex items-center gap-1.5">
-                                                                    <LevelBadge name={x.from} /> → <LevelBadge name={x.to} />
+                                                                    <LevelBadge name={x.from} /> to <LevelBadge name={x.to} />
                                                                 </span>
                                                             </li>
                                                         ))}
@@ -1284,11 +1280,11 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                                         {det.employees_updated.map((x) => (
                                                             <li key={x.email} className="px-3.5 py-2">
                                                                 <p className="font-semibold text-slate-800">
-                                                                    {x.name} <span className="font-normal text-slate-400">· {x.email}</span>
+                                                                    {x.name} <span className="font-normal text-slate-500">{x.email}</span>
                                                                 </p>
                                                                 <div className="mt-1 flex flex-wrap gap-1.5">
                                                                     {x.changes.map((c) => (
-                                                                        <span key={c} className="rounded-md bg-brand/5 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                                                        <span key={c} className="rounded-md bg-brand/5 px-2 py-0.5 text-xs font-medium text-slate-600">
                                                                             {c}
                                                                         </span>
                                                                     ))}
@@ -1300,14 +1296,14 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                             )}
                                             {previewTab === 'managers' && (
                                                 <>
-                                                    {preview.managers_linked === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-400">All reporting managers are already linked.</p>}
+                                                    {preview.managers_linked === 0 && <p className="py-6 text-center text-xs font-semibold text-slate-500">All reporting managers are already linked.</p>}
                                                     <Section title="Reporting manager links" count={preview.managers_linked} shown={det.managers.length}>
                                                         {det.managers.map((x) => (
                                                             <li key={x.employee} className="flex flex-wrap items-center gap-2 px-3.5 py-2">
                                                                 <span className="font-semibold text-slate-800">{x.employee}</span>
-                                                                <span className="text-slate-400">reports to</span>
+                                                                <span className="text-slate-500">reports to</span>
                                                                 <span className="font-semibold text-brand">{x.manager}</span>
-                                                                {x.from !== '—' && <span className="text-[11px] text-slate-400">(was {x.from})</span>}
+                                                                {x.from !== '—' && <span className="text-xs text-slate-500">(was {x.from})</span>}
                                                             </li>
                                                         ))}
                                                     </Section>
@@ -1381,14 +1377,14 @@ export const MicrosoftEntraDirectory: React.FC = () => {
             >
                 {detailUser && (
                     <div className="space-y-5">
-                        <div className="flex items-center gap-4 rounded-2xl border border-brand/20 bg-gradient-to-r from-brand/10 via-brand/5 to-transparent p-4">
+                        <div className="flex items-center gap-4 rounded-2xl border border-brand/20 bg-brand/5 p-4">
                             <Avatar user={detailUser} size="lg" />
                             <div className="min-w-0 flex-1">
                                 <h4 className="truncate text-lg font-bold text-slate-900">{detailUser.display_name}</h4>
                                 <p className="truncate text-xs font-semibold text-brand">
-                                    {detailUser.job_title || 'No job title'} • {detailUser.department || 'General'}
+                                    {detailUser.job_title || 'No job title'}, {detailUser.department || 'No department'}
                                 </p>
-                                <p className="mt-0.5 truncate text-[11px] text-slate-400">Entra object ID: {detailUser.entra_id}</p>
+                                <p className="mt-0.5 truncate text-xs text-slate-500">Entra object ID: {detailUser.entra_id}</p>
                             </div>
                             <SyncBadge user={detailUser} compact />
                         </div>
@@ -1405,7 +1401,7 @@ export const MicrosoftEntraDirectory: React.FC = () => {
                                 ['HRMS sync status', detailUser.sync_status.replace('_', ' ')],
                             ].map(([label, value]) => (
                                 <div key={label} className="space-y-1 rounded-xl border border-slate-200/60 bg-slate-50 p-3.5">
-                                    <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</dt>
+                                    <dt className="text-xs font-semibold text-slate-500">{label}</dt>
                                     <dd className="break-all font-semibold capitalize-none text-slate-800">{value}</dd>
                                 </div>
                             ))}

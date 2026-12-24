@@ -8,6 +8,8 @@ export interface AttendanceDayRecord {
     day_name: string;
     check_in: string;
     check_out: string;
+    check_in_next_day?: boolean;
+    check_out_next_day?: boolean;
     shift: string;
     required_full_hours?: number;
     required_half_hours?: number;

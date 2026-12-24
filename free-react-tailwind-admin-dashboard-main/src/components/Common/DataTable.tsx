@@ -1,6 +1,9 @@
-import React, { useMemo, useState, useEffect } from 'react';
-import IconSearch from '../Icon/IconSearch';
+import React, { useEffect, useState } from 'react';
 import IconRefresh from '../Icon/IconRefresh';
+import { EmptyState } from '../Master/Bits';
+import { MASTER_CARD, MASTER_FOCUS } from '../Master/Layout';
+import { SearchInput } from '../Master/Toolbar';
+import Button from './Button';
 import Pagination from './Pagination';
 
 export interface Column<T = any> {
@@ -16,7 +19,7 @@ export interface Column<T = any> {
     align?: 'left' | 'center' | 'right';
     width?: string;
     sticky?: boolean; // pin column to the left while scrolling horizontally
-    hideBelow?: 'sm' | 'md' | 'lg' | 'xl'; // hide column on smaller viewports
+    hideBelow?: 'sm' | 'md' | 'lg' | 'xl' | '2xl'; // hide column on smaller viewports
 }
 
 export interface DataTableProps<T = any> {
@@ -47,6 +50,9 @@ export interface DataTableProps<T = any> {
 
     // States
     loading?: boolean;
+    /** Message when the list could not be loaded; shown instead of the empty state */
+    error?: string | null;
+    onRetry?: () => void;
     emptyMessage?: string;
     emptySubtitle?: string;
     emptyIcon?: React.ReactNode;
@@ -72,6 +78,34 @@ export interface DataTableProps<T = any> {
     entityLabel?: string; // 'entries' by default (e.g. 'employees')
 }
 
+const HIDE = { sm: 'hidden sm:table-cell', md: 'hidden md:table-cell', lg: 'hidden lg:table-cell', xl: 'hidden xl:table-cell', '2xl': 'hidden 2xl:table-cell' };
+const hide = (h?: Column['hideBelow']) => (h ? HIDE[h] : '');
+const ALIGN = { left: 'text-left', center: 'text-center', right: 'text-right' };
+const PHONE = '(max-width: 767px)';
+
+const usePhone = () => {
+    const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+    useEffect(() => {
+        const mq = window.matchMedia(PHONE);
+        const sync = () => setPhone(mq.matches);
+        mq.addEventListener('change', sync);
+        return () => mq.removeEventListener('change', sync);
+    }, []);
+    return phone;
+};
+
+const SortIcon = ({ state }: { state: 'asc' | 'desc' | 'none' }) => (
+    <svg className="h-3 w-3 shrink-0" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+        <path d="M6 1.5 9.5 5h-7L6 1.5Z" opacity={state === 'asc' ? 1 : 0.3} />
+        <path d="M6 10.5 2.5 7h7L6 10.5Z" opacity={state === 'desc' ? 1 : 0.3} />
+    </svg>
+);
+
+const headerOf = (col: Column) => col.header ?? col.title ?? col.label;
+const isActions = (col: Column) => /^actions?$/i.test(col.key);
+const isIndex = (col: Column) => headerOf(col) === '#';
+
+/** Card with title, search, filters, table and pager. The server does the searching, sorting and paging. On phones each row becomes a card. */
 export function DataTable<T = any>({
     columns,
     data = [],
@@ -85,14 +119,16 @@ export function DataTable<T = any>({
     search,
     searchValue,
     onSearchChange,
-    searchPlaceholder = 'Search records...',
+    searchPlaceholder = 'Search',
     showSearch = true,
     sortField,
     sortDirection,
     onSortChange,
     loading = false,
-    emptyMessage = 'No records found',
-    emptySubtitle = 'Try adjusting your search query or filters to find what you are looking for.',
+    error,
+    onRetry,
+    emptyMessage,
+    emptySubtitle,
     emptyIcon,
     title,
     subtitle,
@@ -106,372 +142,208 @@ export function DataTable<T = any>({
     className = '',
     compact = false,
     striped = false,
-    bordered = false,
-    stickyHeader = true,
     maxHeight,
     entityLabel = 'entries',
 }: DataTableProps<T>) {
-    // Resolve aliases
+    const phone = usePhone();
     const activeSearch = searchValue !== undefined ? searchValue : search;
     const activeActions = actionButton !== undefined ? actionButton : actions;
+    const canSearch = showSearch && !!onSearchChange;
 
-    const hideClass = (h?: Column['hideBelow']) =>
-        h === 'sm' ? 'hidden sm:table-cell' : h === 'md' ? 'hidden md:table-cell' : h === 'lg' ? 'hidden lg:table-cell' : h === 'xl' ? 'hidden xl:table-cell' : '';
-
-    // Local search state if not fully controlled from parent
     const [localSearch, setLocalSearch] = useState(activeSearch ?? '');
-
     useEffect(() => {
-        if (activeSearch !== undefined) {
-            setLocalSearch(activeSearch);
-        }
+        if (activeSearch !== undefined) setLocalSearch(activeSearch);
     }, [activeSearch]);
-
-    const handleSearchInput = (value: string) => {
+    const typeSearch = (value: string) => {
         setLocalSearch(value);
-        if (onSearchChange) {
-            onSearchChange(value);
-        }
+        onSearchChange?.(value);
     };
 
-    // Strictly backend-driven: rows are shown exactly as the server returned them for this page/search.
-    const effectiveTotalCount = totalCount !== undefined ? totalCount : data.length;
-    const totalPages = Math.max(1, Math.ceil(effectiveTotalCount / pageSize));
-    const effectivePage = Math.min(Math.max(1, page), totalPages);
-    const displayData = data || [];
+    const total = totalCount !== undefined ? totalCount : data.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const current = Math.min(Math.max(1, page), totalPages);
+    const rows = data || [];
+    const firstLoad = loading && rows.length === 0;
 
-    const handleSort = (colKey: string, sortable?: boolean) => {
-        if (!sortable || !onSortChange) return;
-        if (sortField === colKey) {
-            onSortChange(colKey, sortDirection === 'asc' ? 'desc' : 'asc');
-        } else {
-            onSortChange(colKey, 'asc');
-        }
+    const cell = (col: Column<T>, row: T, index: number): React.ReactNode => {
+        const raw = col.key ? (row as any)[col.key] : undefined;
+        if (col.render) return col.render(raw !== undefined ? raw : row, row, index);
+        if (typeof col.accessor === 'function') return col.accessor(row, index);
+        return (col.accessor ? (row as any)[col.accessor] : raw) ?? '-';
     };
+    const keyOf = (row: T, i: number) => (rowKey ? rowKey(row, i) : (row as any)?.id ?? i);
+    const sortState = (col: Column<T>) => (sortField !== col.key ? 'none' : sortDirection === 'desc' ? 'desc' : 'asc');
+
+    const message = error ? (
+        <EmptyState
+            title="This list could not be loaded"
+            description={error}
+            action={
+                (onRetry || onRefresh) && (
+                    <Button variant="outline" onClick={() => (onRetry || onRefresh)?.()}>
+                        Try again
+                    </Button>
+                )
+            }
+        />
+    ) : !loading && rows.length === 0 ? (
+        localSearch ? (
+            <EmptyState
+                title={`Nothing matches \u201c${localSearch}\u201d`}
+                description="Check the spelling or search for something shorter."
+                action={
+                    <Button variant="outline" onClick={() => typeSearch('')}>
+                        Clear search
+                    </Button>
+                }
+            />
+        ) : (
+            <EmptyState icon={emptyIcon} title={emptyMessage || `No ${entityLabel === 'entries' ? 'records' : entityLabel} yet`} description={emptySubtitle} />
+        )
+    ) : null;
+
+    const lead = columns.find((c) => !isActions(c) && !isIndex(c)) || columns[0];
+    const rowActions = columns.find(isActions);
+    const details = columns.filter((c) => c !== lead && c !== rowActions && !isIndex(c));
 
     return (
-        <div
-            className={`relative isolate z-0 w-full rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0e1726] shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06),0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-[0_4px_24px_-4px_rgba(0,0,0,0.5)] overflow-hidden transition-all duration-200 ${className}`}
-        >
-            {/* Innovyx Signature Brand Accent Bar */}
-            <div className="h-1 w-full bg-gradient-to-r from-brand via-brand-mid to-brand-accent" />
-
-            {/* Top Header Row: Title & Primary Actions */}
-            {(title || activeActions || onRefresh) && (
-                <div className="px-5 py-4 sm:px-6 sm:py-4.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0e1726] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-                    {/* Left: Title / Subtitle */}
-                    {title ? (
+        <section className={`relative isolate z-0 w-full overflow-hidden ${MASTER_CARD} ${className}`} aria-busy={loading}>
+            {(title || canSearch || filters || activeActions || onRefresh) && (
+                <div className={`flex flex-col gap-4 p-4 sm:p-6 ${title ? 'xl:flex-row xl:items-center xl:justify-between' : ''}`}>
+                    {title && (
                         <div className="min-w-0">
-                            <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
-                                <span className="h-2 w-2 rounded-full bg-brand dark:bg-brand-400 ring-4 ring-brand-500/20" />
-                                <span>{title}</span>
-                            </h3>
-                            {subtitle && (
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-normal tracking-normal truncate">
-                                    {subtitle}
-                                </p>
-                            )}
-                        </div>
-                    ) : (
-                        <div />
-                    )}
-
-                    {/* Right: Action Buttons & Refresh */}
-                    <div className="flex items-center gap-2.5 sm:ml-auto flex-wrap">
-                        {activeActions}
-
-                        {onRefresh && (
-                            <button
-                                type="button"
-                                onClick={() => onRefresh()}
-                                className="h-9.5 w-9.5 sm:h-10 sm:w-10 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-brand dark:hover:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-950/40 border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#121e32] transition-all duration-150 shadow-xs hover:shadow-sm active:scale-95"
-                                title="Refresh data"
-                            >
-                                <IconRefresh
-                                    className={`w-4 h-4 transition-transform ${
-                                        loading ? 'animate-spin text-brand dark:text-brand-400' : ''
-                                    }`}
-                                />
-                            </button>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* Filter & Search Toolbar Row */}
-            {(showSearch || filters) && (
-                <div className="px-5 py-3.5 sm:px-6 border-b border-slate-200/70 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0b1320]/60 backdrop-blur-sm flex flex-col md:flex-row md:items-center justify-between gap-3 relative z-10">
-                    {/* Search Input on the Left */}
-                    {showSearch && (
-                        <div className="relative w-full md:w-80 group flex-shrink-0">
-                            <input
-                                type="text"
-                                className="form-input text-xs sm:text-sm pl-10 pr-9 h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#121e32] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 font-medium shadow-xs transition-all duration-200 focus:outline-none focus:border-brand focus:ring-4 focus:ring-brand/15 hover:border-slate-300 dark:hover:border-slate-600"
-                                placeholder={searchPlaceholder}
-                                value={localSearch}
-                                onChange={(e) => handleSearchInput(e.target.value)}
-                            />
-                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-brand dark:group-focus-within:text-brand-400 transition-colors pointer-events-none">
-                                <IconSearch className="w-4 h-4" />
-                            </span>
-                            {localSearch && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleSearchInput('')}
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 flex items-center justify-center text-xs transition-colors"
-                                    title="Clear search"
-                                >
-                                    ✕
-                                </button>
-                            )}
+                            <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">{title}</h2>
+                            {subtitle && <p className="mt-0.5 text-[13px] text-slate-500">{subtitle}</p>}
                         </div>
                     )}
-
-                    {/* Filter Elements on the Right */}
-                    {filters && (
-                        <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto md:ml-auto justify-start md:justify-end">
-                            {filters}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* Table Container */}
-            <div
-                style={maxHeight ? { maxHeight } : undefined}
-                className={`relative w-full overflow-x-auto ${maxHeight ? 'overflow-y-auto' : ''} min-h-[160px] scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800 scrollbar-track-transparent`}
-            >
-                {loading && displayData.length > 0 && (
-                    <div className="absolute top-0 left-0 right-0 h-0.5 z-20 overflow-hidden bg-brand-100 dark:bg-brand-950">
-                        <div className="h-full w-1/3 bg-brand animate-[pulse_1s_ease-in-out_infinite]" />
-                    </div>
-                )}
-                <table className={`w-full border-collapse ${bordered ? 'border-y border-slate-200 dark:border-slate-800' : ''}`}>
-                    {/* Table Header */}
-                    <thead>
-                        <tr
-                            className={`border-b-2 border-brand-200/90 dark:border-brand-900/60 !bg-brand-50 dark:!bg-[#0d1d36] ${
-                                stickyHeader ? 'sticky top-0 z-10 backdrop-blur-sm' : ''
-                            }`}
-                        >
-                            {columns.map((col, idx) => {
-                                const alignClass =
-                                    col.align === 'center'
-                                        ? 'text-center'
-                                        : col.align === 'right'
-                                        ? 'text-right'
-                                        : 'text-left';
-
-                                return (
-                                    <th
-                                        key={col.key || idx}
-                                        style={col.width ? { width: col.width } : undefined}
-                                        className={`py-3.5 px-4 sm:px-5 font-bold text-[11px] sm:text-xs uppercase tracking-wider text-brand-950 dark:text-brand-200 !bg-brand-50 dark:!bg-[#0d1d36] select-none transition-colors ${alignClass} ${hideClass(col.hideBelow)} ${col.sticky ? 'sticky left-0 z-20' : ''} ${
-                                            col.sortable
-                                                ? 'cursor-pointer hover:text-brand dark:hover:text-brand-300 hover:!bg-brand-100 dark:hover:!bg-[#122849] group'
-                                                : ''
-                                        } ${col.headerClassName || ''}`}
-                                        aria-sort={col.sortable && sortField === col.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined}
-                                        onClick={() => handleSort(col.key, col.sortable)}
+                    <div className={`flex flex-wrap items-center gap-2.5 ${title ? 'xl:justify-end' : ''}`}>
+                        {canSearch && <SearchInput value={localSearch} onChange={typeSearch} placeholder={searchPlaceholder} />}
+                        {filters}
+                        {(activeActions || onRefresh) && (
+                            <div className={`flex flex-wrap items-center gap-2.5 ${title ? '' : 'sm:ml-auto'}`}>
+                                {activeActions}
+                                {onRefresh && (
+                                    <button
+                                        type="button"
+                                        onClick={() => onRefresh()}
+                                        className={`flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition-colors hover:border-brand/40 hover:text-brand sm:h-10 sm:w-10 ${MASTER_FOCUS}`}
+                                        title="Refresh"
+                                        aria-label="Refresh"
                                     >
-                                        <div
-                                            className={`inline-flex items-center gap-2 ${
-                                                col.align === 'center'
-                                                    ? 'justify-center'
-                                                    : col.align === 'right'
-                                                    ? 'justify-end'
-                                                    : 'justify-start'
-                                            }`}
-                                        >
-                                            <span>{col.header ?? col.title ?? col.label}</span>
-                                            {col.sortable && (
-                                                <span className="inline-flex items-center text-xs transition-colors">
-                                                    {sortField === col.key ? (
-                                                        sortDirection === 'asc' ? (
-                                                            <svg
-                                                                className="w-3.5 h-3.5 text-brand dark:text-brand-400"
-                                                                viewBox="0 0 20 20"
-                                                                fill="currentColor"
-                                                            >
-                                                                <path
-                                                                    fillRule="evenodd"
-                                                                    d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
-                                                                    clipRule="evenodd"
-                                                                />
-                                                            </svg>
-                                                        ) : (
-                                                            <svg
-                                                                className="w-3.5 h-3.5 text-brand dark:text-brand-400"
-                                                                viewBox="0 0 20 20"
-                                                                fill="currentColor"
-                                                            >
-                                                                <path
-                                                                    fillRule="evenodd"
-                                                                    d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-                                                                    clipRule="evenodd"
-                                                                />
-                                                            </svg>
-                                                        )
-                                                    ) : (
-                                                        <svg
-                                                            className="w-3.5 h-3.5 text-brand-300 dark:text-brand-700/80 group-hover:text-brand-500"
-                                                            viewBox="0 0 20 20"
-                                                            fill="currentColor"
-                                                        >
-                                                            <path d="M5 8l5-5 5 5H5zM5 12l5 5 5-5H5z" />
-                                                        </svg>
-                                                    )}
-                                                </span>
-                                            )}
-                                        </div>
-                                    </th>
-                                );
-                            })}
-                        </tr>
-                    </thead>
-
-                    {/* Table Body */}
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                        {loading && displayData.length === 0 ? (
-                            // Skeleton loading rows
-                            Array.from({ length: Math.min(pageSize, 5) }).map((_, rIdx) => (
-                                <tr key={`skeleton-${rIdx}`} className="animate-pulse">
-                                    {columns.map((col, cIdx) => (
-                                        <td key={`skel-col-${cIdx}`} className={`py-4 px-4 sm:px-5 ${hideClass(col.hideBelow)}`}>
-                                            <div
-                                                className="h-3.5 bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200 dark:from-slate-800 dark:via-slate-700 dark:to-slate-800 rounded-md"
-                                                style={{ width: `${Math.max(35, (cIdx * 25 + 40) % 90)}%` }}
-                                            />
-                                        </td>
-                                    ))}
-                                </tr>
-                            ))
-                        ) : displayData.length > 0 ? (
-                            displayData.map((row, rIdx) => {
-                                const rowKeyVal = rowKey ? rowKey(row, rIdx) : (row as any)?.id ?? rIdx;
-                                const customRowClass = rowClassName ? rowClassName(row, rIdx) : '';
-                                const globalIndex = (effectivePage - 1) * pageSize + rIdx;
-                                const subRowContent = renderSubRow ? renderSubRow(row, globalIndex) : null;
-
-                                return (
-                                    <React.Fragment key={rowKeyVal}>
-                                        <tr
-                                            onClick={() => onRowClick && onRowClick(row)}
-                                            className={`transition-all duration-150 hover:!bg-brand-50/40 dark:hover:!bg-[#132247]/30 ${loading ? 'opacity-50 pointer-events-none' : ''} ${
-                                                striped ? 'even:bg-slate-50/25 dark:even:bg-slate-900/15' : ''
-                                            } ${onRowClick ? 'cursor-pointer' : ''} ${customRowClass}`}
-                                        >
-                                            {columns.map((col, cIdx) => {
-                                                const alignClass =
-                                                    col.align === 'center'
-                                                        ? 'text-center'
-                                                        : col.align === 'right'
-                                                        ? 'text-right'
-                                                        : 'text-left';
-
-                                                let cellContent: React.ReactNode = null;
-                                                const rawValue =
-                                                    col.key && (row as any)[col.key] !== undefined
-                                                        ? (row as any)[col.key]
-                                                        : undefined;
-
-                                                if (col.render) {
-                                                    cellContent = col.render(
-                                                        rawValue !== undefined ? rawValue : row,
-                                                        row,
-                                                        globalIndex
-                                                    );
-                                                } else if (typeof col.accessor === 'function') {
-                                                    cellContent = col.accessor(row, globalIndex);
-                                                } else if (col.accessor) {
-                                                    cellContent = (row as any)[col.accessor];
-                                                } else if (rawValue !== undefined) {
-                                                    cellContent = rawValue;
-                                                }
-
-                                                return (
-                                                    <td
-                                                        key={`cell-${cIdx}`}
-                                                        className={`${
-                                                            compact ? 'py-2.5 px-3 sm:px-4' : 'py-3.5 px-4 sm:px-5'
-                                                        } text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 font-medium ${alignClass} ${hideClass(col.hideBelow)} ${
-                                                            col.sticky ? 'sticky left-0 z-10 bg-white dark:bg-[#0e1726]' : ''
-                                                        } ${col.className || ''}`}
-                                                    >
-                                                        {cellContent ?? '-'}
-                                                    </td>
-                                                );
-                                            })}
-                                        </tr>
-                                        {subRowContent ? (
-                                            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30">
-                                                <td colSpan={columns.length} className="p-4 sm:p-5 border-0">
-                                                    {subRowContent}
-                                                </td>
-                                            </tr>
-                                        ) : null}
-                                    </React.Fragment>
-                                );
-                            })
-                        ) : (
-                            // Empty State
-                            <tr>
-                                <td colSpan={columns.length} className="py-14 px-4 sm:px-6 text-center">
-                                    <div className="flex flex-col items-center justify-center max-w-sm mx-auto text-center">
-                                        <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-50 to-brand-100/70 dark:from-brand-950/40 dark:to-brand-950/30 border border-brand-200/60 dark:border-brand-900/40 flex items-center justify-center text-brand dark:text-brand-400 mb-3.5 shadow-sm">
-                                            {emptyIcon || (
-                                                <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path
-                                                        strokeLinecap="round"
-                                                        strokeLinejoin="round"
-                                                        strokeWidth={1.5}
-                                                        d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
-                                                    />
-                                                </svg>
-                                            )}
-                                        </div>
-                                        <h4 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-                                            {emptyMessage}
-                                        </h4>
-                                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">
-                                            {emptySubtitle}
-                                        </p>
-                                        {localSearch && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleSearchInput('')}
-                                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-brand-200 dark:border-brand-900/60 bg-brand-50 dark:bg-brand-950/40 text-brand dark:text-brand-400 text-xs font-semibold hover:bg-brand-100 dark:hover:bg-brand-900/60 transition-colors shadow-xs"
-                                            >
-                                                <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-                                                    <path
-                                                        fillRule="evenodd"
-                                                        d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                                                        clipRule="evenodd"
-                                                    />
-                                                </svg>
-                                                Clear Search Query
-                                            </button>
-                                        )}
-                                    </div>
-                                </td>
-                            </tr>
+                                        <IconRefresh className={`h-4 w-4 ${loading ? 'animate-spin text-brand motion-reduce:animate-none' : ''}`} />
+                                    </button>
+                                )}
+                            </div>
                         )}
-                    </tbody>
-                </table>
-            </div>
+                    </div>
+                </div>
+            )}
 
-            {/* Pagination & Footer Controls (backend-driven) */}
-            <Pagination
-                page={page}
-                pageSize={pageSize}
-                totalCount={effectiveTotalCount}
-                pageSizeOptions={pageSizeOptions}
-                onPageChange={(p) => onPageChange && onPageChange(p)}
-                onPageSizeChange={onPageSizeChange}
-                entityLabel={entityLabel}
-                loading={loading}
-            />
-        </div>
+            {message ? (
+                <div className="border-t border-slate-100">{message}</div>
+            ) : phone ? (
+                <ul className={`divide-y divide-slate-100 border-t border-slate-100 ${loading && !firstLoad ? 'opacity-50' : ''}`}>
+                    {firstLoad
+                        ? Array.from({ length: 4 }).map((_, i) => (
+                              <li key={i} className="space-y-3 p-4">
+                                  <div className="h-9 w-2/3 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
+                                  <div className="h-4 w-full animate-pulse rounded bg-slate-100 motion-reduce:animate-none" />
+                              </li>
+                          ))
+                        : rows.map((row, i) => {
+                              const index = (current - 1) * pageSize + i;
+                              const sub = renderSubRow?.(row, index);
+                              return (
+                                  <li key={keyOf(row, i)} className={`p-4 ${onRowClick ? 'cursor-pointer active:bg-brand-50/60' : ''}`} onClick={() => onRowClick?.(row)}>
+                                      <div className="text-sm font-semibold text-slate-900">{cell(lead, row, index)}</div>
+                                      <dl className="mt-3 space-y-2">
+                                          {details.map((col) => (
+                                              <div key={col.key} className="flex items-center justify-between gap-4 text-sm">
+                                                  <dt className="shrink-0 text-slate-500">{headerOf(col)}</dt>
+                                                  <dd className="flex min-w-0 flex-col items-end break-words text-right font-medium text-slate-800">{cell(col, row, index)}</dd>
+                                              </div>
+                                          ))}
+                                      </dl>
+                                      {rowActions && <div className="mt-3 flex justify-end border-t border-slate-100 pt-2">{cell(rowActions, row, index)}</div>}
+                                      {sub && <div className="mt-3 rounded-2xl bg-slate-50 p-3">{sub}</div>}
+                                  </li>
+                              );
+                          })}
+                </ul>
+            ) : (
+                <div style={maxHeight ? { maxHeight } : undefined} className={`relative w-full overflow-x-auto ${maxHeight ? 'overflow-y-auto' : ''}`}>
+                    <table className="w-full border-collapse text-sm">
+                        <thead className="sticky top-0 z-10">
+                            <tr className="border-y border-slate-200/70 !bg-brand-50">
+                                {columns.map((col, i) => {
+                                    const state = sortState(col);
+                                    const canSort = col.sortable && !!onSortChange;
+                                    return (
+                                        <th
+                                            key={col.key || i}
+                                            scope="col"
+                                            style={col.width ? { width: col.width } : undefined}
+                                            aria-sort={state === 'asc' ? 'ascending' : state === 'desc' ? 'descending' : undefined}
+                                            className={`whitespace-nowrap !bg-brand-50 !px-4 !py-3 text-[13px] !font-bold text-slate-600 first:!pl-6 last:!pr-6 ${ALIGN[col.align || 'left']} ${hide(col.hideBelow)} ${col.sticky ? 'sticky left-0 z-20' : ''} ${col.headerClassName || ''}`}
+                                        >
+                                            {canSort ? (
+                                                <button type="button" onClick={() => onSortChange!(col.key, state === 'asc' ? 'desc' : 'asc')} className={`inline-flex items-center gap-1.5 rounded hover:text-brand ${MASTER_FOCUS} ${state !== 'none' ? 'text-brand' : ''}`}>
+                                                    {headerOf(col)}
+                                                    <SortIcon state={state} />
+                                                </button>
+                                            ) : (
+                                                headerOf(col)
+                                            )}
+                                        </th>
+                                    );
+                                })}
+                            </tr>
+                        </thead>
+                        <tbody className={`divide-y divide-slate-100 ${loading && !firstLoad ? 'pointer-events-none opacity-50 transition-opacity' : ''}`}>
+                            {firstLoad
+                                ? Array.from({ length: Math.min(pageSize, 6) }).map((_, r) => (
+                                      <tr key={r}>
+                                          {columns.map((col, c) => (
+                                              <td key={c} className={`!px-4 !py-5 first:!pl-6 last:!pr-6 ${hide(col.hideBelow)}`}>
+                                                  <div className="h-4 animate-pulse rounded bg-slate-100 motion-reduce:animate-none" style={{ width: `${50 + ((r + c) % 4) * 12}%` }} />
+                                              </td>
+                                          ))}
+                                      </tr>
+                                  ))
+                                : rows.map((row, i) => {
+                                      const index = (current - 1) * pageSize + i;
+                                      const sub = renderSubRow?.(row, index);
+                                      return (
+                                          <React.Fragment key={keyOf(row, i)}>
+                                              <tr onClick={() => onRowClick?.(row)} className={`transition-colors hover:!bg-brand-50/60 ${striped ? 'even:bg-slate-50/40' : ''} ${onRowClick ? 'cursor-pointer' : ''} ${rowClassName?.(row, i) || ''}`}>
+                                                  {columns.map((col, c) => (
+                                                      <td
+                                                          key={c}
+                                                          className={`!px-4 align-middle text-slate-700 first:!pl-6 last:!pr-6 ${compact ? '!py-2.5' : '!py-3.5'} ${ALIGN[col.align || 'left']} ${hide(col.hideBelow)} ${col.sticky ? 'sticky left-0 z-[1] bg-white' : ''} ${col.className || ''}`}
+                                                      >
+                                                          {cell(col, row, index)}
+                                                      </td>
+                                                  ))}
+                                              </tr>
+                                              {sub && (
+                                                  <tr className="bg-slate-50/70">
+                                                      <td colSpan={columns.length} className="!p-4 sm:!p-6">
+                                                          {sub}
+                                                      </td>
+                                                  </tr>
+                                              )}
+                                          </React.Fragment>
+                                      );
+                                  })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+
+            {onPageChange && !error && total > 0 && (
+                <Pagination page={page} pageSize={pageSize} totalCount={total} pageSizeOptions={pageSizeOptions} onPageChange={onPageChange} onPageSizeChange={onPageSizeChange} entityLabel={entityLabel} loading={loading} />
+            )}
+        </section>
     );
 }
 

@@ -71,6 +71,32 @@ from app.models import (
 from .models import *
 
 
+def open_attendance(employee, today=None):
+    """The running shift's record or, just after a shift that ended after midnight, yesterday's while it is still open."""
+    from employee.presence_engine import working_date
+    rows = Attendance.objects.filter(employee=employee, check_in__isnull=False).order_by('-check_in')
+    running = rows.filter(date=working_date(employee)).first()
+    if running:
+        return running
+    today = today or timezone.localdate()
+    record = rows.filter(date=today).first()
+    shift = employee.shift_assigned
+    if record or not shift or shift.checkin < shift.checkout:
+        return record
+    started = rows.filter(date=today - timedelta(days=1), check_out__isnull=True).first()
+    return started if started and timezone.now() - started.check_in < timedelta(hours=18) else None
+
+
+def close_stale_breaks(employee, attendance):
+    """End breaks left running on an earlier day, so they neither block a new break nor count for days."""
+    for b in BreakLog.objects.filter(employee=employee, end__isnull=True, start__isnull=False).exclude(attendance=attendance).select_related('attendance', 'break_config'):
+        planned = b.start + timedelta(minutes=b.break_config.duration_minutes or 0 if b.break_config else 0)
+        out = b.attendance.check_out if b.attendance else None
+        b.end = max(b.start, min(planned, out) if out else planned)
+        b.duration_minutes = int((b.end - b.start).total_seconds() // 60)
+        b.save()
+
+
 def _employee_access_denied(user):
     """True if user may not use employee endpoints. In DEBUG, an admin who has an
     Employee profile is allowed (dev convenience); production stays employee-only."""
@@ -127,15 +153,15 @@ class ReportingManagerAPIView(APIView):
 
         if manager_id:
             # Fetch reportees for given manager
-            employees = Employee.objects.filter(reporting_manager_id=manager_id)
+            employees = Employee.objects.filter(reporting_manager_id=manager_id, company=request.user.company) if str(manager_id).isdigit() else Employee.objects.none()
         else:
             # Fetch distinct reporting managers
             manager_ids = (
-                Employee.objects.exclude(reporting_manager__isnull=True)
+                Employee.objects.filter(company=request.user.company).exclude(reporting_manager__isnull=True)
                 .values_list('reporting_manager_id', flat=True)
                 .distinct()
             )
-            employees = Employee.objects.filter(id__in=manager_ids)
+            employees = Employee.objects.filter(id__in=list(manager_ids), company=request.user.company)
 
         serializer = ReportingManagerSerializer(employees, many=True)
         return Response(serializer.data)
@@ -205,6 +231,11 @@ class TimeLogListCreateAPIView(APIView):
         data = ser.validated_data
 
         entry_date = data.get("date") or timezone.localdate()
+        if entry_date > timezone.localdate():
+            return Response({"detail": "Time can't be logged for a future date."}, status=400)
+        logged = sum(TimeEntry.objects.filter(employee_id=employee.id, date=entry_date).values_list('minutes', flat=True))
+        if logged + data["minutes"] > 24 * 60:
+            return Response({"detail": f"A day has only 24 hours. {logged // 60}h {logged % 60}m is already logged for this date."}, status=400)
         project_id = data["project_id"]
         try:
             project = Project.objects.get(id=project_id, company_id=employee.company_id, is_active=True)
@@ -228,6 +259,8 @@ class EmployeeGeofenceConfigAPIView(APIView):
 
     def get(self, request):
         from app.models import OfficeLocation
+        from app.models import WFHRequest
+        WFHRequest.apply_due()  # a period may have started or ended since the last background run
         user = request.user
         if not user.company:
             return Response({"detail": "No company linked."}, status=404)
@@ -275,6 +308,8 @@ class CheckInAPIView(APIView):
             return Response({"detail": "Attendance is controlled by Microsoft Teams status and cannot be changed from HRMS."}, status=403)
 
         # GPS Security Check (Backend validation)
+        from app.models import WFHRequest
+        WFHRequest.apply_due()
         lat = request.data.get('lat')
         lon = request.data.get('lon')
         from app.utils import validate_geofence
@@ -282,9 +317,16 @@ class CheckInAPIView(APIView):
         if not is_allowed:
             return Response({"detail": error_msg}, status=403)
 
+        from employee.presence_engine import check_in_window, new_rule
         tz = pytz.timezone('Asia/Kolkata')
-        today = timezone.localdate()
         now_dt = timezone.localtime(timezone.now(), tz)
+        today = now_dt.date()
+        window = None
+        if new_rule(today):
+            window, error = check_in_window(employee, now_dt)
+            if error:
+                return Response({"detail": error}, status=400)
+            today = window.d if window else today
 
         # Prefer the record that already has check_in so we don't create a duplicate
         existing = (
@@ -299,14 +341,13 @@ class CheckInAPIView(APIView):
                 "detail": f"Already checked in at {existing.check_in.astimezone(tz).strftime('%H:%M:%S')}"
             }, status=400)
 
-        shifts_qs = ShiftPolicy.objects.all()
-        if not shifts_qs.exists():
+        shifts = [employee.shift_assigned.at(today)] if employee.shift_assigned else list(ShiftPolicy.objects.filter(company=employee.company))
+        if not shifts:
             return Response(
                 {"detail": "No shift policy configured. Please contact HR/admin."},
                 status=status.HTTP_409_CONFLICT,
             )
 
-        shifts = list(shifts_qs)
         selected_shift = None
         early_checkin_buffer = timedelta(hours=2)
         min_work_time = timedelta(hours=2)
@@ -322,6 +363,8 @@ class CheckInAPIView(APIView):
                     selected_shift = shift
                     break
 
+        if window:
+            selected_shift = window.shift.at(today)
         if not selected_shift:
             selected_shift = min(
                 shifts,
@@ -336,7 +379,7 @@ class CheckInAPIView(APIView):
 
         grace = selected_shift.grace()
         shift_start_dt = tz.localize(datetime.combine(today, selected_shift.checkin))
-        if selected_shift.checkin > selected_shift.checkout and now_dt.time() < selected_shift.checkout:
+        if not window and selected_shift.checkin > selected_shift.checkout and now_dt.time() < selected_shift.checkout:
             shift_start_dt -= timedelta(days=1)
         shift_start_with_grace = shift_start_dt + grace
 
@@ -419,12 +462,7 @@ class CheckOutAPIView(APIView):
         now_dt = timezone.localtime(timezone.now(), pytz.timezone('Asia/Kolkata'))
 
         # Use filter+first to safely handle duplicate rows in the table
-        attendance = (
-            Attendance.objects
-            .filter(employee=employee, date=today, check_in__isnull=False)
-            .order_by('-check_in')
-            .first()
-        )
+        attendance = open_attendance(employee, today)
         if not attendance:
             return Response({"detail": "No check-in record found for today."}, status=404)
 
@@ -434,7 +472,7 @@ class CheckOutAPIView(APIView):
         # Auto-end any active break before checkout so break duration is always captured.
         active_break = BreakLog.objects.filter(
             employee=employee,
-            start__date=today,
+            attendance=attendance,
             end__isnull=True,
         ).last()
         if active_break:
@@ -443,6 +481,7 @@ class CheckOutAPIView(APIView):
                 active_break.duration_minutes = max(0, int((active_break.end - active_break.start).total_seconds() // 60))
             active_break.save()
 
+        close_stale_breaks(employee, attendance)
         attendance.check_out = now_dt
         attendance.calculate_work_duration()
         attendance.save()
@@ -613,7 +652,14 @@ class DashboardAPIView(APIView):
             employee = Employee.objects.get(email=user.email)
             tz = pytz.timezone('Asia/Kolkata')
             now = timezone.localtime(timezone.now(), tz)
-            today = now.date()
+            from employee import presence_engine as _pe
+            today = _pe.working_date(employee, now)  # after midnight this is still the running shift's date
+            if not _pe.teams_managed(employee):
+                # the shift is over but its check-out is still missing: keep showing it until they check out
+                started = open_attendance(employee)
+                if started and not started.check_out and _pe.new_rule(started.date):
+                    today = started.date
+            on_shift = {'attendance__employee': employee, 'attendance__date': today} if _pe.new_rule(today) else {'start__date': today}
 
             # Today's attendance
             attendance = Attendance.objects.filter(employee=employee, date=today).first()
@@ -621,17 +667,17 @@ class DashboardAPIView(APIView):
             punch_out = attendance.check_out if attendance else None
 
             # Active break
-            active_break = BreakLog.objects.filter(employee=employee, start__date=today, end__isnull=True).first()
+            active_break = BreakLog.objects.filter(employee=employee, end__isnull=True, **on_shift).first()
 
             # Recent finished breaks
             recent_breaks = BreakLog.objects.filter(
                 employee=employee,
-                start__date=today,
-                end__isnull=False
+                end__isnull=False,
+                **on_shift
             ).order_by('-start')[:5]
 
             # Total completed break minutes for today
-            breaks = BreakLog.objects.filter(employee=employee, start__date=today, end__isnull=False)
+            breaks = BreakLog.objects.filter(employee=employee, end__isnull=False, **on_shift)
             break_minutes = sum(int((b.end - b.start).total_seconds() // 60) for b in breaks)
             short_break_minutes = sum(
                 int((b.end - b.start).total_seconds() // 60)
@@ -676,7 +722,10 @@ class DashboardAPIView(APIView):
                     shift_end_dt += timedelta(days=1)
                 shift_end_aware = tz.localize(shift_end_dt)
 
-                if punch_out > shift_end_aware:
+                if _pe.new_rule(today):
+                    ot = int((attendance.overtime_duration or timedelta()).total_seconds() // 60)
+                    overtime = {'hours': ot // 60, 'minutes': ot % 60, 'total': round(ot / 60, 2)} if ot else None
+                elif punch_out > shift_end_aware:
                     overtime_delta = punch_out - shift_end_aware
                     overtime_minutes = overtime_delta.total_seconds() // 60
                     overtime = {
@@ -711,7 +760,9 @@ class DashboardAPIView(APIView):
             for att in weekly_attendances:
                 # Only include completed attendances (checked out) in weekly total
                 # Today's ongoing work will be handled separately by frontend
-                if att.check_out:
+                if _pe.counted_seconds(att) is not None:
+                    total_weekly_minutes += _pe.counted_seconds(att) // 60
+                elif att.check_out:
                     worked_delta = att.check_out - att.check_in
                     worked_minutes = worked_delta.total_seconds() // 60
                     
@@ -738,8 +789,12 @@ class DashboardAPIView(APIView):
             # ✅ Today's work duration (effective time - excludes breaks)
             # ------------------------
             today_work_duration = None
+            count_now = now
+            if punch_in and _pe.new_rule(today):
+                count_now = max(punch_in, min(now, _pe.day_window(employee, today, now)[1]))
+            count_out = min(punch_out, count_now) if punch_out else None
             if punch_in:
-                end_time = punch_out or now
+                end_time = count_out or count_now
                 worked_minutes_today = int((end_time - punch_in).total_seconds() // 60)
                 # Subtract today's break time
                 effective_minutes_today = max(0, worked_minutes_today - total_break_minutes_live)
@@ -757,7 +812,6 @@ class DashboardAPIView(APIView):
             missing_checkout_yesterday = _mc_att is not None
 
             # Teams-managed company: punch, hours, overtime and lateness come from Teams presence
-            from employee import presence_engine as _pe
             _status_override = None
             _teams_worked_secs = None
             _teams_live = None
@@ -766,7 +820,7 @@ class DashboardAPIView(APIView):
                 _t = _pe.day_summary(employee, today, _now)
                 punch_in = _t['first']
                 punch_out = None if _t['live'] or not _t['last'] else _t['last']
-                _status_override = 'online' if _t['live'] else 'offline'
+                _status_override = None  # employee.status already mirrors live Teams presence (online/busy/dnd/away/offline)
                 _w = int(_t['worked'].total_seconds() // 60)
                 _teams_worked_secs = int(_t['worked'].total_seconds())
                 _teams_live = bool(_t['live'])
@@ -786,7 +840,10 @@ class DashboardAPIView(APIView):
                 weekly_hours = round(_wk / 60, 2)
                 total_work_duration_week = f"{int(_wk // 60)}h {int(_wk % 60)}m"
                 _sh = getattr(employee, 'shift_assigned', None)
-                if _sh:
+                if _pe.day_type(employee, today)['type'] in _pe.NON_WORKING_KINDS:
+                    overtime = {'hours': _w // 60, 'minutes': _w % 60, 'total': round(_w / 60, 2)} if _w else None
+                    is_late = False
+                elif _sh:
                     _std = int(_sh.full_day_hours() * 60)
                     _ot = max(0, _w - _std)
                     overtime = {'hours': _ot // 60, 'minutes': _ot % 60, 'total': round(_ot / 60, 2)} if _ot else None
@@ -804,8 +861,8 @@ class DashboardAPIView(APIView):
                 _worked_secs = _teams_worked_secs
                 _running = bool(_teams_live)
             else:
-                _worked_secs = calculate_effective_time(punch_in, total_break_minutes_live, punch_out, now)['seconds'] if punch_in else 0
-                _running = bool(punch_in and not punch_out and not active_break)
+                _worked_secs = calculate_effective_time(punch_in, total_break_minutes_live, count_out, count_now)['seconds'] if punch_in else 0
+                _running = bool(punch_in and not punch_out and not active_break and count_now >= now)
             _day_info = _pe.day_type(employee, today)
             if _day_info['type'] in ('holiday', 'weekly_off', 'leave') and not punch_in:
                 _day_state = 'off_day'
@@ -826,8 +883,25 @@ class DashboardAPIView(APIView):
                 'checked_out': bool(punch_out),
             }
 
+            # When time counts today, for the info button
+            _win = _pe.windows(employee, today, today, now)[today]
+            _at = lambda moment: {'time': timezone.localtime(moment, tz).strftime('%H:%M'),
+                                  'next_day': _pe.is_next_day(moment, today),
+                                  'day_before': timezone.localtime(moment, tz).date() < today} if moment else None
+            _my_shift = _win.shift or shift
+            _start, _end = _pe._window(_my_shift, today) if _my_shift else (None, None)
+            working_time = {
+                'shift': _my_shift.shift_type if _my_shift else None,
+                'start': _at(_start), 'end': _at(_end),
+                'counted_from': _at(_win.ws) if _win.matched else None,
+                'counted_until': _at(_win.we) if _win.matched else None,
+                'teams': _teams_worked_secs is not None,
+                'grace_minutes': int((_my_shift.at(today).grace_period or timedelta(minutes=15)).total_seconds() // 60) if _my_shift else None,
+            }
+
             # Dashboard response
             dashboard_data = {
+                'working_time': working_time,
                 'day_progress': day_progress,
                 'day_info': _day_info,
                 'employee_name': f"{employee.first_name} {employee.last_name}",
@@ -838,7 +912,10 @@ class DashboardAPIView(APIView):
                 'checkout_time': timezone.localtime(punch_out, tz).strftime('%H:%M:%S') if punch_out else None,
                 'is_late': is_late,
                 'total_worked': calculate_worked_time(punch_in, punch_out, now)[0],
-                'effective_time': calculate_effective_time(punch_in, total_break_minutes_live, punch_out, now)['formatted'],
+                'effective_time': calculate_effective_time(punch_in, total_break_minutes_live, count_out or punch_out, count_now)['formatted'],
+                'date': str(today),
+                'checkin_next_day': _pe.is_next_day(punch_in, today),
+                'checkout_next_day': _pe.is_next_day(punch_out, today),
                 'total_break_minutes': break_minutes,
                 'total_break_minutes_live': total_break_minutes_live,
                 'short_break_minutes': short_break_minutes,
@@ -911,8 +988,15 @@ class AttendanceHistoryAPIView(APIView):
 
     def get(self, request):
         today = timezone.localdate()
-        selected_month = int(request.GET.get('month', today.month))
-        selected_year = int(request.GET.get('year', today.year))
+        from employee import presence_engine as _pe
+        try:
+            selected_month = int(request.GET.get('month', today.month))
+            selected_year = int(request.GET.get('year', today.year))
+            date(selected_year, selected_month, 1)
+            if not 2000 <= selected_year <= 2100:
+                raise ValueError
+        except ValueError:
+            return Response({"detail": "Choose a valid month and year."}, status=400)
 
         tz = pytz.timezone('Asia/Kolkata')
 
@@ -920,6 +1004,7 @@ class AttendanceHistoryAPIView(APIView):
             employee = Employee.objects.get(email=request.user.email)
         except Employee.DoesNotExist:
             return Response({"detail": "Employee not found."}, status=404)
+        today = _pe.working_date(employee)  # a shift that is still running is not a missed check-out
 
         working_days_config = None
         if employee.department:
@@ -1045,19 +1130,20 @@ class AttendanceHistoryAPIView(APIView):
                     overtime_duration=None,
                     _teams_seconds=_tday['worked'].total_seconds(),
                     _edited=bool(_tday.get('edited')),
+                    _shift=_tday.get('shift'),
                     remarks=getattr(_real, 'remarks', None),
                 )
 
             # Get shift from employee
             shift = getattr(employee, 'shift_assigned', None)
-            shift = shift.at(day) if shift else None
+            shift = getattr(att, '_shift', None) or (shift.at(day) if shift else None)
 
             # Always compute completed break time when attendance exists, even on leave days.
             if att and att.check_in:
                 day_breaks = BreakLog.objects.filter(
                     employee=employee,
-                    start__date=day,
-                    end__isnull=False
+                    end__isnull=False,
+                    **({'attendance__date': day} if _pe.new_rule(day) else {'start__date': day})
                 )
                 total_break = sum(
                     (b.end - b.start).total_seconds()
@@ -1070,6 +1156,8 @@ class AttendanceHistoryAPIView(APIView):
             elif day in approved_leave_days:
                 status = 'leave'
                 stats['leave'] += 1
+            elif day in holiday_names and att and att.check_in and not getattr(att, '_edited', False):
+                status = 'holiday'  # worked on a company holiday: overtime, not a present day
             elif att and att.check_in:
                 check_in = att.check_in
                 check_out = att.check_out
@@ -1086,6 +1174,8 @@ class AttendanceHistoryAPIView(APIView):
                     work_duration -= total_break / 3600
                     if _tsec is not None:
                         work_duration = _tsec / 3600
+                    elif _pe.counted_seconds(att) is not None:
+                        work_duration = _pe.counted_seconds(att) / 3600
                     total_hours = round(work_duration, 2)
 
                     if shift:
@@ -1158,12 +1248,17 @@ class AttendanceHistoryAPIView(APIView):
                     status = 'holiday'  # company holiday: not absent, not a working day
                 elif not is_weekend and day not in approved_leave_days:
                     # Only mark as absent if it's a past working day or today
-                    if day <= today:
+                    if day < today and not (employee.date_of_joining and day < employee.date_of_joining):
                         status = 'absent'
                         stats['absent'] += 1
                     else:
                         # Future date - no status yet
                         status = 'no_data'
+
+            if status in ('weekend', 'leave', 'holiday') and _tday and not _tday.get('edited'):
+                total_hours = round(_tday['worked'].total_seconds() / 3600, 2)
+                overtime_hours = total_hours or None  # every hour on an off day is overtime
+                row_source = 'teams'
 
             if is_late and status in ['present', 'half_day', 'checked_in']:
                 stats['late'] += 1
@@ -1173,6 +1268,8 @@ class AttendanceHistoryAPIView(APIView):
                 'day_name': day.strftime('%A'),
                 'check_in': att.check_in.astimezone(tz).strftime('%H:%M:%S') if att and att.check_in else '-',
                 'check_out': att.check_out.astimezone(tz).strftime('%H:%M:%S') if att and att.check_out else '-',
+                'check_in_next_day': _pe.is_next_day(getattr(att, 'check_in', None), day),
+                'check_out_next_day': _pe.is_next_day(getattr(att, 'check_out', None), day),
                 'shift': str(shift) if shift else '-',
                 'required_full_hours': shift.full_day_hours() if shift else 8.0,
                 'required_half_hours': shift.half_day_hours() if shift else 4.0,
@@ -1188,7 +1285,7 @@ class AttendanceHistoryAPIView(APIView):
                 'source': ('admin' if getattr(att, '_edited', False) else row_source),
             })
 
-            if not is_weekend and status != 'holiday':
+            if not is_weekend and status != 'holiday' and not (employee.date_of_joining and day < employee.date_of_joining):
                 stats['working_days'] += 1
 
             day += timedelta(days=1)
@@ -1216,8 +1313,8 @@ class AttendanceHistoryAPIView(APIView):
 
         # Pagination
         try:
-            page = int(request.GET.get('page', 1))
-            page_size = int(request.GET.get('page_size', 10))
+            page = max(1, int(request.GET.get('page', 1)))
+            page_size = max(1, min(100, int(request.GET.get('page_size', 10))))
         except ValueError:
             page = 1
             page_size = 10
@@ -1245,10 +1342,14 @@ class EmployeeCalendarAPIView(APIView):
 
     def get(self, request):
         today = date.today()
-        year = int(request.GET.get('year', today.year))
-        month = int(request.GET.get('month', today.month))
-        day = int(request.GET.get('day', today.day))
-        current_date = date(year, month, day)
+        try:
+            year = int(request.GET.get('year', today.year))
+            month = int(request.GET.get('month', today.month))
+            day = min(int(request.GET.get('day', today.day)), calendar.monthrange(year, month)[1])
+            current_date = date(year, month, day)
+        except ValueError:
+            return Response({'detail': 'Choose a valid date.'}, status=400)
+        company = request.user.company or getattr(request.user.employee_profile, 'company', None)
 
         cal = calendar.Calendar(firstweekday=6)
         month_days = cal.monthdayscalendar(year, month)
@@ -1263,7 +1364,7 @@ class EmployeeCalendarAPIView(APIView):
 
                 day_date = date(year, month, day_num)
 
-                admin_events = CalendarEvent.objects.filter(date=day_date)
+                admin_events = CalendarEvent.objects.filter(date=day_date, company=company) if company else []
                 personal_events = PersonalCalendar.objects.filter(date=day_date, created_by=request.user)
 
                 week.append({
@@ -1321,6 +1422,27 @@ class EmployeeCalendarAPIView(APIView):
                 return Response({'error': 'Event not found or unauthorized'}, status=status.HTTP_404_NOT_FOUND)
 
     
+def assign_people(task, manager, owner_id, employee_ids):
+    """Replace who works on a task. People who stay keep the progress they already reported."""
+    from django.db import transaction
+    ids = {str(e) for e in employee_ids or []}
+    if not ids or str(owner_id) not in ids:
+        raise ValidationError({"detail": "Choose at least one person, and an owner from among them."})
+    team = {str(e.id): e for e in Employee.objects.filter(reporting_manager=manager)}
+    if ids - set(team):
+        raise ValidationError({"detail": "You can only assign work to people who report to you."})
+    with transaction.atomic():
+        TaskAssignment.objects.filter(task=task).exclude(employee_id__in=[team[i].id for i in ids]).delete()
+        return [TaskAssignment.objects.update_or_create(task=task, employee=team[i], defaults={'role': 'owner' if i == str(owner_id) else 'contributor'})[0] for i in ids]
+
+
+def refresh_task_status(task):
+    task.status = task.compute_status_from_subtasks()
+    task.save(update_fields=['status'])
+    if task.parent_task_id:
+        refresh_task_status(task.parent_task)
+
+
 class TaskListCreateAPIView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = TaskSerializer
@@ -1335,12 +1457,12 @@ class TaskListCreateAPIView(generics.ListCreateAPIView):
 
         # Ensure the logged-in user is linked to an employee profile
         try:
-            manager = user.employee_profile
+            manager = getattr(user, 'employee_profile', None)
         except Employee.DoesNotExist:
             return Task.objects.none()
 
         # Allow listing only if they have reporting employees (manager role check)
-        if not Employee.objects.filter(reporting_manager=manager).exists():
+        if not manager or not Employee.objects.filter(reporting_manager=manager).exists():
             return Task.objects.none()
 
         return Task.objects.filter(created_by=manager, parent_task__isnull=True)
@@ -1350,9 +1472,9 @@ class TaskListCreateAPIView(generics.ListCreateAPIView):
         if not user.is_authenticated:
             raise PermissionDenied("You must be logged in.")
 
-        manager = user.employee_profile
+        manager = getattr(user, 'employee_profile', None)
 
-        if not Employee.objects.filter(reporting_manager=manager).exists():
+        if not manager or not Employee.objects.filter(reporting_manager=manager).exists():
             raise PermissionDenied("Only reporting managers can create tasks.")
 
         serializer.save(created_by=manager, request_user=user)
@@ -1367,9 +1489,9 @@ class TaskDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
         if not user.is_authenticated:
             return Task.objects.none()
 
-        manager = user.employee_profile
+        manager = getattr(user, 'employee_profile', None)
         # Return all tasks (including subtasks) created by this manager
-        return Task.objects.filter(created_by=manager)
+        return Task.objects.filter(created_by=manager) if manager else Task.objects.none()
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
@@ -1388,7 +1510,7 @@ class TaskDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
                     try:
                         subtask = Task.objects.get(id=subtask_id, parent_task=instance)
                         new_status = subtask_data.get('status', subtask.status)
-                        if new_status != subtask.status:
+                        if new_status != subtask.status and new_status in dict(Task.STATUS):
                             subtask.status = new_status
                             subtask.save()
                     except Task.DoesNotExist:
@@ -1410,8 +1532,12 @@ class UpdateStatusByManagerAPIView(APIView):
             return Response({"detail": "Parent task not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # Permission: Only creator (manager) can update
-        if parent_task.created_by != user_employee:
+        if not user_employee or parent_task.created_by != user_employee:
             return Response({"detail": "Permission denied on parent task."}, status=status.HTTP_403_FORBIDDEN)
+
+        wanted = [request.data.get('status'), *[s.get('status') for s in request.data.get('subtasks', [])]]
+        if any(w and w not in dict(Task.STATUS) for w in wanted):
+            return Response({"detail": "Choose a valid status."}, status=400)
 
         # Update parent task status if provided
         parent_status = request.data.get('status')
@@ -1450,7 +1576,7 @@ class TaskAssignAPIView(generics.GenericAPIView):
         user = request.user
 
         try:
-            manager = user.employee_profile
+            manager = getattr(user, 'employee_profile', None)
         except Employee.DoesNotExist:
             return Response(
                 {"detail": "You are not linked to an employee profile."},
@@ -1463,19 +1589,7 @@ class TaskAssignAPIView(generics.GenericAPIView):
         owner_id = request.data.get('owner')
         employee_ids = request.data.get('employees', [])
 
-        if str(owner_id) not in [str(eid) for eid in employee_ids]:
-            return Response({"detail": "Owner must be in employees."}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Remove old assignments
-        TaskAssignment.objects.filter(task=task).delete()
-
-        # Create new assignments
-        assignments = []
-        for emp_id in employee_ids:
-            emp = get_object_or_404(Employee, id=emp_id, reporting_manager=manager)
-            role = 'owner' if str(emp_id) == str(owner_id) else 'contributor'
-            assignment = TaskAssignment.objects.create(task=task, employee=emp, role=role)
-            assignments.append(assignment)
+        assignments = assign_people(task, manager, owner_id, employee_ids)
 
         # Serialize with request context to get full avatar URL
         serializer = self.get_serializer(assignments, many=True, context={'request': request})
@@ -1490,59 +1604,13 @@ class SubTaskAssignAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        user = request.user
-
-        # Ensure the logged-in user is linked to an Employee profile
-        manager = getattr(user, 'employee_profile', None)
+        manager = getattr(request.user, 'employee_profile', None)
         if not manager:
             return Response({"detail": "You are not linked to an employee profile."}, status=status.HTTP_403_FORBIDDEN)
-
-        # Ensure this subtask is created by the logged-in manager
-        subtask = get_object_or_404(Task, id=pk, created_by=manager)
-
-        owner_id = request.data.get('owner')
-        contributor_ids = request.data.get('contributors', [])
-
-        if not owner_id or not contributor_ids:
-            return Response({"detail": "Owner and contributors are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if str(owner_id) not in [str(cid) for cid in contributor_ids]:
-            return Response({"detail": "Owner must be a contributor."}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Delete existing assignments for this subtask
-        TaskAssignment.objects.filter(task=subtask).delete()
-
-        # Create assignments
-        for emp_id in contributor_ids:
-            emp = get_object_or_404(Employee, id=emp_id, reporting_manager=manager)
-            role = 'owner' if str(emp_id) == str(owner_id) else 'contributor'
-            TaskAssignment.objects.create(task=subtask, employee=emp, role=role)
-
+        assign_people(get_object_or_404(Task, id=pk, created_by=manager), manager, request.data.get('owner'), request.data.get('contributors', []))
         return Response({"detail": "Subtask assignments updated successfully."})
-    
-    def patch(self, request, pk):
-            user = request.user
-            manager = getattr(user, 'employee_profile', None)
-            if not manager:
-                return Response({"detail": "You are not linked to an employee profile."}, status=status.HTTP_403_FORBIDDEN)
 
-            subtask = get_object_or_404(Task, id=pk, created_by=manager)
-            owner_id = request.data.get('owner')
-            contributor_ids = request.data.get('contributors', [])
-
-            if not owner_id or not contributor_ids:
-                return Response({"detail": "Owner and contributors are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-            if str(owner_id) not in [str(cid) for cid in contributor_ids]:
-                return Response({"detail": "Owner must be a contributor."}, status=status.HTTP_400_BAD_REQUEST)
-
-            TaskAssignment.objects.filter(task=subtask).delete()
-            for emp_id in contributor_ids:
-                emp = get_object_or_404(Employee, id=emp_id, reporting_manager=manager)
-                role = 'owner' if str(emp_id) == str(owner_id) else 'contributor'
-                TaskAssignment.objects.create(task=subtask, employee=emp, role=role)
-
-            return Response({"detail": "Subtask assignments updated successfully."})
+    patch = post
 
 
 class MyTasksAPIView(generics.ListAPIView):
@@ -1556,6 +1624,8 @@ class MyTasksAPIView(generics.ListAPIView):
     def get_queryset(self):
         user = self.request.user
         emp = user.employee_profile
+        if not emp:
+            return Task.objects.none()
 
         # Filter subtasks assigned to this employee
         employee_subtasks = (
@@ -1637,11 +1707,8 @@ class UpdateAssignmentStatusAPIView(generics.UpdateAPIView):
         # --- Permission checks ---
         is_assigned_person = instance.employee == user_employee
         is_manager = task.created_by == user_employee
-        is_owner_or_contributor = TaskAssignment.objects.filter(
-            task=task, employee=user_employee
-        ).exists()
 
-        if not (is_assigned_person or is_manager or is_owner_or_contributor):
+        if not user_employee or not (is_assigned_person or is_manager):
             return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
 
         # --- Update status ---
@@ -1649,16 +1716,7 @@ class UpdateAssignmentStatusAPIView(generics.UpdateAPIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
-        # --- Recalculate task status ---
-        new_task_status = task.compute_status_from_assignments()
-        task.status = new_task_status
-        task.save(update_fields=['status'])
-
-        # If this assignment is for a subtask, refresh parent rollup.
-        if task.parent_task_id:
-            parent_task = task.parent_task
-            parent_task.status = parent_task.compute_status_from_subtasks()
-            parent_task.save(update_fields=['status'])
+        refresh_task_status(task)
 
         return Response({"detail": "Assignment status updated."})
 
@@ -1699,18 +1757,15 @@ class EmpLeaveListCreateAPIView(generics.ListCreateAPIView):
         if exists:
             raise ValidationError("An active leave application (Pending or Approved) already exists for the given dates.")
 
-        # Calculate requested leave days (half day on a single date counts as 0.5)
-        span_days = (end_date - start_date).days + 1
-        if leave_duration == "half_day":
-            days_requested = 0.5
-        else:
-            days_requested = float(span_days)
+        if not leave_type or leave_type.company_id != emp.company_id:
+            raise ValidationError({"leave_type": "Choose a leave type."})
 
         if leave_type and not leave_type.applies_to(emp):
             raise ValidationError(f"{leave_type.leave_name} is not applicable to your department.")
 
         # Validate each entitlement period (month or year) the request touches
-        from app.utils import leave_balance, leave_period_bounds
+        from app.utils import leave_balance, leave_period_bounds, leave_units_in
+        waiting = list(EmpLeave.objects.filter(employee=emp, leave_type=leave_type, status='Pending'))
         cursor = start_date
         while cursor <= end_date and leave_type:
             p_start, p_end = leave_period_bounds(leave_type, cursor)
@@ -1719,11 +1774,13 @@ class EmpLeaveListCreateAPIView(generics.ListCreateAPIView):
             else:
                 requested = float((min(end_date, p_end) - max(start_date, p_start)).days + 1)
             bal = leave_balance(emp, leave_type, cursor)
-            if requested > bal['remaining']:
+            pending = sum(leave_units_in(lv, p_start, p_end) for lv in waiting)
+            if requested > bal['remaining'] - pending:
                 label = cursor.strftime('%B %Y') if bal['accrual'] == 'monthly' else str(cursor.year)
                 raise ValidationError(
                     f"Insufficient leave balance for {label}. You have {bal['remaining']:g} days remaining "
-                    f"for {leave_type.leave_name}, but requested {requested:g} days."
+                    f"for {leave_type.leave_name}" + (f", {pending:g} of them already waiting for approval" if pending else "")
+                    + f", but requested {requested:g} days."
                 )
             cursor = p_end + timedelta(days=1)
 
@@ -1789,11 +1846,11 @@ class ApproveEmpLeaveAPIView(APIView):
     def post(self, request, leave_id):
         manager = request.user.employee_profile
         leave = get_object_or_404(EmpLeave, id=leave_id, reporting_manager=manager)
-        if leave.status != 'Approved':
+        if leave.status == 'Pending':
             leave.status = 'Approved'
             leave.save()
             return Response({'detail': 'Leave approved.'})
-        return Response({'detail': 'Already approved.'})
+        return Response({'detail': f'This leave is already {leave.status.lower()}.'}, status=400)
 
 
 class RejectEmpLeaveAPIView(APIView):
@@ -1802,13 +1859,13 @@ class RejectEmpLeaveAPIView(APIView):
     def post(self, request, leave_id):
         manager = request.user.employee_profile
         leave = get_object_or_404(EmpLeave, id=leave_id, reporting_manager=manager)
-        if leave.status != 'Rejected':
+        if leave.status == 'Pending':
             rejection_reason = request.data.get('rejection_reason', '')
             leave.status = 'Rejected'
             leave.rejection_reason = rejection_reason
             leave.save()
             return Response({'detail': 'Leave rejected.'})
-        return Response({'detail': 'Already rejected.'})
+        return Response({'detail': f'This leave is already {leave.status.lower()}.'}, status=400)
 
 class CancelEmpLeaveAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -1822,6 +1879,9 @@ class CancelEmpLeaveAPIView(APIView):
                 {"detail": "Only pending or approved leaves can be cancelled."},
                 status=400
             )
+
+        if leave.status == "Approved" and leave.from_date < timezone.localdate():
+            return Response({"detail": "This leave has already started. Ask HR to change it."}, status=400)
 
         if leave.status == "Pending":
             leave.delete()
@@ -1908,6 +1968,8 @@ class EmployeeProfileAPIView(generics.RetrieveUpdateAPIView):
         except Employee.DoesNotExist:
             # Fallback for users (Master/Admin) who don't have an Employee profile yet
             user = self.request.user
+            if self.request.method not in ('GET', 'HEAD', 'OPTIONS'):
+                raise ValidationError({'detail': 'There is no employee profile for this account.'})
             return Employee(
                 user=user,
                 first_name=user.first_name,
@@ -1920,7 +1982,16 @@ class EmployeeProfileByIdAPIView(generics.RetrieveAPIView):
     queryset = Employee.objects.all()
     serializer_class = EmployeeDetailSerializer
     permission_classes = [IsAuthenticated]
+    # Full record with ID and bank details: HR of the same company, or the person themselves
     lookup_field = 'employee_id'
+
+    def get_queryset(self):
+        u = self.request.user
+        if u.role == 'master':
+            return Employee.objects.all()
+        qs = Employee.objects.filter(company=u.company)
+        return qs if u.role == 'admin' else qs.filter(user=u)
+
     lookup_url_kwarg = 'employee_id'
 
 
@@ -1929,6 +2000,8 @@ class BreakLogAPIView(APIView):
 
     def get(self, request):
         employee = request.user.employee_profile
+        if not employee:
+            return Response([])
         configs = BreakConfig.objects.filter(company=employee.company, enabled=True)
         serializer = EmployeeBreakConfigSerializer(configs, many=True)
         return Response(serializer.data)
@@ -1938,11 +2011,15 @@ class BreakLogAPIView(APIView):
         action = request.data.get("action")  # "start" or "end"
         today = timezone.localdate()
 
-        attendance = Attendance.objects.filter(employee=employee, date=today).first()
+        if not employee:
+            return Response({"detail": "Employee profile not found."}, status=404)
+        attendance = open_attendance(employee, today)
         if not attendance or not attendance.check_in:
             return Response({"detail": "You must check in before using breaks."}, status=400)
         if attendance.check_out:
             return Response({"detail": "Breaks are not allowed after checkout."}, status=400)
+
+        close_stale_breaks(employee, attendance)
 
         if action == "start":
             break_config_id = request.data.get("break_config_id")
@@ -1968,7 +2045,7 @@ class BreakLogAPIView(APIView):
             if break_config.break_choice == 'meal_break':
                 meal_break_exists_today = BreakLog.objects.filter(
                     employee=employee,
-                    start__date=today,
+                    attendance=attendance,
                     break_config__break_choice='meal_break',
                 ).exists()
                 if meal_break_exists_today:
@@ -1984,7 +2061,7 @@ class BreakLogAPIView(APIView):
                     int((b.end - b.start).total_seconds() // 60)
                     for b in BreakLog.objects.filter(
                         employee=employee,
-                        start__date=today,
+                        attendance=attendance,
                         end__isnull=False,
                         break_config__break_choice='short_break',
                     )
@@ -2119,11 +2196,12 @@ class EmployeeHierarchyAPIView(APIView):
         current_level = employee.level
         current_designation = employee.designation
 
-        from employee.presence_engine import teams_availability_map, display_status
+        from employee.presence_engine import teams_availability_map, display_status, teams_presence_map, presence_fields
 
         def _live(emp):
             av = teams_availability_map([emp.id]).get(emp.id) or None
-            return {'status': display_status(emp.status, av), 'teams_status': av}
+            return {'status': display_status(emp.status, av), 'teams_status': av,
+                    **presence_fields(teams_presence_map([emp.id]), emp.id)}
 
         # Reporting manager info
         reporting_manager = getattr(employee, 'reporting_manager', None)
@@ -2274,6 +2352,21 @@ class EmployeeReferenceViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(status=status_filter)
         return queryset
 
+    def _locked(self):
+        """Referrals can be changed or withdrawn only by the person who sent them, and only before a decision."""
+        ref = self.get_object()
+        if ref.employee.user_id != self.request.user.pk:
+            return response.Response({"detail": "You can only change your own referrals."}, status=403)
+        if ref.status != 'Pending':
+            return response.Response({"detail": f"This referral is already {ref.status.lower()} and can no longer be changed."}, status=400)
+        return None
+
+    def update(self, request, *args, **kwargs):
+        return self._locked() or super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        return self._locked() or super().destroy(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         """Attach logged-in employee automatically"""
         try:
@@ -2339,7 +2432,8 @@ class AttendanceChartDataAPIView(APIView):
 
         tz = pytz.timezone('Asia/Kolkata')
         now = timezone.localtime(timezone.now(), tz)
-        today = now.date()
+        from employee import presence_engine as _pe
+        today = _pe.working_date(employee, now)
 
         series_data = [] # Hours worked
         labels = []
@@ -2359,7 +2453,6 @@ class AttendanceChartDataAPIView(APIView):
         weekend_days_at = lambda dd: (working_days_config.at(dd).weekend_days if working_days_config and working_days_config.at(dd) else ['Saturday', 'Sunday'])
 
         period_label = ""
-        from employee import presence_engine as _pe
         _tsince = _pe.teams_since(employee) if _pe.teams_managed(employee) else None
 
         if range_type == 'week':
@@ -2478,6 +2571,13 @@ class AttendanceChartDataAPIView(APIView):
                     _m0 = _pe.day_bounds(date(y, m, 1))[0]
                     _m1 = _pe.day_bounds(date(y + (m == 12), m % 12 + 1, 1))[0]
                     _from = max(_m0, _pe.day_bounds(_tsince)[0])
+                    first, last = max(date(y, m, 1), _tsince), date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+                    split = next((first + timedelta(days=n) for n in range((last - first).days + 1)
+                                  if _pe.new_rule(first + timedelta(days=n))), None)
+                    if split:  # only the time inside each shift counts
+                        _m1 = _pe.day_bounds(split)[0]
+                        total_seconds += sum(t['worked'].total_seconds() for t in
+                                             _pe.bulk_day_summaries([employee.id], split, last).values())
                     if _m1 > _from:
                         total_seconds += _pe.worked_range(employee, _from, _m1).total_seconds()
 
@@ -2493,2484 +2593,6 @@ class AttendanceChartDataAPIView(APIView):
             "period_label": period_label,
             "offset": offset
         })
-
-
-class AllEmployeesAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        search = request.query_params.get('search', '').strip()
-        dept = request.query_params.get('department', '').strip()
-        page_num = request.query_params.get('page')
-        page_size_val = request.query_params.get('page_size')
-
-        base_qs = Employee.objects.filter(is_active=True, user__role='employee').select_related(
-            'department', 'designation', 'reporting_manager'
-        )
-
-        # Get all unique departments for the dropdown list before applying filters
-        all_departments = list(base_qs.exclude(department__isnull=True).values_list('department__department_name', flat=True).distinct().order_by('department__department_name'))
-
-        # Apply filters
-        if search:
-            from django.db.models import Q
-            base_qs = base_qs.filter(
-                Q(first_name__icontains=search) |
-                Q(last_name__icontains=search) |
-                Q(employee_id__icontains=search) |
-                Q(designation__designation_name__icontains=search)
-            )
-        if dept:
-            base_qs = base_qs.filter(department__department_name__iexact=dept)
-
-        # If neither page nor page_size is supplied, return full non-paginated list (backwards compatibility)
-        if page_num is None and page_size_val is None:
-            data = []
-            for emp in base_qs.order_by('id'):
-                photo_url = None
-                if emp.photo:
-                    try:
-                        photo_url = request.build_absolute_uri(emp.photo.url)
-                    except Exception:
-                        photo_url = emp.photo.name
-                
-                data.append({
-                    'id': emp.id,
-                    'employee_id': emp.employee_id,
-                    'first_name': emp.first_name,
-                    'last_name': emp.last_name,
-                    'full_name': f"{emp.first_name} {emp.last_name}".strip(),
-                    'department': emp.department_id,
-                    'department_name': emp.department.department_name if emp.department else '—',
-                    'designation_name': emp.designation.designation_name if emp.designation else '—',
-                    'photo': photo_url,
-                    'avatarBg': 'bg-teal-500',
-                    'initials': ((emp.first_name or '')[:1] + (emp.last_name or '')[:1]).upper(),
-                })
-            return Response(data)
-
-        # Paginate
-        page = int(page_num) if page_num else 1
-        page_size = int(page_size_val) if page_size_val else 10
-
-        from django.core.paginator import Paginator
-        paginator = Paginator(base_qs.order_by('id'), page_size)
-        total_records = paginator.count
-        total_pages = paginator.num_pages
-
-        try:
-            employees_page = paginator.page(page)
-        except Exception:
-            employees_page = paginator.page(1)
-            page = 1
-
-        data = []
-        for emp in employees_page:
-            photo_url = None
-            if emp.photo:
-                try:
-                    photo_url = request.build_absolute_uri(emp.photo.url)
-                except Exception:
-                    photo_url = emp.photo.name
-            
-            data.append({
-                'id': emp.id,
-                'employee_id': emp.employee_id,
-                'first_name': emp.first_name,
-                'last_name': emp.last_name,
-                'full_name': f"{emp.first_name} {emp.last_name}".strip(),
-                'department': emp.department_id,
-                'department_name': emp.department.department_name if emp.department else '—',
-                'designation_name': emp.designation.designation_name if emp.designation else '—',
-                'photo': photo_url,
-                'avatarBg': 'bg-teal-500',
-                'initials': ((emp.first_name or '')[:1] + (emp.last_name or '')[:1]).upper(),
-            })
-
-        return Response({
-            'results': data,
-            'total_pages': total_pages,
-            'total_records': total_records,
-            'departments': all_departments,
-        })
-
-
-class MultiRaterMappingViewSet(viewsets.ModelViewSet):
-    queryset = MultiRaterMapping.objects.all()
-    serializer_class = MultiRaterMappingSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        queryset = self.queryset.select_related('employee__designation', 'employee__department', 'reviewer__designation', 'cycle').all()
-        employee_id = self.request.query_params.get('employee_id')
-        reviewer_id = self.request.query_params.get('reviewer_id')
-        cycle_id    = self.request.query_params.get('cycle_id')
-        if employee_id:
-            queryset = queryset.filter(employee_id=employee_id)
-        if reviewer_id:
-            queryset = queryset.filter(reviewer_id=reviewer_id)
-        if cycle_id:
-            queryset = queryset.filter(cycle_id=cycle_id)
-        return queryset
-
-    def perform_create(self, serializer):
-        cycle = serializer.validated_data.get('cycle')
-        if not cycle:
-            cycle = AppraisalCycle.objects.filter(status='active').first() or AppraisalCycle.objects.first()
-            serializer.save(cycle=cycle)
-        else:
-            serializer.save()
-
-
-class EmployeePerformanceProfileAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, emp_id):
-        from datetime import datetime as dt
-        employee = get_object_or_404(Employee, id=emp_id)
-
-        raw_start = request.query_params.get('start_date', '').strip()
-        raw_end   = request.query_params.get('end_date', '').strip()
-        try:
-            start_date = dt.strptime(raw_start, '%Y-%m-%d').date() if raw_start else None
-            end_date   = dt.strptime(raw_end,   '%Y-%m-%d').date() if raw_end   else None
-        except ValueError:
-            start_date = end_date = None
-
-        # 1. KRAs — filter by created_at when date range given
-        kra_qs = EmployeeKRA.objects.filter(employee=employee).select_related('kra_master')
-        if start_date:
-            kra_qs = kra_qs.filter(created_at__date__gte=start_date)
-        if end_date:
-            kra_qs = kra_qs.filter(created_at__date__lte=end_date)
-        kras_data = [{
-            'id': k.id,
-            'kra_name': k.kra_master.title if k.kra_master else None,
-            'weightage': k.weightage,
-            'target_description': k.target_description,
-            'created_at': k.created_at.strftime('%Y-%m-%d') if k.created_at else None,
-        } for k in kra_qs]
-
-        # 2. Skills — no date on model; always return all
-        skills = EmployeeSkill.objects.filter(employee=employee).select_related('skill')
-        skills_data = [{
-            'id': s.id,
-            'skill_name': s.skill.name if s.skill else None,
-            'proficiency_level': s.proficiency_level,
-            'approval_status': s.approval_status,
-            'source': 'manual',
-        } for s in skills]
-
-        # 2b. Inject certificate-derived skills into the radar
-        existing_skill_names = {d['skill_name'].lower() for d in skills_data if d['skill_name']}
-        difficulty_to_prof = {'beginner': 'beginner', 'intermediate': 'intermediate', 'advanced': 'expert'}
-        cert_skills = Certificate.objects.filter(
-            employee=employee, status='valid'
-        ).select_related('course')
-        for idx, cert in enumerate(cert_skills, start=1):
-            cert_label = cert.certificate_name or (cert.course.title if cert.course else None)
-            if not cert_label or cert_label.lower() in existing_skill_names:
-                continue
-            existing_skill_names.add(cert_label.lower())
-            prof = 'intermediate'  # default
-            if cert.course and cert.course.difficulty_level:
-                prof = difficulty_to_prof.get(cert.course.difficulty_level, 'intermediate')
-            skills_data.append({
-                'id': -(1000 + idx),  # negative id to distinguish from real EmployeeSkill
-                'skill_name': cert_label,
-                'proficiency_level': prof,
-                'approval_status': 'approved',
-                'source': 'certificate',
-            })
-
-        # 3. Evaluations — filter by appraisal cycle start_date
-        eval_qs = AppraisalEvaluation.objects.filter(employee=employee).select_related('cycle')
-        if start_date:
-            eval_qs = eval_qs.filter(cycle__start_date__gte=start_date)
-        if end_date:
-            eval_qs = eval_qs.filter(cycle__start_date__lte=end_date)
-        evals_data = []
-        for ev in eval_qs:
-            final_rating = ev.hr_overall_rating or ev.manager_overall_rating
-            answers_qs = AppraisalAnswer.objects.filter(evaluation=ev).select_related('question')
-            answers_data = [{
-                'id': ans.id,
-                'question': ans.question.id,
-                'question_text': ans.question.question_text,
-                'question_type': ans.question.question_type,
-                'role_type': ans.question.role_type,
-                'rating_score': float(ans.rating_score) if ans.rating_score is not None else None,
-                'comment': ans.comment,
-            } for ans in answers_qs]
-            evals_data.append({
-                'id': ev.id,
-                'cycle_name': ev.cycle.name if ev.cycle else 'General Cycle',
-                'cycle_start': ev.cycle.start_date.strftime('%Y-%m-%d') if ev.cycle and ev.cycle.start_date else None,
-                'cycle_end':   ev.cycle.end_date.strftime('%Y-%m-%d')   if ev.cycle and ev.cycle.end_date   else None,
-                'self_rating':    float(ev.self_overall_rating)    if ev.self_overall_rating    is not None else None,
-                'manager_rating': float(ev.manager_overall_rating) if ev.manager_overall_rating is not None else None,
-                'final_rating':   float(final_rating)              if final_rating              is not None else None,
-                'status': ev.status,
-                'answers': answers_data,
-            })
-
-        # 4. Feedback — filter by created_at
-        fb_qs = ContinuousFeedback.objects.filter(receiver=employee).select_related('sender')
-        if start_date:
-            fb_qs = fb_qs.filter(created_at__date__gte=start_date)
-        if end_date:
-            fb_qs = fb_qs.filter(created_at__date__lte=end_date)
-        feedback_data = [{
-            'id': f.id,
-            'feedback_type': f.get_category_display(),
-            'feedback_text': f.feedback_text,
-            'rating': f.rating,
-            'given_by_name': f"{f.sender.first_name} {f.sender.last_name}".strip() if f.sender else 'System',
-            'created_at': f.created_at.strftime('%Y-%m-%d %H:%M') if f.created_at else None,
-        } for f in fb_qs]
-
-        # 5. 9-Box — Perf = KRA(50%) + Appraisal(30%) + Feedback(20%) blended
-        all_evals = AppraisalEvaluation.objects.filter(employee=employee)
-        kra_evals = KRAEvaluation.objects.filter(employee_kra__employee=employee).select_related('employee_kra__kra_master')
-
-        # KRA weighted score
-        kra_score = None
-        if kra_evals.exists():
-            total_w = sum(ev.employee_kra.weightage for ev in kra_evals)
-            if total_w > 0:
-                kra_score = sum(float(ev.score) * ev.employee_kra.weightage for ev in kra_evals) / total_w
-            else:
-                kra_score = sum(float(ev.score) for ev in kra_evals) / kra_evals.count()
-
-        # Appraisal score
-        rated = [float(ev.hr_overall_rating or ev.manager_overall_rating)
-                 for ev in all_evals if ev.hr_overall_rating or ev.manager_overall_rating]
-        appraisal_score = sum(rated) / len(rated) if rated else None
-
-        # Peer feedback score (received from others, rated) — excludes self-feedback
-        peer_fb = [f for f in fb_qs if f.rating and f.sender_id != employee.pk]
-        fb_ratings = [f.rating for f in peer_fb]
-        fb_score = sum(fb_ratings) / len(fb_ratings) if fb_ratings else None
-
-        # Blend perf
-        sources = [(kra_score, 0.5), (appraisal_score, 0.3), (fb_score, 0.2)]
-        available = [(s, w) for s, w in sources if s is not None]
-        if available:
-            total_w = sum(w for _, w in available)
-            perf_score = sum(s * w for s, w in available) / total_w
-        else:
-            perf_score = 0.0
-
-        # Potential score: Skills(40%) + Self-Signals(20%) + Manager-Feedback(20%) + KRA-Review(20%)
-        prof_map = {'beginner': 2.0, 'intermediate': 3.5, 'expert': 5.0}
-        skill_avg = (sum(prof_map.get((s.proficiency_level or '').lower(), 3.0) for s in skills) / skills.count()) if skills.exists() else None
-
-        self_appraisal_ratings = [float(ev.self_overall_rating) for ev in all_evals if ev.self_overall_rating]
-        self_appraisal_avg = sum(self_appraisal_ratings) / len(self_appraisal_ratings) if self_appraisal_ratings else None
-
-        # Self-feedback = ContinuousFeedback where sender = receiver = employee
-        self_fb_qs = ContinuousFeedback.objects.filter(sender=employee, receiver=employee)
-        self_fb_ratings = [f.rating for f in self_fb_qs if f.rating]
-        self_fb_avg = sum(self_fb_ratings) / len(self_fb_ratings) if self_fb_ratings else None
-
-        # Combine self signals: appraisal + self-feedback
-        self_signals = [(v, w) for v, w in [(self_appraisal_avg, 0.6), (self_fb_avg, 0.4)] if v is not None]
-        if self_signals:
-            tw = sum(w for _, w in self_signals)
-            combined_self = sum(v * w for v, w in self_signals) / tw
-        else:
-            combined_self = None
-
-        # Manager's direct feedback rating
-        mgr_fb_avg = None
-        if employee.reporting_manager:
-            mgr_fb_qs = ContinuousFeedback.objects.filter(sender=employee.reporting_manager, receiver=employee, rating__isnull=False)
-            mgr_fb_ratings = [f.rating for f in mgr_fb_qs]
-            mgr_fb_avg = sum(mgr_fb_ratings) / len(mgr_fb_ratings) if mgr_fb_ratings else None
-
-        pot_sources = [
-            (skill_avg, 0.4),
-            (combined_self, 0.2),
-            (mgr_fb_avg, 0.2),
-            (kra_score, 0.2)
-        ]
-        pot_available = [(s, w) for s, w in pot_sources if s is not None]
-        if pot_available:
-            tw = sum(w for _, w in pot_available)
-            pot_score = sum(s * w for s, w in pot_available) / tw
-        else:
-            pot_score = 0.0
-
-        # Breakdown data for frontend
-        perf_breakdown = {
-            'kra': {
-                'score': round(kra_score, 2) if kra_score is not None else None,
-                'weight': 50,
-                'items': [{'title': ev.employee_kra.kra_master.title, 'score': float(ev.score), 'weightage': ev.employee_kra.weightage, 'remarks': ev.remarks} for ev in kra_evals],
-            },
-            'appraisal': {
-                'score': round(appraisal_score, 2) if appraisal_score is not None else None,
-                'weight': 30,
-                'items': [{'cycle': ev.cycle.name if ev.cycle else 'General', 'rating': float(ev.hr_overall_rating or ev.manager_overall_rating), 'source': 'HR' if ev.hr_overall_rating else 'Manager'} for ev in all_evals if ev.hr_overall_rating or ev.manager_overall_rating],
-            },
-            'feedback': {
-                'score': round(fb_score, 2) if fb_score is not None else None,
-                'weight': 20,
-                'items': [{'type': f.get_category_display(), 'rating': f.rating} for f in peer_fb],
-            },
-        }
-        pot_breakdown = {
-            'skills': {
-                'score': round(skill_avg, 2) if skill_avg is not None else None,
-                'weight': 40,
-                'items': [{'name': s.skill.name if s.skill else '', 'level': s.proficiency_level, 'mapped': prof_map.get((s.proficiency_level or '').lower(), 3.0)} for s in skills],
-            },
-            'self_appraisal': {
-                'score': round(self_appraisal_avg, 2) if self_appraisal_avg is not None else None,
-                'weight': 12,
-                'items': [{'cycle': ev.cycle.name if ev.cycle else 'General', 'rating': float(ev.self_overall_rating)} for ev in all_evals if ev.self_overall_rating],
-            },
-            'self_feedback': {
-                'score': round(self_fb_avg, 2) if self_fb_avg is not None else None,
-                'weight': 8,
-                'items': [{'type': f.get_category_display(), 'rating': f.rating, 'text': f.feedback_text[:80]} for f in self_fb_qs if f.rating],
-            },
-            'manager_feedback': {
-                'score': round(mgr_fb_avg, 2) if mgr_fb_avg is not None else None,
-                'weight': 20,
-                'items': [{'type': f.get_category_display(), 'rating': f.rating, 'text': f.feedback_text[:80]} for f in mgr_fb_qs] if employee.reporting_manager else [],
-            },
-            'kra_review': {
-                'score': round(kra_score, 2) if kra_score is not None else None,
-                'weight': 20,
-                'items': [{'title': ev.employee_kra.kra_master.title, 'score': float(ev.score)} for ev in kra_evals],
-            }
-        }
-
-        def label(score):
-            if score < 2.5: return 'Low'
-            if score >= 4.0: return 'High'
-            return 'Medium'
-
-        perf_label = label(perf_score)
-        pot_label  = label(pot_score)
-        box_matrix = {
-            ('Low', 'Low'): 'Risk', ('Low', 'Medium'): 'Inconsistent Player', ('Low', 'High'): 'Potential Gem',
-            ('Medium', 'Low'): 'Average Performer', ('Medium', 'Medium'): 'Core Player', ('Medium', 'High'): 'High Potential',
-            ('High', 'Low'): 'Solid Performer', ('High', 'Medium'): 'High Performer', ('High', 'High'): 'Star Performer',
-        }
-
-        certs = Certificate.objects.filter(employee=employee).select_related('course')
-        certs_data = []
-        for c in certs:
-            certs_data.append({
-                'id': c.id,
-                'certificate_name': c.certificate_name,
-                'course_name': c.course.title if c.course else None,
-                'issuing_authority': c.issuing_authority,
-                'source': c.get_source_display(),
-                'certificate_number': c.certificate_number,
-                'certificate_file': c.certificate_file.url if c.certificate_file else None,
-                'issue_date': c.issue_date.strftime('%Y-%m-%d') if c.issue_date else None,
-                'expiry_date': c.expiry_date.strftime('%Y-%m-%d') if c.expiry_date else None,
-                'status': c.get_status_display(),
-            })
-
-        photo_url = None
-        if employee.photo:
-            try:
-                photo_url = request.build_absolute_uri(employee.photo.url)
-            except Exception:
-                photo_url = employee.photo.name
-
-        emp_details = {
-            'id': employee.id,
-            'employee_id': employee.employee_id,
-            'first_name': employee.first_name,
-            'last_name': employee.last_name,
-            'full_name': f"{employee.first_name} {employee.last_name}".strip(),
-            'department_name': employee.department.department_name if employee.department else None,
-            'designation_name': employee.designation.designation_name if employee.designation else None,
-            'reporting_manager_name': f"{employee.reporting_manager.first_name} {employee.reporting_manager.last_name}".strip() if employee.reporting_manager else None,
-            'photo': photo_url,
-            'initials': ((employee.first_name or '')[:1] + (employee.last_name or '')[:1]).upper(),
-            'avatarBg': 'bg-teal-500',
-        }
-
-        return Response({
-            'employee_details': emp_details,
-            'kras': kras_data,
-            'skills': skills_data,
-            'certificates': certs_data,
-            'evaluations': evals_data,
-            'feedbacks': feedback_data,
-            'date_range': {'start': raw_start or None, 'end': raw_end or None},
-            'nine_box': {
-                'performance_score': round(perf_score, 2),
-                'potential_score':   round(pot_score, 2),
-                'performance_label': perf_label,
-                'potential_label':   pot_label,
-                'box_title': box_matrix.get((perf_label, pot_label), 'Core Player'),
-                'perf_breakdown': perf_breakdown,
-                'pot_breakdown': pot_breakdown,
-            },
-        })
-
-
-
-class MyPerformanceDashboardAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        employee = getattr(request.user, 'employee_profile', None)
-        if not employee:
-            return Response({"detail": "Employee profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        # 1. Fetch KRAs
-        kras = EmployeeKRA.objects.filter(employee=employee).select_related('kra_master')
-        kras_data = []
-        for k in kras:
-            kras_data.append({
-                'id': k.id,
-                'kra_name': k.kra_master.title if k.kra_master else None,
-                'weightage': k.weightage,
-                'target_description': k.target_description,
-            })
-
-        # 2. Fetch Skills
-        skills = EmployeeSkill.objects.filter(employee=employee).select_related('skill')
-        skills_data = []
-        for s in skills:
-            skills_data.append({
-                'id': s.id,
-                'skill_name': s.skill.name if s.skill else None,
-                'category': s.skill.category if s.skill else '',
-                'proficiency_level': s.proficiency_level,
-                'approval_status': s.approval_status,
-                'source': 'manual',
-            })
-
-        # 2b. Inject certificate-derived skills into the radar
-        existing_skill_names = {d['skill_name'].lower() for d in skills_data if d['skill_name']}
-        difficulty_to_prof = {'beginner': 'beginner', 'intermediate': 'intermediate', 'advanced': 'expert'}
-        cert_skills = Certificate.objects.filter(
-            employee=employee, status='valid'
-        ).select_related('course')
-        for idx, cert in enumerate(cert_skills, start=1):
-            cert_label = cert.certificate_name or (cert.course.title if cert.course else None)
-            if not cert_label or cert_label.lower() in existing_skill_names:
-                continue
-            existing_skill_names.add(cert_label.lower())
-            prof = 'intermediate'
-            if cert.course and cert.course.difficulty_level:
-                prof = difficulty_to_prof.get(cert.course.difficulty_level, 'intermediate')
-            skills_data.append({
-                'id': -(1000 + idx),
-                'skill_name': cert_label,
-                'category': cert.course.category.name if cert.course and cert.course.category else 'Certificate',
-                'proficiency_level': prof,
-                'approval_status': 'approved',
-                'source': 'certificate',
-            })
-
-        # 3. Fetch Appraisals & Evaluations
-        evals = AppraisalEvaluation.objects.filter(employee=employee).select_related('cycle')
-        evals_data = []
-        for ev in evals:
-            final_rating = ev.hr_overall_rating or ev.manager_overall_rating
-            evals_data.append({
-                'id': ev.id,
-                'cycle_name': ev.cycle.name if ev.cycle else "General Cycle",
-                'self_rating': float(ev.self_overall_rating) if ev.self_overall_rating is not None else None,
-                'manager_rating': float(ev.manager_overall_rating) if ev.manager_overall_rating is not None else None,
-                'final_rating': float(final_rating) if final_rating is not None else None,
-                'status': ev.status,
-                'self_appraisal_deadline': ev.cycle.self_appraisal_deadline.strftime('%Y-%m-%d %H:%M') if ev.cycle and ev.cycle.self_appraisal_deadline else None
-            })
-
-        # 4. Fetch Continuous Feedback (Received & Provided)
-        feedbacks_received = ContinuousFeedback.objects.filter(receiver=employee).select_related('sender')
-        feedbacks_received_data = []
-        for f in feedbacks_received:
-            feedbacks_received_data.append({
-                'id': f.id,
-                'feedback_type': f.get_category_display(),
-                'feedback_text': f.feedback_text,
-                'rating': f.rating,
-                'given_by_name': f"{f.sender.first_name} {f.sender.last_name}".strip() if f.sender else "System",
-                'created_at': f.created_at.strftime('%Y-%m-%d %H:%M') if f.created_at else None
-            })
-
-        feedbacks_provided = ContinuousFeedback.objects.filter(sender=employee).select_related('receiver')
-        feedbacks_provided_data = []
-        for f in feedbacks_provided:
-            feedbacks_provided_data.append({
-                'id': f.id,
-                'feedback_type': f.get_category_display(),
-                'feedback_text': f.feedback_text,
-                'rating': f.rating,
-                'receiver_name': f"{f.receiver.first_name} {f.receiver.last_name}".strip() if f.receiver else "System",
-                'created_at': f.created_at.strftime('%Y-%m-%d %H:%M') if f.created_at else None,
-                'visibility': f.visibility or 'private',
-            })
-
-        # 5. 9-Box — Perf = KRA(50%) + Appraisal(30%) + Feedback(20%) blended
-        kra_evals = KRAEvaluation.objects.filter(employee_kra__employee=employee).select_related('employee_kra__kra_master')
-
-        kra_score = None
-        if kra_evals.exists():
-            total_w = sum(ev.employee_kra.weightage for ev in kra_evals)
-            if total_w > 0:
-                kra_score = sum(float(ev.score) * ev.employee_kra.weightage for ev in kra_evals) / total_w
-            else:
-                kra_score = sum(float(ev.score) for ev in kra_evals) / kra_evals.count()
-
-        rated = [float(ev.hr_overall_rating or ev.manager_overall_rating)
-                 for ev in evals if ev.hr_overall_rating or ev.manager_overall_rating]
-        appraisal_score = sum(rated) / len(rated) if rated else None
-
-        fb_ratings = [f.rating for f in feedbacks_received if f.rating]
-        fb_score = sum(fb_ratings) / len(fb_ratings) if fb_ratings else None
-
-        sources = [(kra_score, 0.5), (appraisal_score, 0.3), (fb_score, 0.2)]
-        available = [(s, w) for s, w in sources if s is not None]
-        if available:
-            total_w = sum(w for _, w in available)
-            perf_score = sum(s * w for s, w in available) / total_w
-        else:
-            perf_score = 0.0
-
-        prof_map = {'beginner': 2.0, 'intermediate': 3.5, 'expert': 5.0}
-        skill_avg = (sum(prof_map.get((s.proficiency_level or '').lower(), 3.0) for s in skills) / skills.count()) if skills.exists() else None
-        self_ratings = [float(ev.self_overall_rating) for ev in evals if ev.self_overall_rating]
-        self_avg = sum(self_ratings) / len(self_ratings) if self_ratings else None
-
-        mgr_fb_avg = None
-        if employee.reporting_manager:
-            mgr_fb_qs = ContinuousFeedback.objects.filter(sender=employee.reporting_manager, receiver=employee, rating__isnull=False)
-            mgr_fb_ratings = [f.rating for f in mgr_fb_qs]
-            mgr_fb_avg = sum(mgr_fb_ratings) / len(mgr_fb_ratings) if mgr_fb_ratings else None
-
-        pot_sources = [
-            (skill_avg, 0.4),
-            (self_avg, 0.2),
-            (mgr_fb_avg, 0.2),
-            (kra_score, 0.2)
-        ]
-        pot_available = [(s, w) for s, w in pot_sources if s is not None]
-        if pot_available:
-            tw = sum(w for _, w in pot_available)
-            pot_score = sum(s * w for s, w in pot_available) / tw
-        else:
-            pot_score = 0.0
-
-        perf_label = "Medium"
-        if perf_score < 2.5: perf_label = "Low"
-        elif perf_score >= 4.0: perf_label = "High"
-
-        pot_label = "Medium"
-        if pot_score < 2.5: pot_label = "Low"
-        elif pot_score >= 4.0: pot_label = "High"
-
-        box_matrix = {
-            ("Low", "Low"): "Risk",
-            ("Low", "Medium"): "Inconsistent Player",
-            ("Low", "High"): "Potential Gem",
-            ("Medium", "Low"): "Average Performer",
-            ("Medium", "Medium"): "Core Player",
-            ("Medium", "High"): "High Potential",
-            ("High", "Low"): "Solid Performer",
-            ("High", "Medium"): "High Performer",
-            ("High", "High"): "Star Performer",
-        }
-        box_title = box_matrix.get((perf_label, pot_label), "Core Player")
-
-        # 6. Summary metrics
-        total_weightage = sum([k.weightage for k in kras])
-        active_appraisal = next((ev for ev in evals_data if ev['status'] in ['draft', 'submitted_self']), None)
-        if not active_appraisal and evals_data:
-            active_appraisal = evals_data[0]
-
-        summary = {
-            'kras_count': len(kras_data),
-            'total_kra_weightage': total_weightage,
-            'skills_count': len(skills_data),
-            'feedbacks_received_count': len(feedbacks_received_data),
-            'feedbacks_provided_count': len(feedbacks_provided_data),
-            'active_appraisal_status': active_appraisal['status'] if active_appraisal else 'No active cycle',
-            'active_appraisal_cycle': active_appraisal['cycle_name'] if active_appraisal else None,
-            'performance_label': perf_label,
-            'potential_label': pot_label,
-            'box_title': box_title
-        }
-
-        return Response({
-            'summary': summary,
-            'kras': kras_data,
-            'skills': skills_data,
-            'evaluations': evals_data,
-            'feedbacks_received': feedbacks_received_data,
-            'feedbacks_provided': feedbacks_provided_data,
-            'nine_box': {
-                'performance_score': round(perf_score, 2),
-                'potential_score': round(pot_score, 2),
-                'performance_label': perf_label,
-                'potential_label': pot_label,
-                'box_title': box_title
-            }
-        })
-
-
-class PerformanceDashboardAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    AVATAR_COLORS = ['bg-emerald-500','bg-indigo-500','bg-amber-500','bg-teal-500','bg-rose-500','bg-blue-500','bg-purple-500','bg-pink-500','bg-cyan-500','bg-violet-500']
-    PROF_MAP = {'beginner': 2.0, 'intermediate': 3.5, 'expert': 5.0}
-
-    def _label(self, score):
-        if score < 2.5: return 'low'
-        if score >= 4.0: return 'high'
-        return 'medium'
-
-    def get(self, request):
-        search = request.query_params.get('search', '').strip()
-        department = request.query_params.get('department', '').strip()
-        designation = request.query_params.get('designation', '').strip()
-
-        base_qs = Employee.objects.filter(is_active=True, user__role='employee').select_related('department', 'designation')
-
-        # Always pull dropdown options from the full unfiltered set
-        all_depts = sorted(set(
-            v for v in base_qs.values_list('department__department_name', flat=True) if v
-        ))
-        all_desigs = sorted(set(
-            v for v in base_qs.values_list('designation__designation_name', flat=True) if v
-        ))
-
-        qs = base_qs
-        if search:
-            qs = qs.filter(
-                Q(first_name__icontains=search) |
-                Q(last_name__icontains=search) |
-                Q(designation__designation_name__icontains=search)
-            )
-        if department:
-            qs = qs.filter(department__department_name__iexact=department)
-        if designation:
-            qs = qs.filter(designation__designation_name__icontains=designation)
-
-        # Bulk-fetch all related data in one pass each
-        emp_ids = list(qs.values_list('id', flat=True))
-
-        # Appraisal scores
-        evals_qs = AppraisalEvaluation.objects.filter(employee_id__in=emp_ids).values(
-            'employee_id', 'hr_overall_rating', 'manager_overall_rating', 'self_overall_rating')
-        eval_map   = {}  # employee_id -> [appraisal_score, ...]
-        self_rat_map = {}  # employee_id -> [self_rating, ...]
-        for ev in evals_qs:
-            appr = float(ev['hr_overall_rating'] or ev['manager_overall_rating'] or 0)
-            if appr:
-                eval_map.setdefault(ev['employee_id'], []).append(appr)
-            if ev['self_overall_rating']:
-                self_rat_map.setdefault(ev['employee_id'], []).append(float(ev['self_overall_rating']))
-
-        # KRA evaluation scores (weighted)
-        kra_eval_qs = KRAEvaluation.objects.filter(
-            employee_kra__employee_id__in=emp_ids
-        ).values('employee_kra__employee_id', 'employee_kra__weightage', 'score')
-        kra_map = {}  # employee_id -> list of (score, weightage)
-        for ke in kra_eval_qs:
-            if ke['score'] is not None:
-                kra_map.setdefault(ke['employee_kra__employee_id'], []).append(
-                    (float(ke['score']), float(ke['employee_kra__weightage'] or 0))
-                )
-
-        # Peer feedback (exclude self-to-self)
-        fb_qs = ContinuousFeedback.objects.filter(receiver_id__in=emp_ids).exclude(
-            sender_id=None
-        ).values('receiver_id', 'sender_id', 'rating')
-        peer_fb_map  = {}  # employee_id -> [rating, ...]
-        self_fb_map  = {}  # employee_id -> [rating, ...]
-        manager_map  = {emp.id: emp.reporting_manager_id for emp in qs}
-        manager_fb_map = {} # employee_id -> [rating, ...]
-        for fb in fb_qs:
-            if fb['rating'] is None:
-                continue
-            if fb['sender_id'] == fb['receiver_id']:
-                self_fb_map.setdefault(fb['receiver_id'], []).append(float(fb['rating']))
-            else:
-                peer_fb_map.setdefault(fb['receiver_id'], []).append(float(fb['rating']))
-                if fb['sender_id'] == manager_map.get(fb['receiver_id']):
-                    manager_fb_map.setdefault(fb['receiver_id'], []).append(float(fb['rating']))
-
-        # Skills
-        skills_qs = EmployeeSkill.objects.filter(employee_id__in=emp_ids).values('employee_id', 'proficiency_level')
-        skill_map = {}
-        for sk in skills_qs:
-            v = self.PROF_MAP.get((sk['proficiency_level'] or '').lower(), 3.0)
-            skill_map.setdefault(sk['employee_id'], []).append(v)
-
-        def _blend(sources):
-            available = [(s, w) for s, w in sources if s is not None]
-            if not available:
-                return 0.0
-            tw = sum(w for _, w in available)
-            return sum(s * w for s, w in available) / tw
-
-        data = []
-        for emp in qs:
-            dept_name  = emp.department.department_name  if emp.department  else None
-            desig_name = emp.designation.designation_name if emp.designation else None
-
-            # Perf score: KRA(50%) + Appraisal(30%) + Peer feedback(20%)
-            kra_pairs = kra_map.get(emp.id, [])
-            if kra_pairs:
-                total_w = sum(w for _, w in kra_pairs)
-                kra_score = sum(s * w for s, w in kra_pairs) / total_w if total_w else None
-            else:
-                kra_score = None
-
-            appr_list = eval_map.get(emp.id, [])
-            appraisal_score = sum(appr_list) / len(appr_list) if appr_list else None
-
-            peer_list = peer_fb_map.get(emp.id, [])
-            peer_score = sum(peer_list) / len(peer_list) if peer_list else None
-
-            perf_score = _blend([(kra_score, 0.5), (appraisal_score, 0.3), (peer_score, 0.2)])
-
-            # Potential score: Skills(40%) + Self-Signals(20%) + Manager-Feedback(20%) + KRA-Review(20%)
-            pot_scores = skill_map.get(emp.id, [])
-            skill_avg = sum(pot_scores) / len(pot_scores) if pot_scores else None
-
-            self_rat = self_rat_map.get(emp.id, [])
-            self_appr_avg = sum(self_rat) / len(self_rat) if self_rat else None
-
-            self_fb = self_fb_map.get(emp.id, [])
-            self_fb_avg = sum(self_fb) / len(self_fb) if self_fb else None
-
-            combined_self = _blend([(self_appr_avg, 0.6), (self_fb_avg, 0.4)])
-            combined_self_val = combined_self if (self_appr_avg is not None or self_fb_avg is not None) else None
-
-            mgr_list = manager_fb_map.get(emp.id, [])
-            mgr_fb_avg = sum(mgr_list) / len(mgr_list) if mgr_list else None
-
-            pot_score = _blend([
-                (skill_avg, 0.4),
-                (combined_self_val, 0.2),
-                (mgr_fb_avg, 0.2),
-                (kra_score, 0.2)
-            ])
-
-            initials = ((emp.first_name or '')[:1] + (emp.last_name or '')[:1]).upper()
-            data.append({
-                'id': emp.id,
-                'name': f"{emp.first_name} {emp.last_name}".strip(),
-                'initials': initials,
-                'avatarBg': self.AVATAR_COLORS[emp.id % len(self.AVATAR_COLORS)],
-                'designation': desig_name or '',
-                'department': dept_name or '',
-                'performance': self._label(perf_score),
-                'potential': self._label(pot_score),
-                'performanceScore': round(perf_score / 5 * 100, 1),
-                'potentialScore': round(pot_score / 5 * 100, 1),
-            })
-
-        return Response({
-            'employees': data,
-            'departments': all_depts,
-            'designations': all_desigs,
-        })
-
-
-class KRAMasterViewSet(viewsets.ModelViewSet):
-    queryset = KRAMaster.objects.all().prefetch_related('departments')
-    serializer_class = KRAMasterSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        dept = self.request.query_params.get('department')
-        if dept:
-            qs = qs.filter(departments__id=dept).distinct()
-        return qs
-
-
-class KPIMasterViewSet(viewsets.ModelViewSet):
-    queryset = KPIMaster.objects.all().prefetch_related('departments').select_related('kra_master')
-    serializer_class = KPIMasterSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        dept = self.request.query_params.get('department')
-        kra = self.request.query_params.get('kra_master')
-        if dept:
-            qs = qs.filter(departments__id=dept).distinct()
-        if kra:
-            qs = qs.filter(kra_master_id=kra)
-        return qs
-
-
-class ContinuousFeedbackViewSet(viewsets.ModelViewSet):
-    queryset = ContinuousFeedback.objects.all().select_related('sender', 'receiver')
-    serializer_class = ContinuousFeedbackSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        params = self.request.query_params
-        mine     = params.get('mine')
-        receiver = params.get('receiver')
-        sender   = params.get('sender')
-        category = params.get('category')
-
-        # ?mine=true → always scope to the logged-in employee's received feedback
-        if mine == 'true':
-            try:
-                qs = qs.filter(receiver=self.request.user.employee_profile)
-            except Exception:
-                qs = qs.none()
-        elif receiver:
-            qs = qs.filter(receiver_id=receiver)
-
-        if sender:
-            qs = qs.filter(sender_id=sender)
-        if category:
-            qs = qs.filter(category=category)
-        return qs
-
-    @action(detail=False, methods=['get'])
-    def my_reportees(self, request):
-        """Return employees whose reporting_manager is the current user."""
-        try:
-            me = request.user.employee_profile
-        except Exception:
-            return Response([])
-        from app.models import Employee as EmpModel
-        reportees = EmpModel.objects.filter(reporting_manager=me).select_related('designation', 'department')
-        return Response([{
-            'id':          e.id,
-            'name':        e.full_name or f"{e.first_name} {e.last_name}".strip() or f"Employee #{e.id}",
-            'initials':    ((e.first_name or '')[:1] + (e.last_name or '')[:1]).upper() or '?',
-            'designation': e.designation.designation_name if e.designation else '',
-            'department':  e.department.department_name  if e.department  else '',
-        } for e in reportees])
-
-    def perform_create(self, serializer):
-        if serializer.validated_data.get('sender'):
-            serializer.save()
-            return
-        try:
-            sender = self.request.user.employee_profile
-        except Exception:
-            sender = Employee.objects.first()
-        serializer.save(sender=sender)
-
-
-class EmployeeKRAViewSet(viewsets.ModelViewSet):
-    queryset = EmployeeKRA.objects.all()
-    serializer_class = EmployeeKRASerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        queryset = self.queryset.select_related('employee', 'kra_master', 'reviewer').all()
-        employee_id = self.request.query_params.get('employee_id')
-        reviewer_id = self.request.query_params.get('reviewer_id')
-        if employee_id:
-            queryset = queryset.filter(employee_id=employee_id)
-        if reviewer_id:
-            queryset = queryset.filter(reviewer_id=reviewer_id)
-        return queryset
-
-
-class KRAEvaluationViewSet(viewsets.ModelViewSet):
-    queryset = KRAEvaluation.objects.select_related(
-        'employee_kra__employee', 'employee_kra__kra_master', 'employee_kra__reviewer'
-    )
-    serializer_class = KRAEvaluationSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        employee_id = self.request.query_params.get('employee_id')
-        reviewer_id = self.request.query_params.get('reviewer_id')
-        if employee_id:
-            qs = qs.filter(employee_kra__employee_id=employee_id)
-        if reviewer_id:
-            qs = qs.filter(employee_kra__reviewer_id=reviewer_id)
-        return qs
-
-    def create(self, request, *args, **kwargs):
-        # Upsert: if evaluation already exists for this employee_kra, update it
-        employee_kra_id = request.data.get('employee_kra')
-        existing = KRAEvaluation.objects.filter(employee_kra_id=employee_kra_id).first()
-        if existing:
-            serializer = self.get_serializer(existing, data=request.data, partial=True)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        return super().create(request, *args, **kwargs)
-
-
-class AppraisalExtensionViewSet(viewsets.ModelViewSet):
-    queryset = AppraisalExtension.objects.select_related('cycle', 'employee', 'requester').order_by('-id')
-    serializer_class = AppraisalExtensionSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        cycle = self.request.query_params.get('cycle')
-        status = self.request.query_params.get('status')
-        employee = self.request.query_params.get('employee')
-        if cycle:
-            qs = qs.filter(cycle_id=cycle)
-        if status:
-            qs = qs.filter(status=status)
-        if employee:
-            qs = qs.filter(employee_id=employee)
-        return qs
-
-    @action(detail=True, methods=['patch'])
-    def approve(self, request, pk=None):
-        ext = self.get_object()
-        ext.status = 'approved'
-        ext.save()
-        return Response(self.get_serializer(ext).data)
-
-    @action(detail=True, methods=['patch'])
-    def reject(self, request, pk=None):
-        ext = self.get_object()
-        ext.status = 'rejected'
-        ext.save()
-        return Response(self.get_serializer(ext).data)
-
-
-class SalaryHikeConfigViewSet(viewsets.ModelViewSet):
-    queryset = SalaryHikeConfig.objects.select_related('cycle').order_by('min_rating')
-    serializer_class = SalaryHikeConfigSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        cycle = self.request.query_params.get('cycle')
-        if cycle:
-            qs = qs.filter(cycle_id=cycle)
-        return qs
-
-
-class AppraisalCycleViewSet(viewsets.ModelViewSet):
-    queryset = AppraisalCycle.objects.prefetch_related('questions').order_by('-id')
-    serializer_class = AppraisalCycleSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        return self.queryset.all()
-
-    def perform_create(self, serializer):
-        serializer.save()
-        self._sync_statuses()
-
-    def perform_update(self, serializer):
-        serializer.save()
-        self._sync_statuses()
-
-    def _sync_statuses(self):
-        try:
-            from .tasks import sync_appraisal_cycle_statuses
-            sync_appraisal_cycle_statuses()
-        except Exception:
-            pass
-
-class AppraisalEvaluationViewSet(viewsets.ModelViewSet):
-    queryset = AppraisalEvaluation.objects.all().select_related('employee', 'cycle', 'manager').prefetch_related('answers__question')
-    serializer_class = AppraisalEvaluationSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        # Default behavior: filter for logged-in employee unless they are requesting for managees
-        mine = self.request.query_params.get('mine')
-        cycle_id = self.request.query_params.get('cycle')
-        
-        try:
-            employee = self.request.user.employee_profile
-        except Exception:
-            return qs.none()
-
-        all_evaluations = self.request.query_params.get('all_evaluations')
-        is_admin = getattr(self.request.user, 'role', None) == 'admin' or self.request.user.is_superuser
-
-        if all_evaluations == 'true' and is_admin:
-            pass # Admin requesting all evaluations in the system
-        elif mine == 'true' or not is_admin:
-            qs = qs.filter(employee=employee)
-        else:
-            # For staff/admin, allow querying other employees
-            target_emp_id = self.request.query_params.get('employee') or self.request.query_params.get('employee_id')
-            all_evals = self.request.query_params.get('all_evaluations')
-            if target_emp_id:
-                qs = qs.filter(employee_id=target_emp_id)
-            elif all_evals == 'true':
-                pass
-            else:
-                # Let manager see managees
-                qs = qs.filter(Q(employee=employee) | Q(manager=employee))
-            
-        if cycle_id:
-            qs = qs.filter(cycle_id=cycle_id)
-            
-        return qs
-
-    def perform_create(self, serializer):
-        try:
-            employee = self.request.user.employee_profile
-        except Exception:
-            raise ValidationError("You must have an employee profile to create an evaluation.")
-        
-        # Determine manager
-        manager = employee.reporting_manager
-        
-        # Check if already exists for this cycle
-        cycle = serializer.validated_data.get('cycle')
-        if AppraisalEvaluation.objects.filter(employee=employee, cycle=cycle).exists():
-            raise ValidationError("An appraisal evaluation already exists for this cycle.")
-            
-        serializer.save(employee=employee, manager=manager, status='draft')
-
-    @action(detail=True, methods=['post'])
-    def save_answers(self, request, pk=None):
-        evaluation = self.get_object()
-        
-        # Check permissions
-        try:
-            employee = request.user.employee_profile
-        except Exception:
-            return Response({"detail": "Employee profile required."}, status=403)
-            
-        if evaluation.employee != employee and evaluation.manager != employee:
-            raise PermissionDenied("You do not have permission to edit this evaluation.")
-            
-        # Check deadline and extension
-        from django.utils import timezone
-        deadline = evaluation.cycle.self_appraisal_deadline
-        if deadline and timezone.now() > deadline:
-            from employee.models import AppraisalExtension
-            has_extension = AppraisalExtension.objects.filter(
-                cycle=evaluation.cycle,
-                employee=employee,
-                status='approved',
-                original_deadline=deadline,
-                extended_deadline__gt=timezone.now()
-            ).exists()
-            if not has_extension:
-                return Response({"detail": f"Self appraisal deadline ({deadline.strftime('%d %b %Y, %I:%M %p')}) has passed. Contact HR for extension."}, status=400)
-
-        answers_data = request.data.get('answers', [])
-        is_submit = request.data.get('submit', False) # True if final submit
-        
-        # Save each answer
-        for ans in answers_data:
-            q_id = ans.get('question_id')
-            rating = ans.get('rating_score')
-            comment = ans.get('comment', '')
-            
-            question = get_object_or_404(AppraisalQuestion, id=q_id)
-            
-            # Create or update answer
-            AppraisalAnswer.objects.update_or_create(
-                evaluation=evaluation,
-                question=question,
-                submitted_by=employee,
-                defaults={
-                    'rating_score': rating,
-                    'comment': comment
-                }
-            )
-            
-        if is_submit:
-            self_answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='self')
-            ratings = [a.rating_score for a in self_answers if a.rating_score is not None]
-            if ratings:
-                evaluation.self_overall_rating = sum(ratings) / len(ratings)
-            evaluation.status = 'submitted_self'
-            evaluation.save(update_fields=['self_overall_rating', 'status'])
-
-        # Return serialized evaluation
-        return Response(self.get_serializer(evaluation).data)
-
-    @action(detail=False, methods=['post'])
-    def submit_feedback(self, request):
-        """Peer / Manager / HR submits answers against a target employee's evaluation."""
-        try:
-            reviewer = request.user.employee_profile
-        except Exception:
-            return Response({"detail": "Employee profile required."}, status=403)
-
-        target_id = request.data.get('target_employee_id')
-        cycle_id = request.data.get('cycle_id')
-        role_type = request.data.get('role_type')
-        answers_data = request.data.get('answers', [])
-
-        if not all([target_id, cycle_id, role_type]):
-            return Response({"detail": "target_employee_id, cycle_id and role_type are required."}, status=400)
-
-        from app.models import Employee as EmpModel
-        target = get_object_or_404(EmpModel, id=target_id)
-        cycle = get_object_or_404(AppraisalCycle, id=cycle_id)
-
-        # Check deadline and extension
-        if role_type in ['peer', 'manager']:
-            from django.utils import timezone
-            deadline = cycle.peer_deadline if role_type == 'peer' else cycle.manager_eval_deadline
-            if deadline and timezone.now() > deadline:
-                from employee.models import AppraisalExtension
-                has_extension = AppraisalExtension.objects.filter(
-                    cycle=cycle,
-                    employee=reviewer,
-                    status='approved',
-                    original_deadline=deadline,
-                    extended_deadline__gt=timezone.now()
-                ).exists()
-                if not has_extension:
-                    role_label = "Peer appraisal" if role_type == 'peer' else "Manager evaluation"
-                    return Response({"detail": f"{role_label} deadline ({deadline.strftime('%d %b %Y, %I:%M %p')}) has passed. Contact HR for extension."}, status=400)
-
-        evaluation, _ = AppraisalEvaluation.objects.get_or_create(
-            employee=target, cycle=cycle, defaults={'status': 'draft'}
-        )
-
-        # Prevent duplicate HR submission – once HR has submitted, block re-entry
-        if role_type == 'hr':
-            already_submitted = AppraisalAnswer.objects.filter(
-                evaluation=evaluation, question__role_type='hr'
-            ).exists()
-            if already_submitted:
-                return Response(
-                    {"detail": "HR appraisal has already been submitted for this employee. It cannot be edited."},
-                    status=400
-                )
-
-        for ans in answers_data:
-            q_id = ans.get('question_id')
-            rating = ans.get('rating_score')
-            comment = ans.get('comment', '')
-            question = get_object_or_404(AppraisalQuestion, id=q_id, cycle=cycle, role_type=role_type)
-            AppraisalAnswer.objects.update_or_create(
-                evaluation=evaluation, question=question, submitted_by=reviewer,
-                defaults={'rating_score': rating, 'comment': comment}
-            )
-
-        # Recalculate overall ratings after answers are created
-        if role_type == 'self':
-            self_answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='self')
-            self_ratings = [a.rating_score for a in self_answers if a.rating_score is not None]
-            if self_ratings:
-                evaluation.self_overall_rating = sum(self_ratings) / len(self_ratings)
-            evaluation.status = 'submitted_self'
-            evaluation.save(update_fields=['self_overall_rating', 'status'])
-        elif role_type == 'manager':
-            mgr_answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='manager')
-            mgr_ratings = [a.rating_score for a in mgr_answers if a.rating_score is not None]
-            if mgr_ratings:
-                evaluation.manager_overall_rating = sum(mgr_ratings) / len(mgr_ratings)
-            evaluation.status = 'submitted_manager'
-            evaluation.save(update_fields=['manager_overall_rating', 'status'])
-        elif role_type == 'hr':
-            hr_answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='hr')
-            hr_ratings = [a.rating_score for a in hr_answers if a.rating_score is not None]
-            if hr_ratings:
-                evaluation.hr_overall_rating = sum(hr_ratings) / len(hr_ratings)
-            evaluation.status = 'completed'
-            evaluation.save(update_fields=['hr_overall_rating', 'status'])
-
-        return Response({"detail": f"{role_type} feedback submitted for {target}.", "evaluation_id": evaluation.id})
-
-    @action(detail=False, methods=['post'])
-    def apply_salary_hike(self, request):
-        """
-        Apply salary hike to one or more employees based on their perf_score
-        and the SalaryHikeConfig bands for their cycle.
-
-        Body: { evaluation_ids: [int, ...] }   — bulk (pass [] for none)
-              OR omit evaluation_ids to auto-apply to all evals in the cycle.
-              cycle_id is required.
-        """
-        from app.models import Employee as EmpModel
-
-        cycle_id = request.data.get('cycle_id')
-        eval_ids  = request.data.get('evaluation_ids')   # None = apply all in cycle
-
-        if not cycle_id:
-            return Response({"detail": "cycle_id is required."}, status=400)
-
-        cycle = get_object_or_404(AppraisalCycle, id=cycle_id)
-
-        # Load hike bands for this cycle
-        bands = list(SalaryHikeConfig.objects.filter(cycle=cycle).order_by('-min_rating'))
-        if not bands:
-            return Response({"detail": "No salary hike config found for this cycle."}, status=400)
-
-        def hike_pct_for_score(score):
-            if score is None:
-                return None
-            for band in bands:
-                if float(band.min_rating) <= float(score) <= float(band.max_rating):
-                    return float(band.recommended_hike_percentage)
-            return None
-
-        # Resolve evaluations
-        qs = AppraisalEvaluation.objects.filter(cycle=cycle).select_related('employee').prefetch_related('answers__question')
-        if eval_ids is not None:
-            qs = qs.filter(id__in=eval_ids)
-
-        results = []
-        for ev in qs:
-            # Compute perf_score inline (same logic as serializer)
-            answers = list(ev.answers.all())
-            def role_avg(rt):
-                vals = [float(a.rating_score) for a in answers
-                        if a.question.role_type == rt and a.rating_score is not None]
-                return sum(vals) / len(vals) if vals else None
-
-            candidates = [
-                float(ev.self_overall_rating)    if ev.self_overall_rating    is not None else None,
-                float(ev.manager_overall_rating) if ev.manager_overall_rating is not None else None,
-                role_avg('peer'),
-                float(ev.hr_overall_rating)      if ev.hr_overall_rating      is not None else None,
-            ]
-            valid = [v for v in candidates if v is not None]
-            perf_score = round(sum(valid) / len(valid), 2) if valid else None
-
-            # Require all three core feedback types to be present
-            has_peer = any(a.question.role_type == 'peer' and a.rating_score is not None for a in answers)
-            if ev.self_overall_rating is None or ev.manager_overall_rating is None or not has_peer:
-                results.append({"evaluation_id": ev.id, "employee_id": ev.employee_id,
-                                 "skipped": True, "reason": "Incomplete feedback (needs self + manager + peer)"})
-                continue
-
-            hike = hike_pct_for_score(perf_score)
-            if hike is None:
-                results.append({"evaluation_id": ev.id, "employee_id": ev.employee_id,
-                                 "skipped": True, "reason": "No matching hike band for score"})
-                continue
-
-            emp = ev.employee
-            old_salary = float(emp.basic_salary or 0)
-            new_salary  = round(old_salary * (1 + hike / 100), 2)
-            EmpModel.objects.filter(id=emp.id).update(basic_salary=new_salary)
-
-            results.append({
-                "evaluation_id":  ev.id,
-                "employee_id":    emp.id,
-                "employee_name":  emp.full_name or f"{emp.first_name} {emp.last_name}".strip(),
-                "perf_score":     perf_score,
-                "hike_percent":   hike,
-                "old_basic":      old_salary,
-                "new_basic":      new_salary,
-                "applied":        True,
-            })
-
-        return Response({"cycle": cycle.name, "results": results})
-
-    @action(detail=False, methods=['get'])
-    def my_feedback_targets(self, request):
-        """
-        Returns the list of employees the current user must give feedback to
-        in the active appraisal cycle, split by role_type.
-        - manager : direct reportees (reporting_manager = me)
-        - peer    : MultiRater mappings for this cycle where reviewer = me;
-                    falls back to ALL company employees (minus self) if none exist
-        """
-        try:
-            me = request.user.employee_profile
-        except Exception:
-            return Response({"detail": "Employee profile required."}, status=403)
-
-        cycle_id = request.query_params.get('cycle')
-        if cycle_id:
-            cycle = get_object_or_404(AppraisalCycle, id=cycle_id)
-        else:
-            cycle = AppraisalCycle.objects.filter(status='active').first()
-
-        if not cycle:
-            return Response({"cycle": None, "targets": []})
-
-        from app.models import Employee as EmpModel
-
-        # Pre-fetch all answers submitted by ME in this cycle (single query)
-        my_answers = AppraisalAnswer.objects.filter(
-            submitted_by=me,
-            evaluation__cycle=cycle
-        ).select_related('question', 'evaluation__employee')
-
-        # Group by (evaluation.employee_id, question.role_type)
-        from collections import defaultdict
-        ans_by_emp_role = defaultdict(list)
-        for a in my_answers:
-            key = (a.evaluation.employee_id, a.question.role_type)
-            ans_by_emp_role[key].append({
-                "question_id":   a.question.id,
-                "question_text": a.question.question_text,
-                "question_type": a.question.question_type,
-                "max_score":     a.question.max_score,
-                "rating_score":  float(a.rating_score) if a.rating_score is not None else None,
-                "comment":       a.comment,
-            })
-
-        def emp_dict(emp, relation):
-            desig = emp.designation.designation_name if emp.designation else ''
-            dept  = emp.department.department_name  if emp.department  else ''
-            initials = ((emp.first_name or '')[:1] + (emp.last_name or '')[:1]).upper() or '?'
-            role_type = relation  # same value for the key
-            submitted_answers = ans_by_emp_role.get((emp.id, role_type), [])
-            return {
-                "id": emp.id,
-                "name": emp.full_name or f"{emp.first_name} {emp.last_name}".strip() or "—",
-                "initials": initials,
-                "designation": desig,
-                "department": dept,
-                "relation": relation,
-                "already_submitted": len(submitted_answers) > 0,
-                "submitted_answers": submitted_answers,
-            }
-
-        targets = []
-
-        role_types = set(AppraisalQuestion.objects.filter(cycle=cycle).values_list('role_type', flat=True))
-
-        # 1. Self — current user always appears if cycle has self questions
-        if 'self' in role_types:
-            targets.append(emp_dict(me, 'self'))
-
-        # 2. Manager targets — employees whose reporting_manager is me
-        if 'manager' in role_types:
-            reportees = EmpModel.objects.filter(reporting_manager=me).select_related('designation', 'department')
-            for emp in reportees:
-                targets.append(emp_dict(emp, 'manager'))
-
-        # 3. Peer targets — explicit MultiRater mappings (set by admin in Multi-Rater Selection)
-        if 'peer' in role_types:
-            mappings = MultiRaterMapping.objects.filter(cycle=cycle, reviewer=me).select_related(
-                'employee__designation', 'employee__department'
-            )
-            for m in mappings:
-                targets.append(emp_dict(m.employee, 'peer'))
-
-        return Response({
-            "cycle_id": cycle.id,
-            "cycle_name": cycle.name,
-            "targets": targets,
-            "role_types": list(role_types),
-            "my_employee_id": me.id
-        })
-
-
-class AppraisalQuestionViewSet(viewsets.ModelViewSet):
-    queryset = AppraisalQuestion.objects.select_related('cycle').order_by('id')
-    serializer_class = AppraisalQuestionSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        qs = self.queryset.all()
-        cycle = self.request.query_params.get('cycle')
-        role_type = self.request.query_params.get('role_type')
-        if cycle:
-            qs = qs.filter(cycle_id=cycle)
-        if role_type:
-            qs = qs.filter(role_type=role_type)
-        return qs
-
-
-class EmployeeKRATasksAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        employee_id = request.query_params.get('employee_id')
-        if not employee_id:
-            return Response({"detail": "employee_id is required"}, status=status.HTTP_400_BAD_REQUEST)
-            
-        tasks = Task.objects.filter(assignments__employee_id=employee_id, kra__isnull=False).select_related('kra__kra_master')
-        data = []
-        for t in tasks:
-            data.append({
-                'id': t.id,
-                'title': t.title,
-                'description': t.description,
-                'priority': t.priority,
-                'status': t.status,
-                'deadline': t.deadline.strftime('%Y-%m-%d') if t.deadline else None,
-                'kra_id': t.kra_id,
-                'kra_title': t.kra.kra_master.title if t.kra and t.kra.kra_master else None
-            })
-        return Response(data)
-
-    def post(self, request):
-        employee_id = request.data.get('employee_id')
-        kra_id = request.data.get('kra_id')
-        title = request.data.get('title')
-        description = request.data.get('description')
-        priority = request.data.get('priority', 'medium')
-        deadline = request.data.get('deadline')
-
-        if not (employee_id and kra_id and title and deadline):
-            return Response({"detail": "Missing required fields"}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            creator = request.user.employee_profile
-        except Employee.DoesNotExist:
-            creator = Employee.objects.first()
-
-        task = Task.objects.create(
-            title=title,
-            description=description,
-            created_by=creator,
-            priority=priority,
-            status='todo',
-            deadline=deadline,
-            kra_id=kra_id
-        )
-
-        TaskAssignment.objects.create(
-            task=task,
-            employee_id=employee_id,
-            role='owner',
-            status='todo'
-        )
-
-        return Response({
-            'id': task.id,
-            'title': task.title,
-            'description': task.description,
-            'priority': task.priority,
-            'status': task.status,
-            'deadline': task.deadline.strftime('%Y-%m-%d') if task.deadline else None,
-            'kra_id': task.kra_id
-        }, status=status.HTTP_201_CREATED)
-
-
-
-class HRDirectAppraisalAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        # 1. Verify user is staff (admin/hr)
-        if not (request.user.is_staff or getattr(request.user, 'role', '') in ['admin', 'hr']):
-            raise PermissionDenied("You do not have permission to view HR appraisals.")
-
-        # 2. Get active cycle
-        active_cycle = AppraisalCycle.objects.filter(status='active').first()
-        if not active_cycle:
-            return Response({"detail": "There is no active appraisal cycle configured."}, status=400)
-
-        # 3. Check for specific employee details
-        employee_id = request.query_params.get('employee_id')
-        if employee_id:
-            target_emp = get_object_or_404(Employee, id=employee_id)
-            
-            # Fetch HR specific questions
-            hr_questions = AppraisalQuestion.objects.filter(cycle=active_cycle, role_type='hr')
-            
-            # Fetch existing answers
-            evaluation = AppraisalEvaluation.objects.filter(employee=target_emp, cycle=active_cycle).first()
-            answers = []
-            is_completed = False
-            
-            if evaluation:
-                answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='hr')
-                # If we have answers for all configured HR questions, mark as completed
-                hr_questions_count = hr_questions.count()
-                if hr_questions_count > 0 and answers.count() >= hr_questions_count:
-                    is_completed = True
-            
-            # Map questions to their answers
-            answers_map = {ans.question_id: ans for ans in answers}
-            
-            questions_data = []
-            for q in hr_questions:
-                ans = answers_map.get(q.id)
-                questions_data.append({
-                    "id": q.id,
-                    "question_text": q.question_text,
-                    "question_type": q.question_type,
-                    "max_score": q.max_score,
-                    "rating_score": float(ans.rating_score) if ans and ans.rating_score is not None else None,
-                    "comment": ans.comment if ans else ""
-                })
-                
-            return Response({
-                "is_completed": is_completed,
-                "questions": questions_data
-            })
-
-        # 4. Otherwise, return list of employees and their HR appraisal status
-        employees = Employee.objects.filter(is_active=True, user__role='employee').select_related(
-            'department', 'designation'
-        )
-        
-        evaluations = AppraisalEvaluation.objects.filter(cycle=active_cycle).prefetch_related('answers__question')
-        eval_map = {ev.employee_id: ev for ev in evaluations}
-        
-        hr_questions_count = AppraisalQuestion.objects.filter(cycle=active_cycle, role_type='hr').count()
-        
-        data = []
-        for emp in employees:
-            ev = eval_map.get(emp.id)
-            is_completed = False
-            if ev and hr_questions_count > 0:
-                hr_ans_count = ev.answers.filter(question__role_type='hr').count()
-                if hr_ans_count >= hr_questions_count:
-                    is_completed = True
-            
-            data.append({
-                'id': emp.id,
-                'employee_id': emp.employee_id,
-                'full_name': f"{emp.first_name} {emp.last_name}".strip(),
-                'department_name': emp.department.department_name if emp.department else None,
-                'designation_name': emp.designation.designation_name if emp.designation else None,
-                'initials': ((emp.first_name or '')[:1] + (emp.last_name or '')[:1]).upper(),
-                'status': 'Completed' if is_completed else 'Pending'
-            })
-            
-        return Response(data)
-
-    def post(self, request):
-        if not (request.user.is_staff or getattr(request.user, 'role', '') in ['admin', 'hr']):
-            raise PermissionDenied("You do not have permission to submit HR appraisals.")
-
-        active_cycle = AppraisalCycle.objects.filter(status='active').first()
-        if not active_cycle:
-            return Response({"detail": "There is no active appraisal cycle configured."}, status=400)
-
-        employee_id = request.data.get('employee_id')
-        answers_data = request.data.get('answers', [])
-        
-        if not employee_id:
-            return Response({"detail": "employee_id is required."}, status=400)
-            
-        target_emp = get_object_or_404(Employee, id=employee_id)
-        
-        # Get or create evaluation
-        evaluation, _ = AppraisalEvaluation.objects.get_or_create(
-            employee=target_emp, cycle=active_cycle, defaults={'status': 'draft'}
-        )
-        
-        # Determine manager
-        if not evaluation.manager:
-            evaluation.manager = target_emp.reporting_manager
-            evaluation.save(update_fields=['manager'])
-            
-        try:
-            reviewer = request.user.employee_profile
-        except Exception:
-            return Response({"detail": "Reviewer employee profile required."}, status=403)
-
-        # Save answers
-        for ans in answers_data:
-            q_id = ans.get('question_id')
-            rating = ans.get('rating_score')
-            comment = ans.get('comment', '')
-            
-            question = get_object_or_404(AppraisalQuestion, id=q_id, cycle=active_cycle, role_type='hr')
-            
-            AppraisalAnswer.objects.update_or_create(
-                evaluation=evaluation,
-                question=question,
-                submitted_by=reviewer,
-                defaults={
-                    'rating_score': rating,
-                    'comment': comment
-                }
-            )
-            
-        # Recalculate HR overall rating if there are ratings
-        hr_answers = AppraisalAnswer.objects.filter(evaluation=evaluation, question__role_type='hr')
-        ratings = [float(a.rating_score) for a in hr_answers if a.rating_score is not None]
-        if ratings:
-            evaluation.hr_overall_rating = sum(ratings) / len(ratings)
-            
-        # Update evaluation status
-        evaluation.status = 'completed'
-        evaluation.save()
-        
-        return Response({"success": True})
-
-
-class CourseCategoryViewSet(viewsets.ModelViewSet):
-    queryset = CourseCategory.objects.all()
-    serializer_class = CourseCategorySerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter]
-    search_fields = ['name', 'description']
-
-
-class EmployeeOptionsAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        user_emp = getattr(request.user, 'employee_profile', None)
-        if user_emp and user_emp.company:
-            employees = Employee.objects.filter(company=user_emp.company, is_active=True)
-        else:
-            employees = Employee.objects.filter(is_active=True)
-        serializer = ReportingManagerSerializer(employees, many=True)
-        return Response(serializer.data)
-
-
-class CourseViewSet(viewsets.ModelViewSet):
-    queryset = Course.objects.all()
-    serializer_class = CourseSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['title', 'description']
-    filterset_fields = ['category', 'difficulty_level', 'status', 'is_compliance']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return Course.objects.none()
-        return Course.objects.filter(created_by__company=user_emp.company)
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        serializer.save(created_by=user_emp)
-
-    @action(detail=True, methods=['get'], url_path='certificate-preview')
-    def certificate_preview(self, request, pk=None):
-        from types import SimpleNamespace
-        from django.http import HttpResponse
-        from django.utils import timezone
-        from app.utils import generate_certificate_pdf
-
-        course = self.get_object()
-        user_emp = getattr(request.user, 'employee_profile', None)
-        sample_employee = SimpleNamespace(
-            full_name='Sample Employee',
-            company=getattr(user_emp, 'company', None),
-        )
-        pdf_buffer = generate_certificate_pdf(
-            sample_employee, course, 'CERT-SAMPLE-00000000', timezone.now().date(), request=request
-        )
-        response = HttpResponse(pdf_buffer.read(), content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="certificate_preview_{course.id}.pdf"'
-        return response
-
-
-class CourseContentViewSet(viewsets.ModelViewSet):
-    queryset = CourseContent.objects.all()
-    serializer_class = CourseContentSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        course_id = self.request.query_params.get('course_id')
-        if course_id:
-            return CourseContent.objects.filter(course_id=course_id).order_by('sequence', 'id')
-        return CourseContent.objects.all().order_by('sequence', 'id')
-
-
-class LearningPathViewSet(viewsets.ModelViewSet):
-    queryset = LearningPath.objects.all()
-    serializer_class = LearningPathSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter]
-    search_fields = ['title', 'description']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return LearningPath.objects.none()
-        return LearningPath.objects.filter(created_by__company=user_emp.company).order_by('-id')
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        serializer.save(created_by=user_emp)
-
-
-class LearningPathCourseViewSet(viewsets.ModelViewSet):
-    queryset = LearningPathCourse.objects.all()
-    serializer_class = LearningPathCourseSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        learning_path_id = self.request.query_params.get('learning_path_id')
-        if learning_path_id:
-            return LearningPathCourse.objects.filter(learning_path_id=learning_path_id).order_by('sequence', 'id')
-        return LearningPathCourse.objects.all().order_by('sequence', 'id')
-
-
-class LearningPathAssignmentViewSet(viewsets.ModelViewSet):
-    queryset = LearningPathAssignment.objects.all()
-    serializer_class = LearningPathAssignmentSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'learning_path__title']
-    filterset_fields = ['learning_path', 'employee']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return LearningPathAssignment.objects.none()
-        is_admin_or_manager = self.request.user.is_superuser or getattr(self.request.user, 'role', '') in ['admin', 'manager']
-        if is_admin_or_manager:
-            qs = LearningPathAssignment.objects.filter(employee__company=user_emp.company).order_by('-id')
-        else:
-            qs = LearningPathAssignment.objects.filter(employee=user_emp).order_by('-id')
-        status_filter = self.request.query_params.get('status')
-        if status_filter:
-            qs = qs.filter(status=status_filter)
-        return qs
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        serializer.save(assigned_by=user_emp)
-
-
-class ComplianceAssignmentViewSet(viewsets.ModelViewSet):
-    queryset = ComplianceAssignment.objects.all()
-    serializer_class = ComplianceAssignmentSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'course__title']
-    filterset_fields = ['course', 'employee', 'status']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return ComplianceAssignment.objects.none()
-
-        # Auto-update overdue records
-        from datetime import date
-        ComplianceAssignment.objects.filter(
-            employee__company=user_emp.company,
-            status='pending',
-            due_date__lt=date.today()
-        ).update(status='overdue')
-
-        is_admin_or_manager = self.request.user.is_superuser or getattr(self.request.user, 'role', '') in ['admin', 'manager']
-        if is_admin_or_manager:
-            qs = ComplianceAssignment.objects.filter(employee__company=user_emp.company).order_by('-id')
-        else:
-            qs = ComplianceAssignment.objects.filter(employee=user_emp).order_by('-id')
-        status_filter = self.request.query_params.get('status')
-        if status_filter:
-            qs = qs.filter(status=status_filter)
-        return qs
-
-
-class CertificateViewSet(viewsets.ModelViewSet):
-    queryset = Certificate.objects.all()
-    serializer_class = CertificateSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['certificate_name', 'certificate_number', 'employee__first_name', 'employee__last_name']
-    filterset_fields = ['employee', 'course', 'status', 'source']
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return Certificate.objects.none()
-        if self.request.query_params.get('mine') == 'true':
-            return Certificate.objects.filter(employee=user_emp).order_by('-issue_date')
-        is_admin_or_manager = self.request.user.is_superuser or getattr(self.request.user, 'role', '') in ['admin', 'manager']
-        if is_admin_or_manager:
-            return Certificate.objects.filter(employee__company=user_emp.company).order_by('-issue_date')
-        return Certificate.objects.filter(employee=user_emp).order_by('-issue_date')
-
-
-class CertificateSignatureViewSet(viewsets.ModelViewSet):
-    queryset = CertificateSignature.objects.all()
-    serializer_class = CertificateSignatureSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return CertificateSignature.objects.none()
-        return CertificateSignature.objects.filter(company=user_emp.company)
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        if CertificateSignature.objects.filter(company=user_emp.company).exists():
-            raise serializers.ValidationError("A signature already exists for your company. Edit or delete it first.")
-        serializer.save(company=user_emp.company, uploaded_by=user_emp)
-
-
-class TrainingRequestViewSet(viewsets.ModelViewSet):
-    queryset = TrainingRequest.objects.all()
-    serializer_class = TrainingRequestSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'course__title', 'custom_course_title', 'reason']
-    filterset_fields = ['employee', 'course', 'manager_status', 'admin_status']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return TrainingRequest.objects.none()
-
-        role = getattr(self.request.user, 'role', '')
-        is_manager = bool(user_emp.reportees.exists()) or role == 'manager'
-        qs = TrainingRequest.objects.filter(employee__company=user_emp.company).order_by('-created_at')
-
-        if role == 'admin' or self.request.user.is_superuser:
-            qs = qs
-        elif is_manager:
-            qs = qs.filter(Q(employee=user_emp) | Q(employee__reporting_manager=user_emp) | Q(manager=user_emp))
-        else:
-            qs = qs.filter(employee=user_emp)
-
-        status_param = self.request.query_params.get('status') or self.request.query_params.get('final_status')
-        if status_param:
-            if status_param == 'approved':
-                qs = qs.filter(Q(manager_status='approved') | Q(admin_status='approved'))
-            elif status_param == 'rejected':
-                qs = qs.filter(Q(manager_status='rejected') | Q(admin_status='rejected'))
-            elif status_param == 'pending':
-                qs = qs.filter(manager_status='pending', admin_status='pending')
-            elif status_param == 'all':
-                qs = qs
-
-        budget_param = self.request.query_params.get('budget_required')
-        if budget_param is not None:
-            if budget_param.lower() in {'true', '1', 'yes'}:
-                qs = qs.filter(budget_required=True)
-            elif budget_param.lower() in {'false', '0', 'no'}:
-                qs = qs.filter(budget_required=False)
-
-        return qs
-
-    def perform_create(self, serializer):
-        from notifications.models import UserNotification
-        from app.models import UserRegister
-
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        manager = getattr(user_emp, 'reporting_manager', None)
-        instance = serializer.save(employee=user_emp, manager=manager)
-
-        course_title = instance.course.title if instance.course else instance.custom_course_title
-        emp_name = user_emp.full_name
-        default_sender = UserRegister.objects.filter(role='admin', company=user_emp.company).first()
-
-        # Notify the reporting manager
-        if manager and getattr(manager, 'user', None):
-            try:
-                UserNotification.objects.create(
-                    recipient=manager,
-                    title="📚 New Enrollment Request",
-                    message=f"{emp_name} has requested enrollment in \"{course_title}\". Please review and approve or reject.",
-                    related_object_id=instance.id,
-                    sender=default_sender,
-                )
-            except Exception:
-                pass
-
-        # Notify all company admins
-        admin_users = UserRegister.objects.filter(company=user_emp.company, role='admin')
-        for admin_user in admin_users:
-            admin_emp = getattr(admin_user, 'employee_profile', None)
-            if admin_emp and admin_emp != manager:
-                try:
-                    UserNotification.objects.create(
-                        recipient=admin_emp,
-                        title="📚 New Enrollment Request",
-                        message=f"{emp_name} has requested enrollment in \"{course_title}\". Please review and approve or reject.",
-                        related_object_id=instance.id,
-                        sender=default_sender,
-                    )
-                except Exception:
-                    pass
-
-    def perform_update(self, serializer):
-        from notifications.models import UserNotification
-        from app.models import UserRegister
-
-        # Read old values directly from the database to avoid in-memory reference issues
-        old_values = TrainingRequest.objects.filter(pk=serializer.instance.pk).values('manager_status', 'admin_status').first()
-        old_manager_status = old_values['manager_status'] if old_values else 'pending'
-        old_admin_status = old_values['admin_status'] if old_values else 'pending'
-
-        instance = serializer.save()
-
-        new_manager_status = instance.manager_status
-        new_admin_status = instance.admin_status
-
-        # Determine if a new decision was just made
-        manager_just_decided = (old_manager_status == 'pending' and new_manager_status in ('approved', 'rejected'))
-        admin_just_decided = (old_admin_status == 'pending' and new_admin_status in ('approved', 'rejected'))
-
-        if not manager_just_decided and not admin_just_decided:
-            return
-
-        # Admin approval is final; manager approval is optional and only applies when admin has not decided.
-        if new_admin_status in ('approved', 'rejected'):
-            final_status = new_admin_status
-            decided_by = 'admin'
-        elif new_manager_status in ('approved', 'rejected'):
-            final_status = new_manager_status
-            decided_by = 'manager'
-        else:
-            return
-
-        employee = instance.employee
-        course_title = instance.course.title if instance.course else instance.custom_course_title
-        default_sender = UserRegister.objects.filter(role='admin', company=employee.company).first()
-
-        if final_status == 'approved':
-            # Auto-create enrollment if linked to a catalog course
-            if instance.course:
-                if not Enrollment.objects.filter(employee=employee, course=instance.course).exists():
-                    Enrollment.objects.create(
-                        employee=employee,
-                        course=instance.course,
-                        enrolled_by=decided_by,
-                        enrolled_by_employee=getattr(self.request.user, 'employee_profile', None),
-                        status='enrolled',
-                    )
-
-            # Notify the employee
-            try:
-                UserNotification.objects.create(
-                    recipient=employee,
-                    title="✅ Enrollment Approved",
-                    message=f"Your enrollment request for \"{course_title}\" has been approved by {decided_by}. You can now access the course.",
-                    related_object_id=instance.id,
-                    sender=default_sender,
-                )
-            except Exception:
-                pass
-
-        elif final_status == 'rejected':
-            # Notify the employee
-            try:
-                UserNotification.objects.create(
-                    recipient=employee,
-                    title="❌ Enrollment Rejected",
-                    message=f"Your enrollment request for \"{course_title}\" has been rejected by {decided_by}. You may submit a new request if needed.",
-                    related_object_id=instance.id,
-                    sender=default_sender,
-                )
-            except Exception:
-                pass
-
-
-
-class TrainingSessionViewSet(viewsets.ModelViewSet):
-    queryset = TrainingSession.objects.all()
-    serializer_class = TrainingSessionSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['title', 'location', 'meeting_link', 'course__title']
-    filterset_fields = ['course', 'session_type']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return TrainingSession.objects.none()
-        qs = TrainingSession.objects.filter(course__created_by__company=user_emp.company).order_by('start_datetime')
-        session_type = self.request.query_params.get('session_type')
-        if session_type:
-            qs = qs.filter(session_type=session_type)
-        status_filter = self.request.query_params.get('status')
-        if status_filter:
-            qs = qs.filter(status=status_filter)
-        return qs
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        serializer.save(created_by=user_emp)
-
-
-class SessionAttendanceViewSet(viewsets.ModelViewSet):
-    queryset = SessionAttendance.objects.all()
-    serializer_class = SessionAttendanceSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'session__title']
-    filterset_fields = ['session', 'employee', 'status']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return SessionAttendance.objects.none()
-        
-        session_id = self.request.query_params.get('session_id')
-        if session_id:
-            return SessionAttendance.objects.filter(
-                session_id=session_id,
-                employee__company=user_emp.company
-            ).order_by('employee__first_name')
-            
-        return SessionAttendance.objects.filter(employee__company=user_emp.company).order_by('-id')
-
-
-class AssessmentViewSet(viewsets.ModelViewSet):
-    queryset = Assessment.objects.all()
-    serializer_class = AssessmentSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['title', 'course__title']
-    filterset_fields = ['course', 'assessment_type']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return Assessment.objects.none()
-        return Assessment.objects.filter(course__created_by__company=user_emp.company).order_by('-id')
-
-
-class AssessmentQuestionViewSet(viewsets.ModelViewSet):
-    queryset = AssessmentQuestion.objects.all()
-    serializer_class = AssessmentQuestionSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        assessment_id = self.request.query_params.get('assessment_id')
-        if assessment_id:
-            return AssessmentQuestion.objects.filter(assessment_id=assessment_id).order_by('id')
-        return AssessmentQuestion.objects.all().order_by('id')
-
-
-class AssessmentAttemptViewSet(viewsets.ModelViewSet):
-    queryset = AssessmentAttempt.objects.all()
-    serializer_class = AssessmentAttemptSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'assessment__title']
-    filterset_fields = ['assessment', 'employee', 'is_passed']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return AssessmentAttempt.objects.none()
-        
-        user = self.request.user
-        is_admin_or_manager = user.is_superuser or getattr(user, 'role', '') in ['admin', 'manager']
-        
-        qs = AssessmentAttempt.objects.filter(employee__company=user_emp.company)
-        if not is_admin_or_manager:
-            qs = qs.filter(employee=user_emp)
-
-        assessment_id = self.request.query_params.get('assessment_id')
-        if assessment_id:
-            qs = qs.filter(assessment_id=assessment_id)
-
-        return qs.order_by('-started_at')
-
-    def perform_create(self, serializer):
-        from django.utils import timezone
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        assessment = serializer.validated_data.get('assessment')
-        enrollment = serializer.validated_data.get('enrollment')
-        if enrollment is not None:
-            total_contents = CourseContent.objects.filter(course=enrollment.course).count()
-            if total_contents:
-                completed = LessonProgress.objects.filter(enrollment=enrollment, is_completed=True).count()
-                if completed < total_contents:
-                    raise serializers.ValidationError("Complete all lessons before attempting this quiz.")
-        existing_attempts = AssessmentAttempt.objects.filter(employee=user_emp, assessment=assessment).count()
-        attempt_number = existing_attempts + 1
-        instance = serializer.save(employee=user_emp, attempt_number=attempt_number, submitted_at=timezone.now())
-        if instance.is_passed and instance.enrollment is not None:
-            from .utils import issue_certificate_if_eligible
-            issue_certificate_if_eligible(instance.enrollment, request=self.request)
-
-
-
-class AssessmentAnswerViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = AssessmentAnswer.objects.all()
-    serializer_class = AssessmentAnswerSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        attempt_id = self.request.query_params.get('attempt_id')
-        if attempt_id:
-            return AssessmentAnswer.objects.filter(attempt_id=attempt_id).order_by('id')
-        return AssessmentAnswer.objects.all().order_by('id')
-
-
-class AssignmentViewSet(viewsets.ModelViewSet):
-    queryset = Assignment.objects.all()
-    serializer_class = AssignmentSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['title', 'course__title']
-    filterset_fields = ['course']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return Assignment.objects.none()
-        return Assignment.objects.filter(course__created_by__company=user_emp.company).order_by('-id')
-
-
-class AssignmentSubmissionViewSet(viewsets.ModelViewSet):
-    queryset = AssignmentSubmission.objects.all()
-    serializer_class = AssignmentSubmissionSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['employee__first_name', 'employee__last_name', 'assignment__title']
-    filterset_fields = ['assignment', 'employee', 'status']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return AssignmentSubmission.objects.none()
-
-        user = self.request.user
-        is_admin_or_manager = user.is_superuser or getattr(user, 'role', '') in ['admin', 'manager']
-
-        qs = AssignmentSubmission.objects.filter(employee__company=user_emp.company)
-        if not is_admin_or_manager:
-            qs = qs.filter(employee=user_emp)
-
-        assignment_id = self.request.query_params.get('assignment_id')
-        if assignment_id:
-            qs = qs.filter(assignment_id=assignment_id)
-
-        return qs.order_by('-submitted_at')
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        serializer.save(employee=user_emp)
-
-    def perform_update(self, serializer):
-        from django.utils import timezone
-        serializer.save(
-            status='graded',
-            graded_at=timezone.now()
-        )
-
-
-class EnrollmentViewSet(viewsets.ModelViewSet):
-    queryset = Enrollment.objects.all()
-    serializer_class = EnrollmentSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = [
-        'employee__first_name',
-        'employee__last_name',
-        'employee__employee_id',
-        'employee__email',
-        'employee__department__department_name',
-        'course__title'
-    ]
-    filterset_fields = ['course', 'status', 'employee']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return Enrollment.objects.none()
-        # Admin can view all, employee can only view their own
-        user = self.request.user
-        if user.is_superuser or getattr(user, 'role', '') in ['admin', 'manager']:
-            return Enrollment.objects.filter(employee__company=user_emp.company).order_by('-enrolled_at')
-        return Enrollment.objects.filter(employee=user_emp).order_by('-enrolled_at')
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        course_id = serializer.validated_data.get('course')
-        if Enrollment.objects.filter(employee=user_emp, course=course_id).exists():
-            raise serializers.ValidationError({"course": "You are already enrolled in this course."})
-        
-        serializer.save(
-            employee=user_emp,
-            status='enrolled',
-            enrolled_by='self'
-        )
-
-
-class LessonProgressViewSet(viewsets.ModelViewSet):
-    queryset = LessonProgress.objects.all()
-    serializer_class = LessonProgressSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ['enrollment']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return LessonProgress.objects.none()
-        user = self.request.user
-        if user.is_superuser or getattr(user, 'role', '') in ['admin', 'manager']:
-            return LessonProgress.objects.filter(enrollment__employee__company=user_emp.company).order_by('-id')
-        return LessonProgress.objects.filter(enrollment__employee=user_emp).order_by('-id')
-
-    def perform_create(self, serializer):
-        from django.utils import timezone
-        from .utils import issue_certificate_if_eligible
-        instance = serializer.save(
-            is_completed=True,
-            completed_at=timezone.now()
-        )
-        issue_certificate_if_eligible(instance.enrollment, request=self.request)
-
-
-class CourseReviewViewSet(viewsets.ModelViewSet):
-    queryset = CourseReview.objects.all()
-    serializer_class = CourseReviewSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['course__title', 'review_text']
-    filterset_fields = ['course', 'rating']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return CourseReview.objects.none()
-        # Employee sees only their own reviews; admin/manager sees all in company
-        is_admin_or_manager = self.request.user.is_superuser or getattr(self.request.user, 'role', '') in ['admin', 'manager']
-        if is_admin_or_manager:
-            qs = CourseReview.objects.filter(employee__company=user_emp.company).order_by('-created_at')
-        else:
-            qs = CourseReview.objects.filter(employee=user_emp).order_by('-created_at')
-        course_id = self.request.query_params.get('course_id')
-        if course_id:
-            qs = qs.filter(course_id=course_id)
-        rating_filter = self.request.query_params.get('rating')
-        if rating_filter:
-            qs = qs.filter(rating=rating_filter)
-        return qs
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        course_id = serializer.validated_data.get('course')
-        if CourseReview.objects.filter(employee=user_emp, course=course_id).exists():
-            raise serializers.ValidationError({"course": "You have already reviewed this course."})
-        if not Certificate.objects.filter(employee=user_emp, course_id=course_id).exists():
-            raise serializers.ValidationError({"course": "You can only review courses you have completed and earned a certificate for."})
-        serializer.save(employee=user_emp)
-
-
-class CourseWishlistViewSet(viewsets.ModelViewSet):
-    queryset = CourseWishlist.objects.all()
-    serializer_class = CourseWishlistSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = Pagination
-    filter_backends = [filters.SearchFilter, DjangoFilterBackend]
-    search_fields = ['course__title', 'course__description', 'course__category__name']
-    filterset_fields = ['course']
-
-    def get_queryset(self):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            return CourseWishlist.objects.none()
-        qs = CourseWishlist.objects.filter(employee=user_emp).order_by('-added_at')
-        category = self.request.query_params.get('category')
-        if category:
-            qs = qs.filter(course__category__name__iexact=category)
-        return qs
-
-    def perform_create(self, serializer):
-        user_emp = getattr(self.request.user, 'employee_profile', None)
-        if not user_emp:
-            raise serializers.ValidationError("No active employee profile associated with this user account.")
-        course_id = serializer.validated_data.get('course')
-        if CourseWishlist.objects.filter(employee=user_emp, course=course_id).exists():
-            raise serializers.ValidationError({"course": "This course is already in your wishlist."})
-        serializer.save(employee=user_emp)
-
-
-class LMSDashboardAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        now = timezone.now()
-
-        # ---- Core counts ----
-        courses_qs = Course.objects.all()
-        total_courses = courses_qs.count()
-        published_courses = courses_qs.filter(status='published').count()
-
-        enrollments_qs = Enrollment.objects.all()
-        total_enrollments = enrollments_qs.count()
-        completed_enrollments = enrollments_qs.filter(status='completed').count()
-        active_learners = enrollments_qs.values('employee_id').distinct().count()
-        avg_progress = enrollments_qs.aggregate(avg=Avg('progress_percentage'))['avg'] or 0
-
-        total_certificates = Certificate.objects.count()
-        valid_certificates = Certificate.objects.filter(status='valid').count()
-
-        compliance_qs = ComplianceAssignment.objects.all()
-        compliance_total = compliance_qs.count()
-        compliance_completed = compliance_qs.filter(status='completed').count()
-        compliance_completion_rate = round((compliance_completed / compliance_total) * 100, 1) if compliance_total else 0
-
-        avg_course_rating = CourseReview.objects.aggregate(avg=Avg('rating'))['avg'] or 0
-
-        # A request is still "pending" only until either the manager or admin
-        # makes a decision - only one approval is required, not both.
-        pending_training_requests = TrainingRequest.objects.filter(
-            manager_status='pending', admin_status='pending'
-        ).count()
-
-        completion_rate = round((completed_enrollments / total_enrollments) * 100, 1) if total_enrollments else 0
-
-        summary = {
-            'total_courses': total_courses,
-            'published_courses': published_courses,
-            'total_enrollments': total_enrollments,
-            'completed_enrollments': completed_enrollments,
-            'completion_rate': completion_rate,
-            'avg_progress': round(avg_progress, 1),
-            'active_learners': active_learners,
-            'total_certificates': total_certificates,
-            'valid_certificates': valid_certificates,
-            'compliance_completion_rate': compliance_completion_rate,
-            'avg_course_rating': round(avg_course_rating, 2),
-            'pending_training_requests': pending_training_requests,
-        }
-
-        # ---- Courses by category ----
-        courses_by_category = [
-            {'name': row['category__name'] or 'Uncategorized', 'count': row['count']}
-            for row in courses_qs.values('category__name').annotate(count=Count('id')).order_by('-count')
-        ]
-
-        # ---- Courses by difficulty ----
-        difficulty_labels = dict(Course.DIFFICULTY_CHOICES)
-        courses_by_difficulty = [
-            {'level': difficulty_labels.get(row['difficulty_level'], row['difficulty_level']), 'count': row['count']}
-            for row in courses_qs.values('difficulty_level').annotate(count=Count('id')).order_by('-count')
-        ]
-
-        # ---- Enrollment status breakdown ----
-        status_labels = dict(Enrollment.STATUS_CHOICES)
-        enrollment_status_breakdown = [
-            {'status': status_labels.get(row['status'], row['status']), 'count': row['count']}
-            for row in enrollments_qs.values('status').annotate(count=Count('id')).order_by('-count')
-        ]
-
-        # ---- Monthly enrollment / completion trend (last 6 months) ----
-        months = []
-        cursor = now.replace(day=1)
-        for _ in range(6):
-            months.append(cursor)
-            cursor = (cursor - timedelta(days=1)).replace(day=1)
-        months.reverse()
-
-        enrolled_by_month = {
-            row['m'].strftime('%Y-%m'): row['count']
-            for row in enrollments_qs.annotate(m=TruncMonth('enrolled_at')).values('m').annotate(count=Count('id'))
-        }
-        completed_by_month = {
-            row['m'].strftime('%Y-%m'): row['count']
-            for row in enrollments_qs.filter(completed_at__isnull=False).annotate(m=TruncMonth('completed_at')).values('m').annotate(count=Count('id'))
-        }
-        monthly_enrollment_trend = [
-            {
-                'month': m.strftime('%b %Y'),
-                'enrollments': enrolled_by_month.get(m.strftime('%Y-%m'), 0),
-                'completions': completed_by_month.get(m.strftime('%Y-%m'), 0),
-            }
-            for m in months
-        ]
-
-        # ---- Top courses by enrollment ----
-        top_courses = []
-        for course in courses_qs.annotate(enrollment_count=Count('enrollments')).order_by('-enrollment_count')[:6]:
-            if course.enrollment_count == 0:
-                continue
-            course_enrollments = course.enrollments.all()
-            course_completed = course_enrollments.filter(status='completed').count()
-            rating = course.reviews.aggregate(avg=Avg('rating'))['avg'] or 0
-            top_courses.append({
-                'id': course.id,
-                'title': course.title,
-                'category': course.category.name if course.category else 'Uncategorized',
-                'enrollments': course.enrollment_count,
-                'completion_rate': round((course_completed / course.enrollment_count) * 100, 1),
-                'avg_rating': round(rating, 2),
-            })
-
-        # ---- Department-wise completion ----
-        dept_rows = {}
-        for enr in enrollments_qs.select_related('employee__department'):
-            dept = enr.employee.department.department_name if enr.employee and enr.employee.department else 'Unassigned'
-            row = dept_rows.setdefault(dept, {'department': dept, 'enrolled': 0, 'completed': 0})
-            row['enrolled'] += 1
-            if enr.status == 'completed':
-                row['completed'] += 1
-        department_completion = []
-        for row in sorted(dept_rows.values(), key=lambda r: -r['enrolled'])[:8]:
-            row['completion_rate'] = round((row['completed'] / row['enrolled']) * 100, 1) if row['enrolled'] else 0
-            department_completion.append(row)
-
-        # ---- Compliance status split ----
-        compliance_labels = dict(ComplianceAssignment.STATUS_CHOICES)
-        compliance_status = [
-            {'status': compliance_labels.get(row['status'], row['status']), 'count': row['count']}
-            for row in compliance_qs.values('status').annotate(count=Count('id')).order_by('-count')
-        ]
-
-        # ---- Certificate issuance trend (last 6 months) ----
-        cert_by_month = {
-            row['m'].strftime('%Y-%m'): row['count']
-            for row in Certificate.objects.annotate(m=TruncMonth('created_at')).values('m').annotate(count=Count('id'))
-        }
-        certificate_trend = [
-            {'month': m.strftime('%b %Y'), 'count': cert_by_month.get(m.strftime('%Y-%m'), 0)}
-            for m in months
-        ]
-
-        # ---- Training request funnel ----
-        # Only one approval (manager OR admin) is required, so "Approved"/
-        # "Rejected" reflect whichever of the two made the decision first.
-        tr_qs = TrainingRequest.objects.all()
-        training_request_funnel = [
-            {'stage': 'Submitted', 'count': tr_qs.count()},
-            {'stage': 'Approved', 'count': tr_qs.filter(Q(manager_status='approved') | Q(admin_status='approved')).count()},
-            {'stage': 'Rejected', 'count': tr_qs.filter(Q(manager_status='rejected') | Q(admin_status='rejected')).count()},
-        ]
-
-        # ---- Upcoming training sessions ----
-        upcoming_sessions = [
-            {
-                'id': s.id,
-                'title': s.title,
-                'session_type': s.session_type,
-                'start_datetime': s.start_datetime,
-                'registered_count': s.attendance.count(),
-            }
-            for s in TrainingSession.objects.filter(start_datetime__gte=now).order_by('start_datetime')[:5]
-        ]
-
-        return Response({
-            'summary': summary,
-            'courses_by_category': courses_by_category,
-            'courses_by_difficulty': courses_by_difficulty,
-            'enrollment_status_breakdown': enrollment_status_breakdown,
-            'monthly_enrollment_trend': monthly_enrollment_trend,
-            'top_courses': top_courses,
-            'department_completion': department_completion,
-            'compliance_status': compliance_status,
-            'certificate_trend': certificate_trend,
-            'training_request_funnel': training_request_funnel,
-            'upcoming_sessions': upcoming_sessions,
-        })
-
-
-
-
-
-
 
 
 class PresenceSummaryAPIView(APIView):
@@ -5015,11 +2637,12 @@ class PresenceSummaryAPIView(APIView):
         tz, now = pe.TZ, timezone.now()
         raw = request.query_params.get('date')
         try:
-            day = _date.fromisoformat(raw) if raw else timezone.localdate()
+            current_day = pe.working_date(employee, now)
+            day = _date.fromisoformat(raw) if raw else current_day
         except ValueError:
             return Response({"detail": "Invalid date."}, status=400)
         att = Attendance.objects.filter(employee=employee, date=day, check_in__isnull=False).order_by('-check_in').first()
-        st = PresenceState.objects.filter(employee=employee).first() if (is_admin_view or day != timezone.localdate()) \
+        st = PresenceState.objects.filter(employee=employee).first() if (is_admin_view or day != current_day) \
             else (pe.refresh_one(employee) or PresenceState.objects.filter(employee=employee).first())
         fmt = lambda d: d.astimezone(tz).strftime('%H:%M') if d else None
         hm = lambda td: {"seconds": int(td.total_seconds()), "label": f"{int(td.total_seconds()//3600)}h {int(td.total_seconds()%3600//60):02d}m"}
@@ -5028,11 +2651,18 @@ class PresenceSummaryAPIView(APIView):
             "locked": {"checkin": ci, "checkout": co},
             "date": str(day),
             "current": {"availability": st.availability, "activity": st.activity,
-                        "since": fmt(st.since)} if st else None,
+                        "since": fmt(st.since),
+                        "label": pe.teams_label(st.availability, st.activity, st.out_of_office),
+                        "key": pe.teams_key(pe.teams_label(st.availability, st.activity, st.out_of_office)),
+                        "out_of_office": st.out_of_office, "ooo_message": st.ooo_message} if st else None,
         }
         from employee.models import PresenceLog
         d0 = tz.localize(datetime.combine(day, datetime.min.time()))
         d1 = d0 + timedelta(days=1)
+        _win = pe.windows(employee, day, day, now)[day]
+        _ws0, _we0 = _win.ws, _win.we  # counted part of the day
+        if _we0 > d1 or _ws0 < d0:  # a shift across midnight: show the shift, not the calendar day
+            d0, d1 = _ws0, _we0
         segs = []
         for l in PresenceLog.objects.filter(employee=employee, started_at__lt=d1).exclude(ended_at__lt=d0).order_by('started_at'):
             a_, b_ = max(l.started_at, d0), min(l.ended_at or now, d1)
@@ -5040,23 +2670,27 @@ class PresenceSummaryAPIView(APIView):
                 segs.append({"status": l.availability, "start": fmt(a_), "end": fmt(b_) if l.ended_at else "now",
                              **hm(b_ - a_)})
         data["timeline"] = segs
-        sess = pe.merged_sessions(employee, d0, d1, now)
-        worked = pe.worked_range(employee, d0, d1, now)
+        sess = pe.merged_sessions(employee, _ws0, _we0, now)
+        worked = pe.worked_range(employee, _ws0, _we0, now)
+        _kind = pe.day_type(employee, day)
+        data["day"] = _kind
         _ov = pe.get_override(employee, day)
         if _ov and _ov.status == 'Present':
             worked = timedelta(seconds=_ov.worked_seconds)
             data["edited_by_admin"] = True
         info = getattr(att, 'teams_info', None) if att else None
-        shift = (info.shift if info else None) or employee.shift_assigned
+        shift = _win.shift or (info.shift if info else None) or employee.shift_assigned
         std = timedelta(hours=shift.full_day_hours()) if shift else timedelta(hours=8)
-        live = bool(sess and sess[-1][1] >= now - timedelta(seconds=90))
-        _sh = employee.shift_assigned
+        live = bool(sess and _we0 > now and sess[-1][1] >= now - timedelta(seconds=1))
+        _sh = _win.shift or employee.shift_assigned
         if _sh:
             _lt = now.astimezone(tz)
             _ws, _we = pe._window(_sh, _lt.date())
             _ys, _ye = pe._window(_sh, _lt.date() - timedelta(days=1))
             if _ys <= _lt < _ye:
                 _ws, _we = _ys, _ye
+            if pe.new_rule(day):
+                _ws, _we = pe._window(_sh, day)
             _in = pe.worked_range(employee, _ws, min(_we, now), now) if now > _ws else timedelta()
             data["shift"] = {"assigned": True, "type": _sh.shift_type,
                              "start": _ws.strftime('%H:%M'), "end": _we.strftime('%H:%M'),
@@ -5064,15 +2698,24 @@ class PresenceSummaryAPIView(APIView):
                              "full_day": hm(timedelta(hours=_sh.full_day_hours()))}
         else:
             data["shift"] = {"assigned": False}
+        punch = [sess[0][0], None if live else sess[-1][1]] if sess else [None, None]
+        if data.get("edited_by_admin"):  # the corrected times, not the ones Teams saw
+            punch, live = [_ov.check_in, _ov.check_out], False
+            if data["shift"]["assigned"] and _ov.check_in and _ov.check_out:
+                _in = min(worked, max(min(_ov.check_out, _we) - max(_ov.check_in, _ws), timedelta()))
+                data["shift"].update(working=hm(_in), outside=hm(worked - _in))
         data.update({
-            "punch": {"in": fmt(sess[0][0]) if sess else None,
-                      "out": fmt(sess[-1][1]) if sess and not live else None,
+            "punch": {"in": fmt(punch[0]),
+                      "out": fmt(punch[1]),
+                      "in_next_day": pe.is_next_day(punch[0], day),
+                      "out_next_day": pe.is_next_day(punch[1], day),
                       "live": live},
             "attendance": {"check_in": fmt(att.check_in), "check_out": fmt(att.check_out),
                            "source": info.source if info else "manual"} if att else None,
             "working": hm(worked),
-            "overtime": hm(max(worked - std, timedelta())),
+            "overtime": hm(worked if _kind['type'] in pe.NON_WORKING_KINDS and not data.get("edited_by_admin")
+                           else max(worked - std, timedelta())),
             "statuses": [{"status": k, **hm(v)} for k, v in sorted(pe.status_totals(employee, d0, d1, now).items(), key=lambda kv: -kv[1])],
-            "sessions": [{"start": fmt(a), "end": fmt(b) if b < now - timedelta(seconds=90) else "now"} for a, b in sess],
+            "sessions": [{"start": fmt(a), "end": "now" if live and i == len(sess) - 1 else fmt(b)} for i, (a, b) in enumerate(sess)],
         })
         return Response(data)

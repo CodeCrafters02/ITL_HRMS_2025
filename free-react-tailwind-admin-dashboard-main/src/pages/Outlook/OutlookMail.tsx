@@ -19,7 +19,7 @@ import IconDownload from '../../components/Icon/IconDownload';
 import IconSend from '../../components/Icon/IconSend';
 import IconX from '../../components/Icon/IconX';
 import { OutlookConnectPrompt } from '../../components/Outlook/OutlookMailList';
-import { Avatar, confirmDanger, EmptyState, FormField, IconButton, MasterModal, ModalBody, ModalFooter, notifyError, notifySuccess, SearchInput } from '../../components/Master';
+import { Avatar, Button, confirmDanger, EmptyState, FormField, IconButton, MasterModal, ModalBody, ModalFooter, notifyError, notifySuccess, SearchInput } from '../../components/Master';
 import { formatMailTime, refreshOutlookInbox } from '../../services/outlookService';
 import {
     ComposeMode,
@@ -39,7 +39,7 @@ import {
     updateMessage,
 } from '../../services/outlookMail';
 
-const PANEL = 'rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-[#1b2e4b] dark:bg-[#0e1726]';
+const PANEL = 'rounded-3xl border border-slate-200/80 bg-white shadow-[0_18px_40px_-28px_rgb(var(--brand)/0.45)] dark:border-[#1b2e4b] dark:bg-[#0e1726]';
 const SEARCH_DEBOUNCE_MS = 450;
 const QUILL_MODULES = { toolbar: [['bold', 'italic', 'underline'], [{ list: 'ordered' }, { list: 'bullet' }], ['link'], ['clean']] };
 
@@ -147,12 +147,12 @@ const RecipientInput = ({ id, value, onChange, placeholder }: RecipientInputProp
                                     pick(person);
                                 }}
                                 onMouseEnter={() => setActive(index)}
-                                className={`flex w-full items-center gap-3 px-3 py-2 text-left ${index === active ? 'bg-primary/10' : ''}`}
+                                className={`flex w-full items-center gap-3 px-3 py-2 text-left ${index === active ? 'bg-brand/10' : ''}`}
                             >
                                 <Avatar name={person.name || person.email} size="sm" />
                                 <span className="min-w-0">
                                     {person.name && <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">{person.name}</span>}
-                                    <span className="block truncate text-xs text-slate-500 dark:text-slate-400">{person.email}</span>
+                                    <span className="block truncate text-xs text-slate-500 dark:text-slate-500">{person.email}</span>
                                 </span>
                             </button>
                         </li>
@@ -237,8 +237,8 @@ const ComposeDialog = ({ state, onClose, onSent }: ComposeDialogProps) => {
                             <div className="flex items-center gap-2">
                                 <RecipientInput id="mail_to" value={to} onChange={setTo} placeholder="Type a name or email" />
                                 {!showCopies && (
-                                    <button type="button" className="shrink-0 text-xs font-semibold text-primary hover:underline" onClick={() => setShowCopies(true)}>
-                                        Cc / Bcc
+                                    <button type="button" className="shrink-0 text-xs font-semibold text-brand hover:underline" onClick={() => setShowCopies(true)}>
+                                        Add Cc or Bcc
                                     </button>
                                 )}
                             </div>
@@ -257,23 +257,23 @@ const ComposeDialog = ({ state, onClose, onSent }: ComposeDialogProps) => {
                             <input id="mail_subject" type="text" className="form-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
                         </FormField>
                         <div>
-                            <ReactQuill theme="snow" value={body} onChange={setBody} modules={QUILL_MODULES} placeholder="Write your message..." className="[&_.ql-editor]:min-h-[180px]" />
-                            {mode !== 'new' && <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">The original message is included below your text automatically{mode === 'forward' ? ', with its attachments' : ''}.</p>}
+                            <ReactQuill theme="snow" value={body} onChange={setBody} modules={QUILL_MODULES} placeholder="Write your message" className="[&_.ql-editor]:min-h-[180px]" />
+                            {mode !== 'new' && <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-500">The original message is included below your text automatically{mode === 'forward' ? ', with its attachments' : ''}.</p>}
                         </div>
                         <div>
                             <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
-                            <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline" onClick={() => fileInput.current?.click()}>
+                            <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand hover:underline" onClick={() => fileInput.current?.click()}>
                                 <IconPaperclip className="h-4 w-4" />
                                 Attach files
                             </button>
-                            <span className="ml-2 text-[11px] text-slate-400">Up to 10 files, 3 MB each</span>
+                            <span className="ml-2 text-xs text-slate-500">Up to 10 files, 3 MB each</span>
                             {files.length > 0 && (
                                 <ul className="mt-2 flex flex-wrap gap-2">
                                     {files.map((file, index) => (
                                         <li key={`${file.name}-${index}`} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs dark:border-[#1b2e4b]">
                                             <span className="max-w-[180px] truncate font-medium">{file.name}</span>
-                                            <span className="text-slate-400">{formatBytes(file.size)}</span>
-                                            <button type="button" className="text-slate-400 hover:text-rose-600" onClick={() => setFiles((current) => current.filter((_, i) => i !== index))} aria-label={`Remove ${file.name}`}>
+                                            <span className="text-slate-500">{formatBytes(file.size)}</span>
+                                            <button type="button" className="text-slate-500 hover:text-rose-600" onClick={() => setFiles((current) => current.filter((_, i) => i !== index))} aria-label={`Remove ${file.name}`}>
                                                 <IconX className="h-3.5 w-3.5" />
                                             </button>
                                         </li>
@@ -284,13 +284,13 @@ const ComposeDialog = ({ state, onClose, onSent }: ComposeDialogProps) => {
                     </div>
                 </ModalBody>
                 <ModalFooter>
-                    <button type="button" className="btn btn-outline-dark" onClick={onClose} disabled={sending}>
+                    <Button variant="secondary" onClick={onClose} disabled={sending}>
                         Discard
-                    </button>
-                    <button type="submit" className="btn btn-primary gap-2" disabled={sending}>
-                        <IconSend className="h-4 w-4" />
-                        {sending ? 'Sending...' : 'Send'}
-                    </button>
+                    </Button>
+                    <Button type="submit" loading={sending}>
+                        {!sending && <IconSend className="h-4 w-4" />}
+                        {sending ? 'Sending…' : 'Send'}
+                    </Button>
                 </ModalFooter>
             </form>
         </MasterModal>
@@ -515,10 +515,10 @@ const OutlookMail = () => {
                     <div className="mb-4 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                         <IconOutlook size={22} /> Outlook
                     </div>
-                    <button type="button" className="btn btn-primary w-full gap-2" onClick={() => setCompose({ mode: 'new' })}>
+                    <Button className="w-full" onClick={() => setCompose({ mode: 'new' })}>
                         <IconPencilPaper className="h-4 w-4" />
                         New message
-                    </button>
+                    </Button>
                 </div>
                 <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
                     {folders.map((item, index) => (
@@ -527,11 +527,11 @@ const OutlookMail = () => {
                             type="button"
                             onClick={() => changeFolder(item.id)}
                             className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
-                                item.id === folder ? 'bg-primary/10 font-semibold text-primary' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5'
+                                item.id === folder ? 'bg-brand/10 font-semibold text-brand' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5'
                             } ${!item.system && folders[index - 1]?.system ? '!mt-3' : ''}`}
                         >
                             <span className="truncate">{item.name}</span>
-                            {item.unread > 0 && <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[11px] font-bold text-primary">{item.unread}</span>}
+                            {item.unread > 0 && <span className="shrink-0 rounded-full bg-brand/10 px-1.5 text-xs font-bold text-brand">{item.unread}</span>}
                         </button>
                     ))}
                 </nav>
@@ -549,13 +549,13 @@ const OutlookMail = () => {
                                 </option>
                             ))}
                         </select>
-                        <button type="button" className="btn btn-primary h-10 shrink-0 gap-1.5 px-3" onClick={() => setCompose({ mode: 'new' })}>
+                        <Button className="shrink-0" onClick={() => setCompose({ mode: 'new' })}>
                             <IconPencilPaper className="h-4 w-4" />
                             New
-                        </button>
+                        </Button>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                        <h1 className="truncate text-base font-bold text-slate-900 dark:text-white">{currentFolder?.name || 'Mail'}</h1>
+                        <h2 className="truncate text-base font-bold text-slate-900 dark:text-white">{currentFolder?.name || 'Mail'}</h2>
                         <IconButton label="Refresh" onClick={refresh} disabled={listLoading}>
                             <IconRefresh className={`h-4 w-4 ${listLoading ? 'animate-spin' : ''}`} />
                         </IconButton>
@@ -570,7 +570,7 @@ const OutlookMail = () => {
                             placeholder={`Search ${currentFolder?.name || 'mail'}`}
                         />
                     </div>
-                    <label className={`flex items-center gap-2 text-xs font-medium ${debouncedSearch ? 'text-slate-400' : 'cursor-pointer text-slate-600 dark:text-slate-300'}`}>
+                    <label className={`flex items-center gap-2 text-xs font-medium ${debouncedSearch ? 'text-slate-500' : 'cursor-pointer text-slate-600 dark:text-slate-300'}`}>
                         <input
                             type="checkbox"
                             className="form-checkbox"
@@ -591,9 +591,9 @@ const OutlookMail = () => {
                             title="Could not load messages"
                             description={listError}
                             action={
-                                <button type="button" className="btn btn-outline-primary btn-sm" onClick={refresh}>
+                                <Button variant="secondary" size="sm" onClick={refresh}>
                                     Try again
-                                </button>
+                                </Button>
                             }
                         />
                     ) : listLoading && !messages.length ? (
@@ -613,24 +613,24 @@ const OutlookMail = () => {
                                         <button
                                             type="button"
                                             onClick={() => openMessage(item.id)}
-                                            className={`flex w-full gap-3 px-4 py-3 text-left transition ${item.id === selectedId ? 'bg-primary/10' : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'}`}
+                                            className={`flex w-full gap-3 px-4 py-3 text-left transition ${item.id === selectedId ? 'bg-brand/10' : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'}`}
                                         >
-                                            <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.is_read ? 'bg-transparent' : 'bg-primary'}`} />
+                                            <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.is_read ? 'bg-transparent' : 'bg-brand'}`} />
                                             <span className="min-w-0 flex-1">
                                                 <span className="flex items-baseline justify-between gap-2">
                                                     <span className={`truncate text-sm ${item.is_read ? 'text-slate-600 dark:text-slate-300' : 'font-bold text-slate-900 dark:text-white'}`}>
-                                                        {showsRecipients && <span className="font-normal text-slate-400">To: </span>}
+                                                        {showsRecipients && <span className="font-normal text-slate-500">To: </span>}
                                                         {who}
                                                     </span>
-                                                    <span className="shrink-0 text-[11px] text-slate-400">{formatMailTime(item.received_at)}</span>
+                                                    <span className="shrink-0 text-xs text-slate-500">{formatMailTime(item.received_at)}</span>
                                                 </span>
-                                                <span className={`flex items-center gap-1.5 text-[13px] ${item.is_read ? 'text-slate-500 dark:text-slate-400' : 'font-semibold text-slate-800 dark:text-slate-100'}`}>
+                                                <span className={`flex items-center gap-1.5 text-[13px] ${item.is_read ? 'text-slate-500 dark:text-slate-500' : 'font-semibold text-slate-800 dark:text-slate-100'}`}>
                                                     {item.importance === 'high' && <span className="font-bold text-rose-500">!</span>}
                                                     <span className="truncate">{item.subject}</span>
                                                     {item.flagged && <IconStar className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />}
-                                                    {item.has_attachments && <IconPaperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                                                    {item.has_attachments && <IconPaperclip className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
                                                 </span>
-                                                <span className="block truncate text-xs text-slate-400">{item.preview}</span>
+                                                <span className="block truncate text-xs text-slate-500">{item.preview}</span>
                                             </span>
                                         </button>
                                     </li>
@@ -641,12 +641,12 @@ const OutlookMail = () => {
                 </div>
 
                 <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2.5 text-xs dark:border-white/5">
-                    <button type="button" className="font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline" onClick={() => setPageIndex(pageIndex - 1)} disabled={pageIndex === 0 || listLoading}>
-                        ← Newer
+                    <button type="button" className="min-h-[40px] rounded-xl px-3 text-[13px] font-bold text-brand hover:bg-brand/10 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent" onClick={() => setPageIndex(pageIndex - 1)} disabled={pageIndex === 0 || listLoading}>
+                        Newer
                     </button>
-                    <span className="text-slate-400">Page {pageIndex + 1}</span>
-                    <button type="button" className="font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline" onClick={goOlder} disabled={!nextCursor || listLoading}>
-                        Older →
+                    <span className="text-slate-500">Page {pageIndex + 1}</span>
+                    <button type="button" className="min-h-[40px] rounded-xl px-3 text-[13px] font-bold text-brand hover:bg-brand/10 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent" onClick={goOlder} disabled={!nextCursor || listLoading}>
+                        Older
                     </button>
                 </div>
             </section>
@@ -669,9 +669,9 @@ const OutlookMail = () => {
                             title="Could not open this message"
                             description={detailError}
                             action={
-                                <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => openMessage(null)}>
+                                <Button variant="secondary" size="sm" onClick={() => openMessage(null)}>
                                     Back to list
-                                </button>
+                                </Button>
                             }
                         />
                     </div>
@@ -681,17 +681,17 @@ const OutlookMail = () => {
                             <IconButton label="Back to list" className="lg:hidden" onClick={() => openMessage(null)}>
                                 <IconArrowLeft className="h-4 w-4" />
                             </IconButton>
-                            <button type="button" className="btn btn-primary btn-sm gap-1.5" onClick={() => setCompose({ mode: 'reply', source: detail })}>
+                            <Button size="sm" onClick={() => setCompose({ mode: 'reply', source: detail })}>
                                 <IconArrowBackward className="h-4 w-4" />
                                 Reply
-                            </button>
-                            <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => setCompose({ mode: 'reply_all', source: detail })}>
+                            </Button>
+                            <Button variant="secondary" size="sm" onClick={() => setCompose({ mode: 'reply_all', source: detail })}>
                                 Reply all
-                            </button>
-                            <button type="button" className="btn btn-outline-primary btn-sm gap-1.5" onClick={() => setCompose({ mode: 'forward', source: detail })}>
+                            </Button>
+                            <Button variant="secondary" size="sm" onClick={() => setCompose({ mode: 'forward', source: detail })}>
                                 Forward
                                 <IconArrowForward className="h-4 w-4" />
-                            </button>
+                            </Button>
                             <span className="mx-1 hidden h-5 w-px bg-slate-200 dark:bg-white/10 sm:block" />
                             <IconButton label={detail.is_read ? 'Mark as unread' : 'Mark as read'} onClick={() => toggleRead(detail)}>
                                 <IconMail className="h-4 w-4" />
@@ -708,7 +708,7 @@ const OutlookMail = () => {
                                 <IconTrashLines className="h-4 w-4" />
                             </IconButton>
                             {detail.web_link && (
-                                <a href={detail.web_link} target="_blank" rel="noopener noreferrer" className="ml-auto px-2 text-xs font-semibold text-primary hover:underline">
+                                <a href={detail.web_link} target="_blank" rel="noopener noreferrer" className="ml-auto px-2 text-xs font-semibold text-brand hover:underline">
                                     Open in Outlook
                                 </a>
                             )}
@@ -722,12 +722,12 @@ const OutlookMail = () => {
                                     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                                         <p className="truncate font-semibold text-slate-900 dark:text-white">
                                             {detail.from_name || detail.from_email}
-                                            {detail.from_name && detail.from_email && <span className="ml-1.5 font-normal text-slate-400">&lt;{detail.from_email}&gt;</span>}
+                                            {detail.from_name && detail.from_email && <span className="ml-1.5 font-normal text-slate-500">&lt;{detail.from_email}&gt;</span>}
                                         </p>
-                                        <p className="shrink-0 text-xs text-slate-400">{fullDate(detail.received_at || detail.sent_at)}</p>
+                                        <p className="shrink-0 text-xs text-slate-500">{fullDate(detail.received_at || detail.sent_at)}</p>
                                     </div>
-                                    {detail.to.length > 0 && <p className="truncate text-xs text-slate-500 dark:text-slate-400">To: {people(detail.to)}</p>}
-                                    {detail.cc.length > 0 && <p className="truncate text-xs text-slate-500 dark:text-slate-400">Cc: {people(detail.cc)}</p>}
+                                    {detail.to.length > 0 && <p className="truncate text-xs text-slate-500 dark:text-slate-500">To: {people(detail.to)}</p>}
+                                    {detail.cc.length > 0 && <p className="truncate text-xs text-slate-500 dark:text-slate-500">Cc: {people(detail.cc)}</p>}
                                 </div>
                             </div>
                             {detail.attachments.length > 0 && (
@@ -737,12 +737,12 @@ const OutlookMail = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => download(detail, attachment.id)}
-                                                className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs transition hover:border-primary/50 hover:bg-primary/5 dark:border-[#1b2e4b]"
+                                                className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs transition hover:border-primary/50 hover:bg-brand/5 dark:border-[#1b2e4b]"
                                                 title={`Download ${attachment.name}`}
                                             >
-                                                <IconDownload className="h-3.5 w-3.5 text-primary" />
+                                                <IconDownload className="h-3.5 w-3.5 text-brand" />
                                                 <span className="max-w-[200px] truncate font-medium text-slate-700 dark:text-slate-200">{attachment.name}</span>
-                                                <span className="text-slate-400">{formatBytes(attachment.size)}</span>
+                                                <span className="text-slate-500">{formatBytes(attachment.size)}</span>
                                             </button>
                                         </li>
                                     ))}

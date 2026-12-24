@@ -67,7 +67,7 @@ class PresenceCard extends StatelessWidget {
               Row(mainAxisSize: MainAxisSize.min, children: [
                 _Dot(cur),
                 const SizedBox(width: 8),
-                Text('Teams: $cur', style: val),
+                Text('Teams: ${presence.displayLabel}${presence.outOfOffice && presence.displayLabel != 'Out of office' ? ' · Out of office' : ''}', style: val),
                 if (presence.currentSince != null) Text('  since ${presence.currentSince}', style: muted),
               ]),
               if (sh != null)
@@ -115,7 +115,18 @@ List<Widget> presenceDetailChildren(BuildContext context, PresenceSummary p) {
         );
     Widget statusLabel(String s) => Row(mainAxisSize: MainAxisSize.min, children: [_Dot(s), const SizedBox(width: 8), Text(s, style: bold)]);
     final sh = p.shift;
+  Widget notice(String text, Color c) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(color: c.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+        child: Text(text, style: soft?.copyWith(color: c, fontWeight: FontWeight.w700)),
+      );
   return [
+              if (p.isOffDay)
+                notice('${p.dayLabel ?? 'Day off'}${(p.dayDetail ?? '').isNotEmpty ? ' (${p.dayDetail})' : ''}: all time worked counts as overtime.',
+                    const Color(0xFFD97706)),
+              if (p.outOfOffice)
+                notice('Out of office${p.oooMessage.isNotEmpty ? ': ${p.oooMessage}' : ''}', const Color(0xFF805DCA)),
               Row(children: [
                 stat('Working', p.workingLabel ?? '0h 00m'),
                 stat('Overtime', p.overtimeLabel ?? '0h 00m'),
@@ -275,7 +286,7 @@ class _TeamsActivitySectionState extends State<TeamsActivitySection> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Teams status - today', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
                   Text(
-                    '$cur${p.currentSince != null ? ' since ${p.currentSince}' : ''} - Working ${p.workingLabel ?? '0h 00m'}',
+                    '${p.displayLabel}${p.currentSince != null ? ' since ${p.currentSince}' : ''} - Working ${p.workingLabel ?? '0h 00m'}',
                     style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted),
                   ),
                 ]),

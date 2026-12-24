@@ -1,12 +1,15 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { setPageTitle } from '../../store/themeConfigSlice';
 import IconLoader from '../../components/Icon/IconLoader';
 import IconInfoCircle from '../../components/Icon/IconInfoCircle';
 import IconX from '../../components/Icon/IconX';
-import peopleSuiteLogo from '../../assets/logo/hrms-logo.png';
-import { isSessionValid, initTabSession, recordLoginSuccess, clearAllSessionData } from '../../utils/sessionManager';
+import peopleSuiteMark from '../../assets/logo/people-suite-mark.png';
+import { greetingAt, useNow } from '../../components/Common/daylight';
+import AuthShell, { MicrosoftLogo } from './AuthShell';
+import { isSessionValid, initTabSession, clearAllSessionData } from '../../utils/sessionManager';
+import { HOME, microsoftError, microsoftUrl, newState, signInWithCode, takeState } from '../../utils/signIn';
 
 const LoginBoxed = () => {
     const dispatch = useDispatch();
@@ -16,7 +19,7 @@ const LoginBoxed = () => {
     const [error, setError] = useState('');
 
     useEffect(() => {
-        dispatch(setPageTitle('Sign In'));
+        dispatch(setPageTitle('Sign in'));
     }, [dispatch]);
 
     // Check existing session on load
@@ -27,371 +30,139 @@ const LoginBoxed = () => {
 
         if (token && valid) {
             initTabSession();
-            if (role === 'master') navigate('/master/dashboard', { replace: true });
-            else if (role === 'admin') navigate('/admin/hub', { replace: true });
-            else if (role === 'employee') navigate('/employee/hub', { replace: true });
+            if (role && HOME[role]) navigate(HOME[role], { replace: true });
         } else if (token && !valid) {
             clearAllSessionData();
         }
     }, [navigate]);
 
-    const processMicrosoftAuthCode = async (code: string) => {
-        setLoading(true);
-        setError('');
-        try {
-            const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-            const redirectUri = window.location.origin + '/auth/callback/microsoft';
-
-            const response = await fetch(`${API_BASE_URL}/app/microsoft-login/`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    code,
-                    redirect_uri: redirectUri,
-                }),
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                localStorage.setItem('access_token', data.access);
-                localStorage.setItem('refresh_token', data.refresh);
-                localStorage.setItem('user_role', data.role);
-                localStorage.setItem('user_id', data.id);
-                localStorage.setItem('username', data.username);
-                localStorage.setItem('is_reporting_manager', data.is_reporting_manager ? 'true' : 'false');
-                if (data.username && String(data.username).includes('@')) {
-                    localStorage.setItem('user_email', String(data.username));
-                }
-                if (data.first_name !== undefined) localStorage.setItem('first_name', data.first_name || '');
-                if (data.last_name !== undefined) localStorage.setItem('last_name', data.last_name || '');
-                if (data.ms_access_token) {
-                    localStorage.setItem('ms_calendar_token', data.ms_access_token);
-                    if (data.ms_refresh_token) localStorage.setItem('ms_refresh_token', data.ms_refresh_token);
-                }
-
-                recordLoginSuccess(true);
-
-                if (data.role === 'master') {
-                    navigate('/master/dashboard', { replace: true });
-                } else if (data.role === 'admin') {
-                    navigate('/admin/hub', { replace: true });
-                } else if (data.role === 'employee') {
-                    const uid = String(data.id ?? '');
-                    if (uid && !localStorage.getItem(`hrms_leave_intro_ack_${uid}`)) {
-                        sessionStorage.setItem('hrms_leave_intro_pulse', '1');
-                    }
-                    if (uid && !localStorage.getItem(`hrms_checkin_intro_ack_${uid}`)) {
-                        sessionStorage.setItem('hrms_checkin_intro_pulse', '1');
-                    }
-                    navigate('/employee/hub', { replace: true });
-                } else {
-                    navigate('/master/dashboard', { replace: true });
-                }
-            } else {
-                const err = await response.json();
-                setError(err.detail || 'Microsoft authentication failed on server.');
-            }
-        } catch (err) {
-            setError('Server connection error during Microsoft Login.');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const stop = useRef<() => void>(() => undefined);
+    useEffect(() => () => stop.current(), []);
 
     const handleMicrosoftLogin = async () => {
+        stop.current();
         setLoading(true);
         setError('');
-        try {
-            const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-            const redirectUri = window.location.origin + '/auth/callback/microsoft';
-            const state = 'ms_popup';
-
-            const response = await fetch(`${API_BASE_URL}/app/microsoft-auth-url/?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`);
-            if (!response.ok) {
-                const err = await response.json();
-                setError(err.detail || 'Failed to initialize Microsoft Sign-in.');
-                setLoading(false);
-                return;
-            }
-
-            const data = await response.json();
-            if (!data.auth_url) {
-                setError('Microsoft authorization URL not provided by server.');
-                setLoading(false);
-                return;
-            }
-
-            const width = 600;
-            const height = 720;
-            const left = window.screenX + (window.outerWidth - width) / 2;
-            const top = window.screenY + (window.outerHeight - height) / 2;
-
-            localStorage.removeItem('ms_auth_result');
-            localStorage.setItem('ms_auth_in_progress', 'true');
-
-            const popup = window.open(
-                data.auth_url,
-                'ms_login_popup',
-                `width=${width},height=${height},left=${left},top=${top},status=no,resizable=yes,scrollbars=yes`
-            );
-
-            if (!popup) {
-                setError('Popup window was blocked by your browser. Please allow popups for this site to sign in with Microsoft.');
-                setLoading(false);
-                localStorage.removeItem('ms_auth_in_progress');
-                return;
-            }
-
-            let handled = false;
-            let checkClosedInterval: any = null;
-            let pollStorageInterval: any = null;
-            let channel: BroadcastChannel | null = null;
-
-            const cleanup = () => {
-                if (checkClosedInterval) clearInterval(checkClosedInterval);
-                if (pollStorageInterval) clearInterval(pollStorageInterval);
-                if (channel) {
-                    try {
-                        channel.close();
-                    } catch (e) {}
-                }
-                window.removeEventListener('storage', handleStorage);
-                window.removeEventListener('message', handleMessage);
-                localStorage.removeItem('ms_auth_in_progress');
-                localStorage.removeItem('ms_auth_result');
-            };
-
-            const onAuthReceived = (code?: string, errorMsg?: string) => {
-                if (handled) return;
-                handled = true;
-                cleanup();
-
-                const closePopupSafely = () => {
-                    try {
-                        if (popup && !popup.closed) {
-                            popup.close();
-                        }
-                    } catch (e) {}
-                };
-                closePopupSafely();
-                setTimeout(closePopupSafely, 50);
-                setTimeout(closePopupSafely, 150);
-                setTimeout(closePopupSafely, 300);
-                setTimeout(closePopupSafely, 600);
-                setTimeout(closePopupSafely, 1000);
-
-                if (code) {
-                    processMicrosoftAuthCode(code);
-                } else if (errorMsg) {
-                    setError(errorMsg);
-                    setLoading(false);
-                } else {
-                    setLoading(false);
-                }
-            };
-
-            try {
-                channel = new BroadcastChannel('ms_auth_channel');
-                channel.onmessage = (event) => {
-                    if (event.data?.code) {
-                        onAuthReceived(event.data.code);
-                    } else if (event.data?.error) {
-                        onAuthReceived(undefined, event.data.error);
-                    }
-                };
-            } catch (e) {}
-
-            const handleStorage = (event: StorageEvent) => {
-                if (event.key === 'ms_auth_result' && event.newValue) {
-                    try {
-                        const parsed = JSON.parse(event.newValue);
-                        if (parsed.code) {
-                            onAuthReceived(parsed.code);
-                        } else if (parsed.error) {
-                            onAuthReceived(undefined, parsed.error);
-                        }
-                    } catch (e) {}
-                }
-            };
-            window.addEventListener('storage', handleStorage);
-
-            const handleMessage = (event: MessageEvent) => {
-                if (event.origin !== window.location.origin) return;
-                if (event.data?.type === 'MS_AUTH_CODE' && event.data?.code) {
-                    onAuthReceived(event.data.code);
-                } else if (event.data?.type === 'MS_AUTH_ERROR' && event.data?.error) {
-                    onAuthReceived(undefined, event.data.error);
-                }
-            };
-            window.addEventListener('message', handleMessage);
-
-            pollStorageInterval = setInterval(() => {
-                const raw = localStorage.getItem('ms_auth_result');
-                if (raw) {
-                    try {
-                        const parsed = JSON.parse(raw);
-                        if (parsed.code) {
-                            onAuthReceived(parsed.code);
-                        } else if (parsed.error) {
-                            onAuthReceived(undefined, parsed.error);
-                        }
-                    } catch (e) {}
-                }
-            }, 50);
-
-            const startTime = Date.now();
-            checkClosedInterval = setInterval(() => {
-                if (Date.now() - startTime > 3500) {
-                    try {
-                        if (popup.closed) {
-                            setTimeout(() => {
-                                const raw = localStorage.getItem('ms_auth_result');
-                                if (raw) {
-                                    try {
-                                        const parsed = JSON.parse(raw);
-                                        if (parsed.code) {
-                                            onAuthReceived(parsed.code);
-                                            return;
-                                        }
-                                    } catch (e) {}
-                                }
-                                if (!handled) {
-                                    onAuthReceived(undefined, undefined);
-                                }
-                            }, 600);
-                        }
-                    } catch (e) {}
-                }
-            }, 1000);
-        } catch (err) {
-            setError('Server connection error while initiating Microsoft Sign-in.');
+        // Opened right away, inside the click: browsers block windows that open after a wait
+        const width = 600;
+        const height = 720;
+        const popup = window.open('', 'ms_login_popup', `width=${width},height=${height},left=${window.screenX + (window.outerWidth - width) / 2},top=${window.screenY + (window.outerHeight - height) / 2},status=no,resizable=yes,scrollbars=yes`);
+        const fail = (message: string) => {
+            setError(message);
             setLoading(false);
+        };
+        if (!popup) return fail('Your browser blocked the Microsoft window. Allow pop-ups for this site and try again.');
+
+        localStorage.removeItem('ms_auth_result');
+        // The reply can arrive by message, broadcast or storage, whichever the browser allows
+        const receive = async (reply: { code?: string; error?: string; state?: string } | null) => {
+            if (!reply || (!reply.code && !reply.error) || !takeState(reply.state)) return;
+            stop.current();
+            popup.close();
+            if (!reply.code) return fail(microsoftError(reply.error || ''));
+            setLoading(true);
+            try {
+                navigate(await signInWithCode(reply.code, true), { replace: true });
+            } catch (e: any) {
+                fail(e.message);
+            }
+        };
+        const read = (raw: string | null) => {
+            try {
+                receive(raw ? JSON.parse(raw) : null);
+            } catch {
+                /* not ours */
+            }
+        };
+        const onStorage = (e: StorageEvent) => e.key === 'ms_auth_result' && read(e.newValue);
+        const onMessage = (e: MessageEvent) => e.origin === window.location.origin && String(e.data?.type).startsWith('MS_AUTH_') && receive(e.data);
+        const channel = 'BroadcastChannel' in window ? new BroadcastChannel('ms_auth_channel') : null;
+        if (channel) channel.onmessage = (e) => receive(e.data);
+        window.addEventListener('storage', onStorage);
+        window.addEventListener('message', onMessage);
+        const poll = window.setInterval(() => {
+            read(localStorage.getItem('ms_auth_result'));
+            // Free the button when the window is closed, but keep listening: some browsers report "closed" too early
+            if (popup.closed) setLoading(false);
+        }, 500);
+        stop.current = () => {
+            stop.current = () => undefined;
+            window.clearInterval(poll);
+            channel?.close();
+            window.removeEventListener('storage', onStorage);
+            window.removeEventListener('message', onMessage);
+            localStorage.removeItem('ms_auth_result');
+        };
+        try {
+            popup.location.href = await microsoftUrl(newState());
+        } catch (e: any) {
+            stop.current();
+            popup.close();
+            fail(e.message);
         }
     };
 
+    const greeting = greetingAt(useNow().getHours());
+
     return (
-        <div className="min-h-screen w-full flex flex-col lg:flex-row overflow-x-hidden font-sans m-0 p-0 bg-white">
-            
-            {/* ========================================================
-                LEFT PANEL: Exact Matching Brand Showcase from Image
-               ======================================================== */}
-            <div className="w-full lg:w-[58%] xl:w-[60%] min-h-[460px] sm:min-h-[580px] lg:min-h-screen relative overflow-hidden bg-slate-100 flex items-center justify-center">
-                <img
-                    src="/assets/images/auth/people-suite-banner.jpg?v=2"
-                    alt="People Suite - Building a better workplace together"
-                    className="w-full h-full object-cover object-center"
-                />
+        <AuthShell
+            footer={
+                <p className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[13px] text-slate-500">
+                    <span>© {new Date().getFullYear()} Innovyx Tech Labs LLP</span>
+                    <Link to="/privacy-policy" className="rounded py-1 font-semibold text-slate-700 underline-offset-4 hover:text-brand hover:underline focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/25">
+                        Privacy policy
+                    </Link>
+                </p>
+            }
+        >
+            <div className="flex items-center gap-3.5">
+                <img src={peopleSuiteMark} alt="" width={480} height={264} className="h-11 w-auto lg:h-14" />
+                <span className="text-xl font-extrabold tracking-tight text-slate-900 lg:text-[22px]">People Suite</span>
             </div>
 
-            {/* ========================================================
-                RIGHT PANEL: Matching Soft Gradient & Pure White Card
-               ======================================================== */}
-            <div className="w-full lg:w-[42%] xl:w-[40%] min-h-[520px] lg:min-h-screen relative flex items-center justify-center p-6 sm:p-10 lg:p-12 bg-gradient-to-br from-[#ebf3fc] via-[#f2f7fd] to-[#e4eefb] overflow-hidden">
-                
-                {/* Soft decorative background curves */}
-                <div className="absolute -top-32 -right-32 w-[420px] h-[420px] rounded-full bg-blue-100/70 blur-3xl pointer-events-none"></div>
-                <div className="absolute -bottom-32 -left-32 w-[420px] h-[420px] rounded-full bg-indigo-100/60 blur-3xl pointer-events-none"></div>
+            <div className="mt-8 lg:mt-14 [@media(max-height:700px)]:mt-7">
+                <h1 className="text-balance text-[40px] font-extrabold leading-[1.05] tracking-[-0.03em] text-slate-900 sm:text-5xl xl:text-[56px]">{greeting}</h1>
+                <p className="mt-3 text-pretty text-base leading-relaxed text-slate-600 lg:mt-4 lg:text-lg">Sign in with your work account to check in, apply for leave and see your payslips.</p>
+            </div>
 
-                {/* Floating Clean White Card */}
-                <div className="relative z-10 w-full max-w-[380px] sm:max-w-[400px] rounded-3xl bg-white p-8 sm:p-10 shadow-[0_20px_50px_-10px_rgba(20,50,140,0.12),0_4px_16px_-2px_rgba(0,0,0,0.04)] border border-slate-100 text-center">
-                    
-                    {/* People Suite logo */}
-                    <div className="flex justify-center mb-4">
-                        <img src={peopleSuiteLogo} alt="People Suite" className="h-24 w-24 object-contain" />
+            <div className="mt-8 lg:mt-10 [@media(max-height:700px)]:mt-6">
+                {error && (
+                    <div role="alert" className="mb-4 flex items-start gap-3 rounded-2xl bg-rose-50 p-4 text-sm text-rose-800">
+                        <IconInfoCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                        <span className="min-w-0 flex-1 break-words font-semibold">{error}</span>
+                        <button
+                            type="button"
+                            onClick={() => setError('')}
+                            aria-label="Dismiss error"
+                            className="-m-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-rose-600 transition-colors hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-300"
+                        >
+                            <IconX className="h-4 w-4" />
+                        </button>
                     </div>
+                )}
 
-                    {/* Title & Subtitle */}
-                    <h2 className="text-2xl font-black text-[#0f172a] tracking-tight">People Suite</h2>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#94a3b8] mt-1">Powered by Innovyx Tech Labs LLP</p>
-                    <p className="text-xs sm:text-sm font-semibold text-[#64748b] mt-4 mb-8">
-                        Sign in to your account
-                    </p>
-
-                    {/* Error Alert (if any) */}
-                    {error && (
-                        <div className="mb-5 flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold text-left">
-                            <IconInfoCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                            <span className="flex-1">{error}</span>
-                            <button
-                                type="button"
-                                onClick={() => setError('')}
-                                className="text-rose-400 hover:text-rose-700 transition-colors"
-                            >
-                                <IconX className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
+                <button
+                    type="button"
+                    onClick={handleMicrosoftLogin}
+                    disabled={loading}
+                    aria-busy={loading}
+                    className="group flex h-[60px] w-full items-center gap-3 whitespace-nowrap rounded-2xl bg-brand pl-2.5 pr-4 text-[15px] sm:gap-4 sm:pr-5 sm:text-base font-bold text-white shadow-[0_18px_36px_-16px_rgb(var(--brand)/0.7)] transition-colors duration-200 hover:bg-brand-700 active:bg-brand-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/35 disabled:cursor-wait"
+                >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white">{loading ? <IconLoader className="h-5 w-5 animate-spin text-brand" /> : <MicrosoftLogo />}</span>
+                    <span className="flex-1 text-left">{loading ? 'Connecting to Microsoft…' : 'Continue with Microsoft'}</span>
+                    {!loading && (
+                        <svg className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                        </svg>
                     )}
-
-                    {/* Primary Sign In with Microsoft Button */}
-                    <button
-                        type="button"
-                        onClick={handleMicrosoftLogin}
-                        disabled={loading}
-                        className={`w-full group relative flex items-center justify-between px-5 py-3.5 rounded-xl bg-brand hover:bg-[#0051ba] active:scale-[0.99] text-white font-bold text-sm shadow-[0_8px_20px_-4px_rgba(0,98,224,0.38)] hover:shadow-[0_12px_24px_-4px_rgba(0,98,224,0.5)] transition-all duration-200 ${
-                            loading ? 'opacity-85 cursor-wait' : ''
-                        }`}
-                        title="Sign in with Microsoft SSO"
-                    >
-                        {loading ? (
-                            <div className="w-full flex items-center justify-center gap-2">
-                                <IconLoader className="w-5 h-5 animate-spin text-white" />
-                                <span>Connecting to Microsoft...</span>
-                            </div>
-                        ) : (
-                            <>
-                                {/* Microsoft 4-Square Color Logo */}
-                                <div className="grid grid-cols-2 gap-0.5 w-4 h-4 shrink-0 p-0.5">
-                                    <span className="w-1.5 h-1.5 bg-[#F25022]"></span>
-                                    <span className="w-1.5 h-1.5 bg-[#7FBA00]"></span>
-                                    <span className="w-1.5 h-1.5 bg-[#00A4EF]"></span>
-                                    <span className="w-1.5 h-1.5 bg-[#FFB900]"></span>
-                                </div>
-
-                                {/* Button Text */}
-                                <span className="tracking-tight text-white font-bold text-sm">
-                                    Sign in with Microsoft
-                                </span>
-
-                                {/* Arrow Right Icon */}
-                                <svg
-                                    className="w-5 h-5 text-white shrink-0 transition-transform duration-200 group-hover:translate-x-1"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                    strokeWidth="2.2"
-                                >
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
-                                </svg>
-                            </>
-                        )}
-                    </button>
-
-                    {/* Divider Line: Secure Login */}
-                    <div className="relative my-7 text-center">
-                        <div className="absolute inset-0 flex items-center">
-                            <div className="w-full border-t border-slate-200"></div>
-                        </div>
-                        <span className="relative bg-white px-3 text-[11px] font-semibold text-[#94a3b8]">
-                            Secure Login
-                        </span>
-                    </div>
-
-                    {/* Bottom Shield & Security Notice */}
-                    <div className="flex flex-col items-center justify-center space-y-2 pt-1">
-                        <div className="h-8 w-8 flex items-center justify-center text-brand">
-                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
-                            </svg>
-                        </div>
-                        <p className="text-[11px] sm:text-xs text-[#64748b] leading-tight font-medium">
-                            Your data is secure and protected<br />
-                            with Microsoft.
-                        </p>
-                    </div>
-                </div>
+                </button>
+                <p className="mt-4 text-sm leading-relaxed text-slate-600">Microsoft opens in a small window. If you don’t see it, allow pop‑ups for this site.</p>
             </div>
 
-        </div>
+            <p className="mt-7 border-t border-slate-200 pt-5 text-sm leading-relaxed text-slate-600 lg:mt-10 lg:pt-6 [@media(max-height:700px)]:mt-5 [@media(max-height:700px)]:pt-4">
+                <span className="font-bold text-slate-900">Can’t sign in?</span> Ask your HR or IT administrator to check that your account is active.
+            </p>
+        </AuthShell>
     );
 };
 

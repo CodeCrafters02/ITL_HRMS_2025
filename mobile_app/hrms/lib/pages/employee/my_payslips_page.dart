@@ -56,8 +56,8 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> {
           _isLoading = false;
           if (response.success && response.data != null) {
             _payslips = response.data!;
-            // Extract available years
-            _availableYears = _payslips.map((p) => p.year).toSet();
+            // Keep every year seen so far, so a year filter does not hide the other years from the picker
+            _availableYears = {..._availableYears, ..._payslips.map((p) => p.year)};
           } else {
             _showError(response.message ?? 'Failed to load payslips');
           }
@@ -138,16 +138,22 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> {
   }
 
   Future<String?> _ensureFileDownloaded(Payslip payslip) async {
-    final cacheKey = '${payslip.month}_${payslip.year}';
+    // Keyed by record id + stored file name, so a payslip republished by Payroll is fetched again.
+    final cacheKey = '${payslip.id}_${Uri.tryParse(payslip.file!)?.pathSegments.last ?? ''}';
     if (_cachedFilePaths.containsKey(cacheKey)) {
       final cached = _cachedFilePaths[cacheKey]!;
       if (await File(cached).exists()) return cached;
     }
     final fileName = 'payslip_${payslip.month}_${payslip.year}.pdf';
-    final response = await PayslipService.downloadPayslip(
-      payslip.file!,
-      fileName: fileName,
-    );
+    var response = await PayslipService.downloadPayslip(payslip.file!, fileName: fileName);
+    if (!response.success && response.data == PayslipService.linkExpired) {
+      // The signed link expired while the page was open: reload the list for a fresh link and try once more.
+      final fresh = await PayslipService.getPayslips();
+      final match = fresh.data?.where((p) => p.id == payslip.id).toList() ?? const <Payslip>[];
+      if (match.isNotEmpty && match.first.file != null) {
+        response = await PayslipService.downloadPayslip(match.first.file!, fileName: fileName);
+      }
+    }
     if (response.success && response.data != null) {
       _cachedFilePaths[cacheKey] = response.data!;
       return response.data!;

@@ -48,6 +48,48 @@ class DayProgress {
       workedSeconds + (running ? DateTime.now().difference(fetchedAt).inSeconds : 0);
 }
 
+/// Shift times and the hours that count today. Times are ready to show; empty when unknown.
+class WorkingTime {
+  final String? shift;
+  final String start, end, countedFrom, countedUntil;
+  final bool teams;
+  final int? graceMinutes;
+  final int breakMinutes;
+
+  const WorkingTime({
+    this.shift,
+    this.start = '',
+    this.end = '',
+    this.countedFrom = '',
+    this.countedUntil = '',
+    this.teams = false,
+    this.graceMinutes,
+    this.breakMinutes = 0,
+  });
+
+  static String _say(dynamic m) {
+    if (m is! Map) return '';
+    final time = '${m['time']}';
+    final parts = time.split(':').map(int.tryParse).toList();
+    if (parts.length < 2 || parts[0] == null || parts[1] == null) return '';
+    if (time == '00:00' && m['next_day'] == true) return 'midnight';
+    final h = parts[0]!;
+    final clock = '${h % 12 == 0 ? 12 : h % 12}:${'${parts[1]}'.padLeft(2, '0')} ${h < 12 ? 'am' : 'pm'}';
+    return m['next_day'] == true ? '$clock the next day' : (m['day_before'] == true ? '$clock the evening before' : clock);
+  }
+
+  factory WorkingTime.fromJson(Map<String, dynamic> j, {int breakMinutes = 0}) => WorkingTime(
+        shift: j['shift'],
+        start: _say(j['start']),
+        end: _say(j['end']),
+        countedFrom: _say(j['counted_from']),
+        countedUntil: _say(j['counted_until']),
+        teams: j['teams'] ?? false,
+        graceMinutes: (j['grace_minutes'] as num?)?.toInt(),
+        breakMinutes: breakMinutes,
+      );
+}
+
 class DashboardData {
   final String? employeeName;
   final String? employeePhoto;
@@ -70,6 +112,7 @@ class DashboardData {
   final int attendanceScore;
   final DayProgress? dayProgress;
   final DayInfo? dayInfo;
+  final WorkingTime? workingTime;
 
   DashboardData({
     this.employeeName,
@@ -93,6 +136,7 @@ class DashboardData {
     required this.attendanceScore,
     this.dayProgress,
     this.dayInfo,
+    this.workingTime,
   });
 
   factory DashboardData.fromJson(Map<String, dynamic> json) {
@@ -131,6 +175,12 @@ class DashboardData {
           : null,
       dayInfo: json['day_info'] is Map<String, dynamic>
           ? DayInfo.fromJson(json['day_info'] as Map<String, dynamic>)
+          : null,
+      workingTime: json['working_time'] is Map<String, dynamic>
+          ? WorkingTime.fromJson(
+              json['working_time'] as Map<String, dynamic>,
+              breakMinutes: ((json['total_break_minutes_live'] ?? json['total_break_minutes'] ?? 0) as num).toInt(),
+            )
           : null,
     );
   }

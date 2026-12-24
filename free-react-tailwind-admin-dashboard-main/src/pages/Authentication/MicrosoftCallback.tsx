@@ -1,13 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import IconMicrosoft from '../../components/Icon/IconMicrosoft';
-import { recordLoginSuccess } from '../../utils/sessionManager';
+import { useSearchParams, Link } from 'react-router-dom';
+import { MicrosoftLogo } from './AuthShell';
 
 const MicrosoftCallback = () => {
-    const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const [error, setError] = useState<string>('');
-    const [status, setStatus] = useState<string>('Authenticating with Microsoft...');
     const processedRef = useRef(false);
 
     useEffect(() => {
@@ -19,20 +16,14 @@ const MicrosoftCallback = () => {
         const oauthErrorDesc = searchParams.get('error_description');
         const state = searchParams.get('state');
 
-        // Check if this callback was opened as a popup
-        const isPopup =
-            state === 'ms_popup' ||
-            window.name === 'ms_login_popup' ||
-            !!window.opener ||
-            localStorage.getItem('ms_auth_in_progress') === 'true' ||
-            (window.outerWidth > 0 && window.outerWidth < 800) ||
-            (window.innerWidth > 0 && window.innerWidth < 800);
+        // Opened by the sign-in page or the calendar, in a small window or a new tab
+        const isPopup = !!state?.startsWith('ms_popup');
 
         if (isPopup) {
             const errorMsg = oauthErrorDesc || oauthError || '';
             const payload = errorMsg
-                ? { error: errorMsg }
-                : { code: code || '' };
+                ? { error: `${oauthError || ''} ${errorMsg}`, state }
+                : { code: code || '', state };
 
             // 1. Store auth result in localStorage for parent window polling
             try {
@@ -80,126 +71,46 @@ const MicrosoftCallback = () => {
             return;
         }
 
-        // Full-page fallback (only if user opened callback directly without a popup)
-        if (oauthError) {
-            setError(oauthErrorDesc || oauthError || 'Microsoft sign-in was canceled or failed.');
-            return;
-        }
-
-        if (!code) {
-            setError('No authorization code was received from Microsoft.');
-            return;
-        }
-
-        const exchangeCode = async () => {
-            try {
-                setStatus('Exchanging credentials and verifying your account...');
-                const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-                const redirect_uri = window.location.origin + '/auth/callback/microsoft';
-
-                const response = await fetch(`${API_BASE_URL}/app/microsoft-login/`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        code,
-                        redirect_uri,
-                    }),
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    localStorage.setItem('access_token', data.access);
-                    localStorage.setItem('refresh_token', data.refresh);
-                    localStorage.setItem('user_role', data.role);
-                    localStorage.setItem('user_id', data.id);
-                    localStorage.setItem('username', data.username);
-                    localStorage.setItem('is_reporting_manager', data.is_reporting_manager ? 'true' : 'false');
-                    if (data.username && String(data.username).includes('@')) {
-                        localStorage.setItem('user_email', String(data.username));
-                    }
-                    if (data.first_name !== undefined) localStorage.setItem('first_name', data.first_name || '');
-                    if (data.last_name !== undefined) localStorage.setItem('last_name', data.last_name || '');
-                    if (data.ms_access_token) {
-                        localStorage.setItem('ms_calendar_token', data.ms_access_token);
-                        if (data.ms_refresh_token) localStorage.setItem('ms_refresh_token', data.ms_refresh_token);
-                    }
-
-                    recordLoginSuccess(false);
-
-                    if (data.role === 'master') {
-                        navigate('/master/dashboard', { replace: true });
-                    } else if (data.role === 'admin') {
-                        navigate('/admin/hub', { replace: true });
-                    } else if (data.role === 'employee') {
-                        const uid = String(data.id ?? '');
-                        if (uid && !localStorage.getItem(`hrms_leave_intro_ack_${uid}`)) {
-                            sessionStorage.setItem('hrms_leave_intro_pulse', '1');
-                        }
-                        if (uid && !localStorage.getItem(`hrms_checkin_intro_ack_${uid}`)) {
-                            sessionStorage.setItem('hrms_checkin_intro_pulse', '1');
-                        }
-                        navigate('/employee/hub', { replace: true });
-                    } else {
-                        navigate('/master/dashboard', { replace: true });
-                    }
-                } else {
-                    const err = await response.json();
-                    setError(err.detail || 'Microsoft Login failed on the server.');
-                }
-            } catch (err: any) {
-                setError('A network or server error occurred while connecting to the HRMS backend.');
-            }
-        };
-
-        exchangeCode();
-    }, [searchParams, navigate]);
+        // Not started from this site, so the code in the address is not used
+        setError('This sign-in link is not valid. Start again from the sign-in page.');
+    }, [searchParams]);
 
     return (
-        <div>
-            <div className="absolute inset-0">
-                <img src="/assets/images/auth/bg-gradient.png" alt="background" className="h-full w-full object-cover" />
-            </div>
-
-            <div className="relative flex min-h-screen items-center justify-center bg-[url(/assets/images/auth/map.png)] bg-cover bg-center bg-no-repeat px-6 py-10 dark:bg-[#060818] sm:px-16">
-                <div className="relative w-full max-w-[480px] rounded-md bg-[linear-gradient(45deg,#fff9f9_0%,rgba(255,255,255,0)_25%,rgba(255,255,255,0)_75%,_#fff9f9_100%)] p-2 dark:bg-[linear-gradient(52.22deg,#0E1726_0%,rgba(14,23,38,0)_18.66%,rgba(14,23,38,0)_51.04%,rgba(14,23,38,0)_80.07%,#0E1726_100%)]">
-                    <div className="relative flex flex-col justify-center items-center rounded-md bg-white/70 backdrop-blur-lg dark:bg-black/60 px-8 py-12 text-center">
-                        <div className="mb-5 flex items-center justify-center rounded-full bg-white dark:bg-gray-800 p-4 shadow-md">
-                            <IconMicrosoft size={36} />
-                        </div>
-
-                        <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2">
-                            Microsoft Entra ID
-                        </h2>
-
-                        {!error ? (
-                            <div className="flex flex-col items-center space-y-3 my-4">
-                                <div className="animate-spin rounded-full h-9 w-9 border-4 border-primary border-t-transparent"></div>
-                                <p className="text-sm text-gray-600 dark:text-gray-300 font-medium">Authentication complete!</p>
-                                <p className="text-xs text-gray-400">Closing window and returning to application...</p>
-                                <button
-                                    type="button"
-                                    onClick={() => window.close()}
-                                    className="btn btn-outline-primary btn-sm mt-3"
-                                >
-                                    Close Window
-                                </button>
-                            </div>
-                        ) : (
-                            <div className="my-4 w-full">
-                                <div className="p-4 rounded-lg bg-danger/10 border border-danger/20 text-danger text-sm text-left mb-6">
-                                    <p className="font-bold mb-1">Sign-in Error:</p>
-                                    <p>{error}</p>
-                                </div>
-                                <Link
-                                    to="/"
-                                    className="btn btn-gradient w-full uppercase shadow-[0_10px_20px_-10px_rgba(67,97,238,0.44)]"
-                                >
-                                    Back to Sign In
-                                </Link>
-                            </div>
-                        )}
-                    </div>
+        <div className="flex min-h-[100dvh] items-center justify-center bg-gradient-to-b from-slate-50 to-white px-5 py-10 font-nunito dark:from-[#0b1120] dark:to-[#0b1120]">
+            <div className="w-full max-w-[420px] rounded-3xl border border-slate-200/80 bg-white p-8 text-center shadow-[0_24px_60px_-24px_rgba(15,23,42,0.25)] dark:border-white/10 dark:bg-[#111a2e] sm:p-10">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-50 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-white/10">
+                    <MicrosoftLogo className="h-8 w-8" />
                 </div>
+
+                {!error ? (
+                    <div role="status" aria-live="polite" className="mt-6">
+                        <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">Signing you in</h1>
+                        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">This window closes by itself and takes you back to People Suite.</p>
+                        <div className="mx-auto mt-6 h-1.5 w-40 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                            <div className="h-full w-1/2 animate-[pulse_1.2s_ease-in-out_infinite] rounded-full bg-brand" />
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => window.close()}
+                            className="mt-7 inline-flex h-11 items-center justify-center rounded-xl border border-slate-200 px-5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/30 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
+                        >
+                            Close this window
+                        </button>
+                    </div>
+                ) : (
+                    <div className="mt-6">
+                        <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">We couldn’t sign you in</h1>
+                        <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-left text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+                            {error}
+                        </div>
+                        <Link
+                            to="/"
+                            className="mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/40 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+                        >
+                            Back to sign in
+                        </Link>
+                    </div>
+                )}
             </div>
         </div>
     );

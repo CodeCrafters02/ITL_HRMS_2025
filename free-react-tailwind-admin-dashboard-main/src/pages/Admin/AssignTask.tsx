@@ -1,969 +1,298 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { createPortal } from 'react-dom';
-import Swal from 'sweetalert2';
-import { setPageTitle } from '../../store/themeConfigSlice';
+import { useEffect, useState } from 'react';
+import IconEye from '../../components/Icon/IconEye';
 import IconListCheck from '../../components/Icon/IconListCheck';
-import IconTrashLines from '../../components/Icon/IconTrashLines';
-import DataTable, { Column } from '../../components/Common/DataTable';
+import IconPlus from '../../components/Icon/IconPlus';
+import { AdminPage, Badge, Button, Column, confirmDanger, DetailGrid, EditDelete, formatDate, FormField, FormGrid, FormModal, IconButton, MasterModal, ModalBody, notifyError, notifySuccess, ServerTable, Tone, usePage, useServerTable } from '../../components/Master';
+import { createManagerSubtask, createManagerTask, deleteManagerTask, fetchManagerTaskDetail, fetchManagerTasks, ManagerSubtask, ManagerTask, reassignManagerSubtask, reassignManagerTask, TaskAssignment, TaskPriority, TaskStatus, updateManagerTask } from '../Employee/AssignTask/api';
 import { fetchMyReportees, Reportee } from '../Employee/Reportees/api';
-import PageHeader from '../../components/Common/PageHeader';
-import Button from '../../components/Common/Button';
-import {
-    createManagerSubtask,
-    createManagerTask,
-    deleteManagerTask,
-    fetchManagerTaskDetail,
-    fetchManagerTasks,
-    ManagerTask,
-    NewSubtaskPayload,
-    reassignManagerSubtask,
-    reassignManagerTask,
-    TaskPriority,
-    TaskStatus,
-    updateManagerTask,
-} from '../Employee/AssignTask/api';
 
-interface NewSubtask {
-    id?: number;
-    title: string;
-    description: string;
-    deadline: string;
-    priority: TaskPriority;
-    assignedEmployees: number[];
-    taskOwner: number | null;
-}
+type Draft = { key: string; id?: number; title: string; description: string; deadline: string; priority: TaskPriority; assignedEmployees: number[]; taskOwner: number | null };
+const PRIORITY: Record<TaskPriority, [string, Tone]> = { high: ['High', 'danger'], medium: ['Medium', 'warning'], low: ['Low', 'success'] };
+const STATUS: Record<TaskStatus, [string, Tone]> = { todo: ['To do', 'neutral'], inprogress: ['In progress', 'primary'], inreview: ['In review', 'violet'], done: ['Done', 'success'] };
 
-const priorityClasses: Record<TaskPriority, string> = {
-    high: 'bg-danger-light text-danger',
-    medium: 'bg-warning-light text-warning',
-    low: 'bg-success-light text-success',
+let serial = 0;
+const draft = (people: Reportee[], t?: ManagerTask | ManagerSubtask): Draft => ({
+    key: `d${++serial}`,
+    id: t?.id,
+    title: t?.title || '',
+    description: t?.description || '',
+    deadline: (t?.deadline || '').slice(0, 10),
+    priority: t?.priority || 'medium',
+    assignedEmployees: t ? (t.assignments || []).map((a) => a.employee) : people.length === 1 ? [people[0].id] : [],
+    taskOwner: t ? (t.assignments || []).find((a) => a.role === 'owner')?.employee ?? null : people.length === 1 ? people[0].id : null,
+});
+const problem = (d: Draft, parent?: Draft) => {
+    const name = parent ? `subtask “${d.title.trim() || 'without a title'}”` : 'the task';
+    if (!d.title.trim() || !d.deadline) return `Give ${name} a title and a deadline.`;
+    if (!d.taskOwner || !d.assignedEmployees.includes(d.taskOwner)) return `Choose who works on ${name}, and who leads it.`;
+    if (parent?.deadline && d.deadline > parent.deadline) return `The deadline of ${name} is after the deadline of the task.`;
+    return '';
 };
-
-const statusLabel: Record<ManagerTask['status'], string> = {
-    todo: 'To Do',
-    inprogress: 'In Progress',
-    inreview: 'In Review',
-    done: 'Done',
-};
-
-const formatDateTime = (value?: string) => {
-    if (!value) return '-';
-    return value.replace('T', ' ');
-};
+const PriorityBadge = ({ p }: { p: TaskPriority }) => <Badge tone={PRIORITY[p]?.[1]}>{PRIORITY[p]?.[0] || p}</Badge>;
+const TaskStatusBadge = ({ s }: { s: TaskStatus }) => (
+    <Badge tone={STATUS[s]?.[1]} dot>
+        {STATUS[s]?.[0] || s}
+    </Badge>
+);
+const Progress = ({ value }: { value: number }) => (
+    <span className="flex items-center gap-2">
+        <span className="h-2 w-20 overflow-hidden rounded-full bg-slate-100">
+            <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.min(100, value || 0)}%` }} />
+        </span>
+        <span className="text-[13px] font-semibold text-slate-700">{value || 0}%</span>
+    </span>
+);
+const people = (list: TaskAssignment[] = []) => list.map((a) => (a.role === 'owner' ? `${a.employee_name} (lead)` : a.employee_name)).join(', ') || 'Nobody';
 
 const AdminAssignTask = () => {
-    const dispatch = useDispatch();
-
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    const [deadline, setDeadline] = useState('');
-    const [priority, setPriority] = useState<TaskPriority>('medium');
-    const [reportees, setReportees] = useState<Reportee[]>([]);
-    const [selectedEmployees, setSelectedEmployees] = useState<number[]>([]);
-    const [ownerId, setOwnerId] = useState<number | null>(null);
-    const [submitting, setSubmitting] = useState(false);
-    const [showCreateForm, setShowCreateForm] = useState(false);
-    const [hasSubtasks, setHasSubtasks] = useState(false);
-    const [subtasks, setSubtasks] = useState<NewSubtask[]>([]);
-
-    const [tasks, setTasks] = useState<ManagerTask[]>([]);
-    const [totalCount, setTotalCount] = useState(0);
-    const [loadingTasks, setLoadingTasks] = useState(true);
-    const [search, setSearch] = useState('');
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
-    const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
-    const [selectedTask, setSelectedTask] = useState<ManagerTask | null>(null);
-    const [detailLoading, setDetailLoading] = useState(false);
-    const [detailSaving, setDetailSaving] = useState(false);
-
-    const [parentEdit, setParentEdit] = useState<{ title: string; description: string; deadline: string; priority: TaskPriority; status: TaskStatus }>({
-        title: '',
-        description: '',
-        deadline: '',
-        priority: 'medium',
-        status: 'todo',
-    });
-    const [parentOwner, setParentOwner] = useState<number | null>(null);
-    const [parentEmployees, setParentEmployees] = useState<number[]>([]);
-    const [subtaskOwners, setSubtaskOwners] = useState<Record<number, number | null>>({});
-    const [subtaskEmployees, setSubtaskEmployees] = useState<Record<number, number[]>>({});
+    usePage('Assign tasks');
+    const table = useServerTable<ManagerTask>({ endpoint: 'tasks', load: (p) => fetchManagerTasks({ page: Number(p.page), page_size: Number(p.page_size), search: String(p.search || '') }) });
+    const [team, setTeam] = useState<Reportee[]>([]);
+    const [teamLoaded, setTeamLoaded] = useState(false);
+    const [task, setTask] = useState<Draft | null>(null);
+    const [subtasks, setSubtasks] = useState<Draft[]>([]);
+    const [removed, setRemoved] = useState<number[]>([]);
+    const [saving, setSaving] = useState(false);
+    const [detail, setDetail] = useState<ManagerTask | null>(null);
 
     useEffect(() => {
-        dispatch(setPageTitle('Assign Task'));
-    }, [dispatch]);
-
-    const loadReportees = async () => {
-        try {
-            const data = await fetchMyReportees({ page: 1, page_size: 200, search: '' });
-            setReportees(data.results || []);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load reportees';
-            Swal.fire('Error', message, 'error');
-        }
-    };
-
-    const loadTasks = async () => {
-        setLoadingTasks(true);
-        try {
-            const data = await fetchManagerTasks({ page, page_size: pageSize, search });
-            setTasks(data.results || []);
-            setTotalCount(data.count || 0);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load tasks';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setLoadingTasks(false);
-        }
-    };
-
-    useEffect(() => {
-        loadReportees();
+        fetchMyReportees({ page: 1, page_size: 200, search: '' })
+            .then((d) => setTeam(d.results || []))
+            .catch((e) => notifyError(e.message, 'Your team could not be loaded'))
+            .finally(() => setTeamLoaded(true));
     }, []);
 
-    useEffect(() => {
-        if (reportees.length !== 1) return;
-        const onlyReporteeId = reportees[0].id;
-
-        setSelectedEmployees((prev) => (prev.length === 0 ? [onlyReporteeId] : prev));
-        setOwnerId((prev) => (prev ?? onlyReporteeId));
-    }, [reportees]);
-
-    useEffect(() => {
-        loadTasks();
-    }, [page, pageSize, search]);
-
-    const toggleEmployee = (empId: number) => {
-        setSelectedEmployees((prev) => {
-            const exists = prev.includes(empId);
-            const next = exists ? prev.filter((id) => id !== empId) : [...prev, empId];
-            if (!next.includes(ownerId || -1)) {
-                setOwnerId(next[0] ?? null);
-            }
-            return next;
-        });
-    };
-
-    const submitTask = async () => {
-        const effectiveSelectedEmployees = selectedEmployees.length === 0 && ownerId ? [ownerId] : selectedEmployees;
-        if (!title.trim() || !deadline || effectiveSelectedEmployees.length === 0 || !ownerId) {
-            Swal.fire('Validation', 'Please fill title, deadline, assignees, and task owner.', 'warning');
-            return;
-        }
-        if (!effectiveSelectedEmployees.includes(ownerId)) {
-            Swal.fire('Validation', 'Task owner must be one of selected assignees.', 'warning');
-            return;
-        }
-        const parentDeadlineMs = new Date(deadline).getTime();
-        const normalizedSubtasks = subtasks.map((sub) => {
-            const assignees = sub.assignedEmployees.length === 0 && sub.taskOwner ? [sub.taskOwner] : sub.assignedEmployees;
-            return { ...sub, title: sub.title.trim(), description: sub.description.trim(), assignedEmployees: assignees };
-        });
-        const invalidSubtask = normalizedSubtasks.find((sub) => {
-            if (!sub.title || !sub.deadline) return true;
-            if (sub.assignedEmployees.length === 0) return true;
-            if (!sub.taskOwner || !sub.assignedEmployees.includes(sub.taskOwner)) return true;
-            const subDeadlineMs = new Date(sub.deadline).getTime();
-            return Number.isFinite(parentDeadlineMs) && Number.isFinite(subDeadlineMs) && subDeadlineMs > parentDeadlineMs;
-        });
-        if (invalidSubtask) {
-            Swal.fire('Validation', 'Each subtask must have owner within assignees and deadline on/before parent deadline.', 'warning');
-            return;
-        }
-
-        setSubmitting(true);
+    const open = async (id: number, then: (t: ManagerTask) => void) => {
         try {
-            if (editingTaskId) {
-                await updateManagerTask(editingTaskId, {
-                    title: title.trim(),
-                    description: description.trim(),
-                    deadline,
-                    priority,
-                });
-                await reassignManagerTask(editingTaskId, ownerId, effectiveSelectedEmployees);
-                for (const sub of normalizedSubtasks) {
-                    const subPayload: NewSubtaskPayload = {
-                        title: sub.title.trim(),
-                        description: sub.description.trim(),
-                        deadline: sub.deadline,
-                        priority: sub.priority,
-                        assignedEmployees: sub.assignedEmployees,
-                        taskOwner: sub.taskOwner,
-                    };
-                    if (sub.id) {
-                        await updateManagerTask(sub.id, {
-                            title: subPayload.title,
-                            description: subPayload.description,
-                            deadline: subPayload.deadline,
-                            priority: subPayload.priority,
-                        });
-                        await reassignManagerSubtask(sub.id, subPayload.taskOwner as number, subPayload.assignedEmployees);
-                    } else {
-                        await createManagerSubtask(editingTaskId, subPayload);
+            then(await fetchManagerTaskDetail(id));
+        } catch (e: any) {
+            notifyError(e.message, 'The task could not be opened');
+        }
+    };
+    const start = (t?: ManagerTask) => {
+        setTask(draft(team, t));
+        setSubtasks((t?.subtask_details || []).map((s) => draft(team, s)));
+        setRemoved([]);
+    };
+    const save = async () => {
+        if (!task) return;
+        const wrong = [problem(task), ...subtasks.map((s) => problem(s, task))].find(Boolean);
+        if (wrong) return notifyError(wrong, 'Something is missing');
+        const clean = ({ title, description, deadline, priority }: Draft) => ({ title: title.trim(), description: description.trim(), deadline, priority });
+        const full = (d: Draft) => ({ ...clean(d), assignedEmployees: d.assignedEmployees, taskOwner: d.taskOwner });
+        setSaving(true);
+        try {
+            if (!task.id) await createManagerTask({ ...full(task), subtasks: subtasks.map(full) });
+            else {
+                await updateManagerTask(task.id, clean(task));
+                await reassignManagerTask(task.id, task.taskOwner!, task.assignedEmployees);
+                for (const id of removed) await deleteManagerTask(id);
+                for (const s of subtasks) {
+                    if (!s.id) await createManagerSubtask(task.id, full(s));
+                    else {
+                        await updateManagerTask(s.id, clean(s));
+                        await reassignManagerSubtask(s.id, s.taskOwner!, s.assignedEmployees);
                     }
                 }
-                Swal.fire('Updated', 'Task updated successfully.', 'success');
-            } else {
-                const payloadSubtasks: NewSubtaskPayload[] = normalizedSubtasks.map((sub) => ({
-                    title: sub.title.trim(),
-                    description: sub.description.trim(),
-                    deadline: sub.deadline,
-                    priority: sub.priority,
-                    assignedEmployees: sub.assignedEmployees.length === 0 && sub.taskOwner ? [sub.taskOwner] : sub.assignedEmployees,
-                    taskOwner: sub.taskOwner,
-                }));
-                await createManagerTask({
-                    title: title.trim(),
-                    description: description.trim(),
-                    deadline,
-                    priority,
-                    assignedEmployees: effectiveSelectedEmployees,
-                    taskOwner: ownerId,
-                    subtasks: payloadSubtasks,
-                });
-                Swal.fire('Created', 'Task assigned successfully.', 'success');
             }
-            setTitle('');
-            setDescription('');
-            setDeadline('');
-            setPriority('medium');
-            setSelectedEmployees([]);
-            setOwnerId(null);
-            setEditingTaskId(null);
-            setSubtasks([]);
-            setHasSubtasks(false);
-            setShowCreateForm(false);
-            loadTasks();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : editingTaskId ? 'Failed to update task' : 'Failed to create task';
-            Swal.fire('Error', message, 'error');
+            notifySuccess(task.id ? 'Task updated' : 'Task assigned');
+            setTask(null);
+        } catch (e: any) {
+            notifyError(e.message, 'The task was not fully saved');
         } finally {
-            setSubmitting(false);
+            setSaving(false);
+            table.reload();
         }
     };
-
-    const handleCreateTask = async (e: FormEvent) => {
-        e.preventDefault();
-        await submitTask();
-    };
-
-    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-
-    const addSubtask = () => {
-        const defaultAssignee = reportees.length === 1 ? [reportees[0].id] : [];
-        setSubtasks((prev) => [
-            ...prev,
-            {
-                title: '',
-                description: '',
-                deadline: '',
-                priority: 'medium',
-                assignedEmployees: defaultAssignee,
-                taskOwner: defaultAssignee[0] ?? null,
-            },
-        ]);
-    };
-
-    const removeSubtask = (index: number) => {
-        setSubtasks((prev) => prev.filter((_, idx) => idx !== index));
-    };
-
-    const deleteSubtask = async (index: number) => {
-        const target = subtasks[index];
-        if (!target) return;
-
-        const confirm = await Swal.fire({
-            title: 'Delete subtask?',
-            text: 'This subtask will be removed permanently.',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Delete',
-            cancelButtonText: 'Cancel',
-            confirmButtonColor: '#d33',
-        });
-        if (!confirm.isConfirmed) return;
-
-        if (target.id) {
-            try {
-                setSubmitting(true);
-                await deleteManagerTask(target.id);
-                setSubtasks((prev) => prev.filter((_, idx) => idx !== index));
-                await loadTasks();
-                Swal.fire('Deleted', 'Subtask removed successfully.', 'success');
-            } catch (err) {
-                const message = err instanceof Error ? err.message : 'Failed to delete subtask';
-                Swal.fire('Error', message, 'error');
-            } finally {
-                setSubmitting(false);
-            }
-            return;
-        }
-
-        setSubtasks((prev) => prev.filter((_, idx) => idx !== index));
-    };
-
-    const updateSubtaskField = (index: number, field: keyof NewSubtask, value: string | number | number[] | TaskPriority | null) => {
-        setSubtasks((prev) => prev.map((sub, idx) => (idx === index ? { ...sub, [field]: value } : sub)));
-    };
-
-    const toggleExistingSubtaskEmployee = (index: number, empId: number) => {
-        setSubtasks((prev) =>
-            prev.map((sub, idx) => {
-                if (idx !== index) return sub;
-                const nextAssigned = sub.assignedEmployees.includes(empId)
-                    ? sub.assignedEmployees.filter((id) => id !== empId)
-                    : [...sub.assignedEmployees, empId];
-                const nextOwner = nextAssigned.includes(sub.taskOwner || -1) ? sub.taskOwner : (nextAssigned[0] ?? null);
-                return { ...sub, assignedEmployees: nextAssigned, taskOwner: nextOwner };
-            })
-        );
-    };
-
-    const startEditTask = async (taskId: number) => {
-        setSubmitting(true);
+    const remove = async (t: ManagerTask) => {
+        if (!(await confirmDanger(`Delete “${t.title}”?`, 'The task and its subtasks disappear for everyone working on them.', 'Delete task'))) return;
         try {
-            const detail = await fetchManagerTaskDetail(taskId);
-            const parentAssign = ownerAndEmployeesFromAssignments(detail.assignments || []);
-            setEditingTaskId(taskId);
-            setShowCreateForm(true);
-            setTitle(detail.title || '');
-            setDescription(detail.description || '');
-            setDeadline(detail.deadline || '');
-            setPriority(detail.priority || 'medium');
-            setSelectedEmployees(parentAssign.employees);
-            setOwnerId(parentAssign.owner);
-            const existingSubtasks: NewSubtask[] = (detail.subtask_details || []).map((sub) => {
-                const subAssign = ownerAndEmployeesFromAssignments(sub.assignments || []);
-                return {
-                    id: sub.id,
-                    title: sub.title || '',
-                    description: sub.description || '',
-                    deadline: sub.deadline || '',
-                    priority: sub.priority || 'medium',
-                    assignedEmployees: subAssign.employees,
-                    taskOwner: subAssign.owner,
-                };
-            });
-            setSubtasks(existingSubtasks);
-            setHasSubtasks(existingSubtasks.length > 0);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load task details';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setSubmitting(false);
+            await deleteManagerTask(t.id);
+            notifySuccess('Task deleted');
+        } catch (e: any) {
+            notifyError(e.message, 'The task was not deleted');
         }
+        table.reload();
     };
 
-    const ownerAndEmployeesFromAssignments = (assignments: ManagerTask['assignments']) => {
-        const employees = assignments.map((a) => a.employee);
-        const owner = assignments.find((a) => a.role === 'owner')?.employee || null;
-        return { owner, employees };
-    };
-
-    const openTaskDetail = async (taskId: number) => {
-        setDetailLoading(true);
-        try {
-            const detail = await fetchManagerTaskDetail(taskId);
-            setSelectedTask(detail);
-            setParentEdit({
-                title: detail.title || '',
-                description: detail.description || '',
-                deadline: detail.deadline || '',
-                priority: detail.priority,
-                status: detail.status,
-            });
-            const parentAssign = ownerAndEmployeesFromAssignments(detail.assignments || []);
-            setParentOwner(parentAssign.owner);
-            setParentEmployees(parentAssign.employees);
-
-            const owners: Record<number, number | null> = {};
-            const employees: Record<number, number[]> = {};
-            (detail.subtask_details || []).forEach((sub) => {
-                const subAssign = ownerAndEmployeesFromAssignments(sub.assignments || []);
-                owners[sub.id] = subAssign.owner;
-                employees[sub.id] = subAssign.employees;
-            });
-            setSubtaskOwners(owners);
-            setSubtaskEmployees(employees);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to load task details';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setDetailLoading(false);
-        }
-    };
-
-    const toggleParentEmployee = (empId: number) => {
-        setParentEmployees((prev) => {
-            const next = prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId];
-            if (!next.includes(parentOwner || -1)) {
-                setParentOwner(next[0] ?? null);
-            }
-            return next;
-        });
-    };
-
-    const toggleSubtaskMember = (subtaskId: number, empId: number) => {
-        setSubtaskEmployees((prev) => {
-            const current = prev[subtaskId] || [];
-            const next = current.includes(empId) ? current.filter((id) => id !== empId) : [...current, empId];
-            setSubtaskOwners((owners) => ({
-                ...owners,
-                [subtaskId]: next.includes(owners[subtaskId] || -1) ? owners[subtaskId] : (next[0] ?? null),
-            }));
-            return { ...prev, [subtaskId]: next };
-        });
-    };
-
-    const saveParentDetails = async () => {
-        if (!selectedTask) return;
-        setDetailSaving(true);
-        try {
-            await updateManagerTask(selectedTask.id, parentEdit);
-            await loadTasks();
-            await openTaskDetail(selectedTask.id);
-            Swal.fire('Saved', 'Task details updated.', 'success');
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to update task';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setDetailSaving(false);
-        }
-    };
-
-    const saveParentReassignment = async () => {
-        if (!selectedTask) return;
-        if (!parentOwner || !parentEmployees.includes(parentOwner)) {
-            Swal.fire('Validation', 'Owner must be one of selected assignees.', 'warning');
-            return;
-        }
-        setDetailSaving(true);
-        try {
-            await reassignManagerTask(selectedTask.id, parentOwner, parentEmployees);
-            await loadTasks();
-            await openTaskDetail(selectedTask.id);
-            Swal.fire('Updated', 'Parent task assignees updated.', 'success');
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to reassign task';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setDetailSaving(false);
-        }
-    };
-
-    const updateParentTask = async () => {
-        if (!selectedTask) return;
-        if (!parentEdit.title.trim() || !parentEdit.deadline) {
-            Swal.fire('Validation', 'Please fill task title and deadline.', 'warning');
-            return;
-        }
-        if (!parentOwner || !parentEmployees.includes(parentOwner)) {
-            Swal.fire('Validation', 'Owner must be one of selected assignees.', 'warning');
-            return;
-        }
-
-        setDetailSaving(true);
-        try {
-            await updateManagerTask(selectedTask.id, {
-                title: parentEdit.title.trim(),
-                description: parentEdit.description.trim(),
-                deadline: parentEdit.deadline,
-                priority: parentEdit.priority,
-                status: parentEdit.status,
-            });
-            await reassignManagerTask(selectedTask.id, parentOwner, parentEmployees);
-            await loadTasks();
-            await openTaskDetail(selectedTask.id);
-            Swal.fire('Updated', 'Task updated successfully.', 'success');
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to update task';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setDetailSaving(false);
-        }
-    };
-
-    const saveSubtaskReassignment = async (subtaskId: number) => {
-        const owner = subtaskOwners[subtaskId];
-        const contributors = subtaskEmployees[subtaskId] || [];
-        if (!owner || !contributors.includes(owner)) {
-            Swal.fire('Validation', 'Subtask owner must be one of selected assignees.', 'warning');
-            return;
-        }
-        setDetailSaving(true);
-        try {
-            await reassignManagerSubtask(subtaskId, owner, contributors);
-            if (selectedTask) {
-                await openTaskDetail(selectedTask.id);
-                await loadTasks();
-            }
-            Swal.fire('Updated', 'Subtask assignees updated.', 'success');
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to reassign subtask';
-            Swal.fire('Error', message, 'error');
-        } finally {
-            setDetailSaving(false);
-        }
-    };
+    const add = (
+        <Button disabled={!team.length} onClick={() => start()}>
+            <IconPlus /> Assign task
+        </Button>
+    );
+    const columns: Column<ManagerTask>[] = [
+        {
+            key: 'title',
+            header: 'Task',
+            render: (t) => (
+                <div className="max-w-xs">
+                    <p className="font-semibold text-slate-900">{t.title}</p>
+                    {t.description && <p className="line-clamp-1 text-[13px] text-slate-500">{t.description}</p>}
+                </div>
+            ),
+        },
+        { key: 'people', header: 'People', hideBelow: 'lg', render: (t) => <span className="line-clamp-2 max-w-[14rem]">{people(t.assignments)}</span> },
+        { key: 'deadline', header: 'Deadline', render: (t) => <span className="whitespace-nowrap">{formatDate((t.deadline || '').slice(0, 10))}</span> },
+        { key: 'priority', header: 'Priority', render: (t) => <PriorityBadge p={t.priority} /> },
+        { key: 'status', header: 'Status', render: (t) => <TaskStatusBadge s={t.status} /> },
+        { key: 'progress', header: 'Progress', hideBelow: 'lg', render: (t) => <Progress value={t.progress} /> },
+        {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right',
+            render: (t) => (
+                <div className="flex justify-end">
+                    <IconButton label={`Open ${t.title}`} onClick={() => open(t.id, setDetail)}>
+                        <IconEye />
+                    </IconButton>
+                    <EditDelete name={t.title} onEdit={() => open(t.id, start)} onDelete={() => remove(t)} />
+                </div>
+            ),
+        },
+    ];
 
     return (
-        <div className="space-y-6 animate__animated animate__fadeIn">
-            <PageHeader
-                title="Assign Task"
-                subtitle="Create tasks for your reportees and track team execution in one place."
-                icon={<IconListCheck />}
-                actions={
-                    <>
-                        <button
-                        type="button"
-                        className={`btn ${showCreateForm ? 'btn-outline-danger' : 'btn-primary'}`}
-                        onClick={() => {
-                            if (showCreateForm) {
-                                setEditingTaskId(null);
-                                setTitle('');
-                                setDescription('');
-                                setDeadline('');
-                                setPriority('medium');
-                                setSelectedEmployees([]);
-                                setOwnerId(null);
-                                setSubtasks([]);
-                                setHasSubtasks(false);
-                            }
-                            setShowCreateForm((prev) => !prev);
-                        }}
-                    >
-                        {showCreateForm ? (editingTaskId ? 'Cancel Edit' : 'Close') : '+ New Task'}
-                    </button>
-                    </>
-                }
+        <AdminPage description="Give work to the people who report to you, and follow how it is going." actions={add}>
+            <ServerTable
+                table={table}
+                columns={columns}
+                rowKey={(t) => t.id}
+                noun="tasks"
+                title="Tasks"
+                searchPlaceholder="Title or description"
+                emptyIcon={<IconListCheck />}
+                emptyTitle="No tasks yet"
+                emptyDescription={teamLoaded && !team.length ? 'Nobody reports to you yet. You can assign tasks once you are set as someone’s reporting manager.' : 'Assign the first task to someone in your team.'}
+                emptyAction={team.length ? add : undefined}
             />
 
-            {showCreateForm && (
-                <div className="panel">
-                    <form className="space-y-4" onSubmit={handleCreateTask}>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <input className="form-input" placeholder="Task title" value={title} onChange={(e) => setTitle(e.target.value)} />
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold text-white-dark">Deadline</label>
-                                    <input type="date" className="form-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
-                                </div>
-                                <select className="form-select" value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
-                                    <option value="high">High</option>
-                                    <option value="medium">Medium</option>
-                                    <option value="low">Low</option>
-                                </select>
+            <FormModal open={!!task} onClose={() => setTask(null)} size="lg" title={task?.id ? 'Edit task' : 'Assign task'} saving={saving} submitLabel={task?.id ? 'Save changes' : 'Assign task'} onSubmit={save}>
+                {task && (
+                    <div className="space-y-6">
+                        <TaskFields d={task} team={team} onChange={(patch) => setTask({ ...task, ...patch })} />
+                        <section>
+                            <div className="mb-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-5">
+                                <h3 className="text-base font-extrabold text-slate-900">Subtasks</h3>
+                                <Button size="sm" variant="outline" onClick={() => setSubtasks([...subtasks, draft(team)])}>
+                                    <IconPlus /> Add subtask
+                                </Button>
                             </div>
-                        </div>
-                        <textarea className="form-textarea min-h-[100px]" placeholder="Task description" value={description} onChange={(e) => setDescription(e.target.value)} />
-
-                        <div>
-                            <p className="text-sm font-semibold mb-2">Assign Reportees</p>
-                            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 max-h-52 overflow-auto border border-white-light dark:border-[#1b2e4b] rounded-lg p-3">
-                                {reportees.length === 0 ? (
-                                    <p className="text-sm text-white-dark">No reportees found.</p>
-                                ) : (
-                                    reportees.map((emp) => (
-                                        <label key={emp.id} className="inline-flex items-center gap-2 text-sm">
-                                            <input type="checkbox" checked={selectedEmployees.includes(emp.id)} onChange={() => toggleEmployee(emp.id)} />
-                                            <span>{emp.full_name}</span>
-                                        </label>
-                                    ))
-                                )}
-                            </div>
-                        </div>
-
-                        <div>
-                            <p className="text-sm font-semibold mb-2">Task Owner</p>
-                            <select
-                                className="form-select"
-                                value={ownerId ?? ''}
-                                onChange={(e) => setOwnerId(e.target.value ? Number(e.target.value) : null)}
-                                disabled={selectedEmployees.length === 0}
-                            >
-                                <option value="">Select owner</option>
-                                {reportees
-                                    .filter((emp) => selectedEmployees.includes(emp.id))
-                                    .map((emp) => (
-                                        <option key={emp.id} value={emp.id}>
-                                            {emp.full_name}
-                                        </option>
-                                    ))}
-                            </select>
-                        </div>
-
-                    </form>
-                    {showCreateForm && (
-                        <div className="mt-5 border-t border-white-light dark:border-[#1b2e4b] pt-5 space-y-4">
-                            <div className="flex items-center gap-2">
-                                <input
-                                    id="has-subtasks"
-                                    type="checkbox"
-                                    checked={hasSubtasks}
-                                    onChange={(e) => setHasSubtasks(e.target.checked)}
-                                />
-                                <label htmlFor="has-subtasks" className="text-sm font-semibold">
-                                    Is there any subtask?
-                                </label>
-                            </div>
-                            {hasSubtasks && (
-                                <>
-                                    <div className="flex items-center justify-between gap-3">
-                                        <h4 className="font-semibold">{editingTaskId ? 'Manage Subtasks' : 'Subtasks for Parent Task'}</h4>
-                                        <Button variant="outline" size="sm" type="button"  onClick={addSubtask}>
-                                            Add Subtask
+                            {!subtasks.length && <p className="text-sm text-slate-500">Split the work into smaller parts if it helps. Each part can have its own people and deadline.</p>}
+                            <ul className="space-y-4">
+                                {subtasks.map((s) => (
+                                    <li key={s.key} className="rounded-2xl bg-slate-50 p-4">
+                                        <TaskFields d={s} team={team} latest={task.deadline} onChange={(patch) => setSubtasks(subtasks.map((x) => (x.key === s.key ? { ...x, ...patch } : x)))} />
+                                        <Button
+                                            size="sm"
+                                            variant="outline-danger"
+                                            className="mt-4"
+                                            onClick={() => {
+                                                if (s.id) setRemoved([...removed, s.id]);
+                                                setSubtasks(subtasks.filter((x) => x.key !== s.key));
+                                            }}
+                                        >
+                                            Remove subtask
                                         </Button>
-                                    </div>
-                                    <div className="space-y-3">
-                                        {subtasks.length === 0 ? (
-                                            <p className="text-xs text-white-dark">{editingTaskId ? 'No subtasks found for this task.' : 'No subtasks added yet.'}</p>
-                                        ) : (
-                                            subtasks.map((sub, idx) => (
-                                                <div key={`${sub.id || 'new'}-${idx}`} className="rounded-md border border-white-light dark:border-[#1b2e4b] p-3 space-y-3">
-                                                    <div className="flex items-center justify-between gap-3">
-                                                        <p className="font-semibold text-sm">Subtask {idx + 1}</p>
-                                                        <Button variant="outline-danger" size="sm" className="!p-2"
-                                                            type="button"
-                                                            
-                                                            onClick={() => (sub.id ? deleteSubtask(idx) : removeSubtask(idx))}
-                                                            title="Delete subtask"
-                                                            aria-label="Delete subtask"
-                                                            disabled={submitting}
-                                                        >
-                                                            <IconTrashLines className="h-4 w-4" />
-                                                        </Button>
-                                                    </div>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <input
-                                                            className="form-input"
-                                                            placeholder="Subtask title"
-                                                            value={sub.title}
-                                                            onChange={(e) => updateSubtaskField(idx, 'title', e.target.value)}
-                                                        />
-                                                        <div className="grid grid-cols-2 gap-3">
-                                                            <input
-                                                                type="date"
-                                                                className="form-input"
-                                                                value={sub.deadline}
-                                                                onChange={(e) => updateSubtaskField(idx, 'deadline', e.target.value)}
-                                                            />
-                                                            <select
-                                                                className="form-select"
-                                                                value={sub.priority}
-                                                                onChange={(e) => updateSubtaskField(idx, 'priority', e.target.value as TaskPriority)}
-                                                            >
-                                                                <option value="high">High</option>
-                                                                <option value="medium">Medium</option>
-                                                                <option value="low">Low</option>
-                                                            </select>
-                                                        </div>
-                                                    </div>
-                                                    <textarea
-                                                        className="form-textarea min-h-[72px]"
-                                                        placeholder="Subtask description"
-                                                        value={sub.description}
-                                                        onChange={(e) => updateSubtaskField(idx, 'description', e.target.value)}
-                                                    />
-                                                    <div>
-                                                        <p className="text-sm font-semibold mb-2">Subtask Assignees</p>
-                                                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 max-h-36 overflow-auto border border-white-light dark:border-[#1b2e4b] rounded-lg p-3">
-                                                            {reportees.map((emp) => (
-                                                                <label key={`sub-existing-${sub.id || idx}-${emp.id}`} className="inline-flex items-center gap-2 text-sm">
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={sub.assignedEmployees.includes(emp.id)}
-                                                                        onChange={() => toggleExistingSubtaskEmployee(idx, emp.id)}
-                                                                    />
-                                                                    <span>{emp.full_name}</span>
-                                                                </label>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-sm font-semibold mb-2">Subtask Owner</p>
-                                                        <select
-                                                            className="form-select"
-                                                            value={sub.taskOwner ?? ''}
-                                                            onChange={(e) => updateSubtaskField(idx, 'taskOwner', e.target.value ? Number(e.target.value) : null)}
-                                                            disabled={sub.assignedEmployees.length === 0}
-                                                        >
-                                                            <option value="">Select owner</option>
-                                                            {reportees
-                                                                .filter((emp) => sub.assignedEmployees.includes(emp.id))
-                                                                .map((emp) => (
-                                                                    <option key={`sub-existing-owner-${sub.id || idx}-${emp.id}`} value={emp.id}>
-                                                                        {emp.full_name}
-                                                                    </option>
-                                                                ))}
-                                                        </select>
-                                                    </div>
+                                    </li>
+                                ))}
+                            </ul>
+                            {removed.length > 0 && <p className="mt-3 text-[13px] text-slate-600">Removed subtasks are deleted when you save.</p>}
+                        </section>
+                    </div>
+                )}
+            </FormModal>
+
+            <MasterModal open={!!detail} onClose={() => setDetail(null)} dismissible title={detail?.title || ''} description={detail ? `Due ${formatDate(detail.deadline.slice(0, 10))}` : undefined}>
+                {detail && (
+                    <ModalBody>
+                        <div className="space-y-6">
+                            {detail.description && <p className="whitespace-pre-wrap text-[15px] text-slate-700">{detail.description}</p>}
+                            <DetailGrid
+                                items={[
+                                    ['Status', <TaskStatusBadge s={detail.status} />],
+                                    ['Priority', <PriorityBadge p={detail.priority} />],
+                                    ['Progress', <Progress value={detail.progress} />],
+                                    ['Created', formatDate(detail.created_at)],
+                                    ['People', people(detail.assignments)],
+                                ]}
+                            />
+                            {!!detail.subtask_details?.length && (
+                                <section>
+                                    <h3 className="mb-3 font-extrabold text-slate-900">Subtasks</h3>
+                                    <ul className="space-y-3">
+                                        {detail.subtask_details.map((s) => (
+                                            <li key={s.id} className="rounded-2xl border border-slate-200 p-4 text-sm">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <p className="mr-auto font-bold text-slate-900">{s.title}</p>
+                                                    <PriorityBadge p={s.priority} />
+                                                    <TaskStatusBadge s={s.status} />
                                                 </div>
-                                            ))
-                                        )}
-                                    </div>
-                                </>
+                                                {s.description && <p className="mt-1 text-slate-600">{s.description}</p>}
+                                                <p className="mt-2 text-slate-600">
+                                                    Due {formatDate((s.deadline || '').slice(0, 10))}, {people(s.assignments)}
+                                                </p>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </section>
                             )}
                         </div>
-                    )}
-                    {showCreateForm && (
-                        <div className="mt-5 flex justify-start">
-                            <Button className="min-w-[150px]" type="button"  onClick={submitTask} disabled={submitting}>
-                                {submitting ? (editingTaskId ? 'Updating...' : 'Creating...') : (editingTaskId ? 'Update Task' : 'Create Task')}
-                            </Button>
-                        </div>
-                    )}
-                </div>
-            )}
+                    </ModalBody>
+                )}
+            </MasterModal>
+        </AdminPage>
+    );
+};
 
-            {!showCreateForm && (
-                <DataTable
-                    columns={[
-                        {
-                            key: 'title',
-                            title: 'Task',
-                            sortable: true,
-                            render: (_val: any, task: ManagerTask) => (
-                                <div className="max-w-xs">
-                                    <p className="font-semibold text-gray-800 dark:text-white-light">{task.title}</p>
-                                    <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-1">{task.description || '-'}</p>
-                                </div>
-                            ),
-                        },
-                        {
-                            key: 'priority',
-                            title: 'Priority',
-                            sortable: true,
-                            align: 'center',
-                            width: '100px',
-                            render: (_val: any, task: ManagerTask) => (
-                                <span className={`badge uppercase ${priorityClasses[task.priority]}`}>{task.priority}</span>
-                            ),
-                        },
-                        {
-                            key: 'status',
-                            title: 'Status',
-                            sortable: true,
-                            align: 'center',
-                            width: '120px',
-                            render: (_val: any, task: ManagerTask) => (
-                                <span className="badge bg-primary/10 text-primary font-semibold">{statusLabel[task.status] || task.status}</span>
-                            ),
-                        },
-                        {
-                            key: 'deadline',
-                            title: 'Deadline',
-                            sortable: true,
-                            render: (_val: any, task: ManagerTask) => (
-                                <span className="text-gray-500 dark:text-gray-400">{task.deadline ? new Date(task.deadline).toLocaleDateString() : '-'}</span>
-                            ),
-                        },
-                        {
-                            key: 'created_at',
-                            title: 'Created On',
-                            sortable: true,
-                            render: (_val: any, task: ManagerTask) => (
-                                <span className="text-gray-500 dark:text-gray-400 text-xs">{task.created_at ? task.created_at.replace('T', ' ') : '-'}</span>
-                            ),
-                        },
-                        {
-                            key: 'progress',
-                            title: 'Progress',
-                            sortable: true,
-                            align: 'center',
-                            width: '120px',
-                            render: (_val: any, task: ManagerTask) => (
-                                <div className="w-full">
-                                    <div className="flex items-center justify-between text-xs mb-1">
-                                        <span className="font-semibold text-primary">{task.progress}%</span>
-                                    </div>
-                                    <div className="w-full h-1.5 bg-gray-200 dark:bg-[#1b2e4b] rounded-full overflow-hidden">
-                                        <div className="h-full bg-primary rounded-full transition-all duration-300" style={{ width: `${task.progress}%` }}></div>
-                                    </div>
-                                </div>
-                            ),
-                        },
-                        {
-                            key: 'assignments',
-                            title: 'Assignees',
-                            align: 'center',
-                            width: '100px',
-                            render: (_val: any, task: ManagerTask) => (
-                                <span className="badge bg-secondary/10 text-secondary font-bold px-2.5 py-0.5 rounded-full">
-                                    {task.assignments?.length || 0}
-                                </span>
-                            ),
-                        },
-                        {
-                            key: 'actions',
-                            title: 'Actions',
-                            align: 'center',
-                            width: '100px',
-                            render: (_val: any, task: ManagerTask) => (
-                                <Button variant="outline" size="sm"
-                                    type="button"
-                                    
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        startEditTask(task.id);
-                                    }}
-                                >
-                                    Edit
-                                </Button>
-                            ),
-                        },
-                    ]}
-                    data={tasks}
-                    loading={loadingTasks}
-                    page={page}
-                    pageSize={pageSize}
-                    totalCount={totalCount}
-                    onPageChange={(p) => setPage(p)}
-                    onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
-                    searchValue={search}
-                    onSearchChange={(val) => { setSearch(val); setPage(1); }}
-                    searchPlaceholder="Search tasks by title, description..."
-                    onRefresh={loadTasks}
-                    onRowClick={(task) => openTaskDetail(task.id)}
-                />
-            )}
-
-            {selectedTask && typeof document !== 'undefined' && createPortal((
-                <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-md p-3 sm:p-4 flex items-center justify-center" onClick={() => setSelectedTask(null)}>
-                    <div className="panel w-full max-w-7xl h-[92vh] overflow-hidden p-0 dark:bg-[#0e1726]" onClick={(e) => e.stopPropagation()}>
-                        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white-light bg-white px-5 py-4 dark:border-[#1b2e4b] dark:bg-[#0e1726]">
-                            <div>
-                                <h3 className="text-xl font-bold leading-tight">Task Details</h3>
-                                <p className="text-xs text-white-dark mt-1">Parent task and subtask breakdown</p>
-                            </div>
-                            <Button variant="outline-danger" size="sm" type="button"  onClick={() => setSelectedTask(null)}>
-                                Close
-                            </Button>
-                        </div>
-                        {detailLoading ? (
-                            <div className="text-center py-12 text-white-dark">Loading details...</div>
-                        ) : (
-                            <div className="h-[calc(92vh-74px)] p-5 overflow-hidden">
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full">
-                                    <div className="lg:col-span-4 h-full">
-                                        <div className="rounded-lg border border-white-light bg-white p-4 dark:border-[#1b2e4b] dark:bg-[#132136] h-full overflow-y-auto">
-                                            <h4 className="font-semibold mb-4 text-base">Parent Task</h4>
-                                            <div>
-                                                <p className="text-[11px] uppercase tracking-wide text-white-dark">Title</p>
-                                                <p className="font-semibold mt-1">{selectedTask.title || '-'}</p>
-                                            </div>
-                                            <div className="mt-3">
-                                                <p className="text-[11px] uppercase tracking-wide text-white-dark">Description</p>
-                                                <p className="mt-1 text-sm leading-6">{selectedTask.description || '-'}</p>
-                                            </div>
-                                            <div className="grid grid-cols-2 gap-3 mt-4 text-sm">
-                                                <div>
-                                                    <p className="text-[11px] uppercase tracking-wide text-white-dark">Deadline</p>
-                                                    <p className="font-semibold mt-1">{selectedTask.deadline ? new Date(selectedTask.deadline).toLocaleDateString() : '-'}</p>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] uppercase tracking-wide text-white-dark">Created On</p>
-                                                    <p className="font-semibold mt-1">{selectedTask.created_at ? selectedTask.created_at.replace('T', ' ') : '-'}</p>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] uppercase tracking-wide text-white-dark">Progress</p>
-                                                    <p className="font-semibold mt-1">{selectedTask.progress}%</p>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] uppercase tracking-wide text-white-dark">Priority</p>
-                                                    <p className="mt-1 inline-flex rounded-full bg-warning-light px-2 py-1 text-xs font-semibold text-warning">
-                                                        {selectedTask.priority}
-                                                    </p>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] uppercase tracking-wide text-white-dark">Status</p>
-                                                    <p className="mt-1 inline-flex rounded-full bg-info-light px-2 py-1 text-xs font-semibold text-info">
-                                                        {statusLabel[selectedTask.status]}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <div className="mt-4">
-                                                <p className="text-[11px] uppercase tracking-wide text-white-dark">Assigned Members</p>
-                                                {(selectedTask.assignments || []).length === 0 ? (
-                                                    <p className="text-xs text-white-dark mt-1">No assignees.</p>
-                                                ) : (
-                                                    <div className="flex flex-wrap gap-2 mt-2">
-                                                        {selectedTask.assignments.map((a) => (
-                                                            <span key={a.id} className="badge bg-primary-light text-primary px-2 py-1">
-                                                                {a.employee_name} ({a.role})
-                                                            </span>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div className="lg:col-span-8 h-full">
-                                        <div className="rounded-lg border border-white-light bg-white p-4 dark:border-[#1b2e4b] dark:bg-[#132136] h-full overflow-y-auto">
-                                            <div className="flex items-center justify-between mb-4">
-                                                <h4 className="font-semibold text-base">Subtasks</h4>
-                                                <span className="text-xs text-white-dark">Total: {(selectedTask.subtask_details || []).length}</span>
-                                            </div>
-                                            {(selectedTask.subtask_details || []).length === 0 ? (
-                                                <p className="text-sm text-white-dark">No subtasks found.</p>
-                                            ) : (
-                                                <div className="space-y-3">
-                                                    {(selectedTask.subtask_details || []).map((sub) => (
-                                                        <div key={sub.id} className="rounded-lg border border-white-light p-3 dark:border-[#1b2e4b]">
-                                                            <div className="flex items-start justify-between gap-3">
-                                                                <div className="min-w-0">
-                                                                    <p className="font-semibold text-sm truncate">{sub.title || '-'}</p>
-                                                                    <p className="text-xs text-white-dark mt-1 line-clamp-2">{sub.description || '-'}</p>
-                                                                </div>
-                                                                <div className="flex items-center gap-2 shrink-0">
-                                                                    <span className="rounded-full bg-warning-light px-2 py-1 text-[10px] font-semibold uppercase text-warning">
-                                                                        {sub.priority}
-                                                                    </span>
-                                                                    <span className="rounded-full bg-info-light px-2 py-1 text-[10px] font-semibold text-info">
-                                                                        {statusLabel[sub.status]}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-                                                            <div className="grid grid-cols-4 gap-3 mt-3 text-xs">
-                                                                <div>
-                                                                    <p className="text-white-dark">Deadline</p>
-                                                                    <p className="font-semibold mt-1">{sub.deadline ? new Date(sub.deadline).toLocaleDateString() : '-'}</p>
-                                                                </div>
-                                                                <div>
-                                                                    <p className="text-white-dark">Created On</p>
-                                                                    <p className="font-semibold mt-1">{sub.created_at ? sub.created_at.replace('T', ' ') : '-'}</p>
-                                                                </div>
-                                                                <div>
-                                                                    <p className="text-white-dark">Progress</p>
-                                                                    <p className="font-semibold mt-1">{sub.progress}%</p>
-                                                                </div>
-                                                                <div>
-                                                                    <p className="text-white-dark">Assignees</p>
-                                                                    <p className="font-semibold mt-1">{(sub.assignments || []).length}</p>
-                                                                </div>
-                                                            </div>
-                                                            {(sub.assignments || []).length > 0 && (
-                                                                <div className="flex flex-wrap gap-1.5 mt-3">
-                                                                    {sub.assignments.map((a) => (
-                                                                        <span key={a.id} className="badge bg-info-light text-info px-2 py-0.5 text-[10px]">
-                                                                            {a.employee_name} ({a.role})
-                                                                        </span>
-                                                                    ))}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            ), document.body)}
+const TaskFields = ({ d, team, latest, onChange }: { d: Draft; team: Reportee[]; latest?: string; onChange: (patch: Partial<Draft>) => void }) => {
+    const toggle = (id: number) => {
+        const next = d.assignedEmployees.includes(id) ? d.assignedEmployees.filter((x) => x !== id) : [...d.assignedEmployees, id];
+        onChange({ assignedEmployees: next, taskOwner: d.taskOwner && next.includes(d.taskOwner) ? d.taskOwner : next[0] ?? null });
+    };
+    return (
+        <div className="space-y-4">
+            <FormField label="Title" htmlFor={`${d.key}-title`} required>
+                <input id={`${d.key}-title`} className="form-input" required value={d.title} onChange={(e) => onChange({ title: e.target.value })} />
+            </FormField>
+            <FormField label="Description" htmlFor={`${d.key}-text`}>
+                <textarea id={`${d.key}-text`} className="form-textarea min-h-[80px]" value={d.description} onChange={(e) => onChange({ description: e.target.value })} />
+            </FormField>
+            <FormGrid>
+                <FormField label="Deadline" htmlFor={`${d.key}-deadline`} required>
+                    <input id={`${d.key}-deadline`} type="date" className="form-input" required max={latest || undefined} value={d.deadline} onChange={(e) => onChange({ deadline: e.target.value })} />
+                </FormField>
+                <FormField label="Priority" htmlFor={`${d.key}-priority`}>
+                    <select id={`${d.key}-priority`} className="form-select" value={d.priority} onChange={(e) => onChange({ priority: e.target.value as TaskPriority })}>
+                        {(Object.keys(PRIORITY) as TaskPriority[]).map((p) => (
+                            <option key={p} value={p}>
+                                {PRIORITY[p][0]}
+                            </option>
+                        ))}
+                    </select>
+                </FormField>
+            </FormGrid>
+            <fieldset>
+                <legend className="mb-2 text-[13px] font-semibold text-slate-700">People</legend>
+                <ul className="max-h-52 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                    {team.map((p) => {
+                        const on = d.assignedEmployees.includes(p.id);
+                        return (
+                            <li key={p.id} className="flex min-h-[44px] items-center justify-between gap-3 px-3.5">
+                                <label className="mb-0 flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 text-sm font-semibold text-slate-800">
+                                    <input type="checkbox" className="form-checkbox" checked={on} onChange={() => toggle(p.id)} />
+                                    <span className="truncate">{p.full_name}</span>
+                                </label>
+                                {on && (
+                                    <label className="mb-0 flex cursor-pointer items-center gap-2 py-2.5 text-[13px] text-slate-600">
+                                        <input type="radio" name={`${d.key}-lead`} className="form-radio" checked={d.taskOwner === p.id} onChange={() => onChange({ taskOwner: p.id })} />
+                                        Leads it
+                                    </label>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            </fieldset>
         </div>
     );
 };
