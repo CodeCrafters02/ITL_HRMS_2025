@@ -191,6 +191,23 @@ def sync_ms_profile_photo_later(user_id, access_token=None):
     transaction.on_commit(lambda: threading.Thread(target=run, name=f"ms-photo-{user_id}", daemon=True).start())
 
 
+def refresh_ms_profile_photo_daily(user):
+    """Once a day, for people who stay signed in (Teams keeps a session for weeks, so sign-in rarely runs).
+
+    Leaves a photo the user uploaded alone; only fills a missing one or updates an earlier Microsoft copy."""
+    from django.core.cache import caches
+    from .models import Employee
+
+    try:
+        photo = Employee.objects.filter(user_id=user.pk).values_list("photo", flat=True).first()
+        if photo and not photo.rsplit("/", 1)[-1].startswith(MS_PHOTO_PREFIX):
+            return
+        if caches["teams_state"].add(f"ms_photo_checked:{user.pk}", 1, 24 * 3600):
+            sync_ms_profile_photo_later(user.pk)
+    except Exception:
+        logger.warning("Could not check the Microsoft photo of user %s", user.pk, exc_info=True)
+
+
 def _graph_get(user, path, params=None):
     resp = requests.get(f"{GRAPH}{path}", params=params,
                         headers={"Authorization": f"Bearer {_graph_token(user)}"}, timeout=15)

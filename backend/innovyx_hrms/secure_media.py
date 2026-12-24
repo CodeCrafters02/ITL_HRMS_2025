@@ -204,6 +204,12 @@ def signed_file(request, token, filename=''):
     return resp
 
 
+def _same_site(request):
+    """Microsoft Teams shows the HRMS inside its own page, where browsers send only SameSite=None cookies, and those
+    need https. The cookie only allows reading /files/, and other websites cannot read those answers (CORS)."""
+    return 'None' if request.is_secure() else 'Lax'
+
+
 def _file_session_view():
     from rest_framework.permissions import AllowAny, IsAuthenticated
     from rest_framework.response import Response
@@ -217,14 +223,16 @@ def _file_session_view():
             return [AllowAny()] if self.request.method == 'DELETE' else [IsAuthenticated()]
 
         def post(self, request):
+            from app.outlook import refresh_ms_profile_photo_daily
+            refresh_ms_profile_photo_daily(request.user)
             resp = Response({'ok': True})
             resp.set_cookie(COOKIE, _cookie_signer().sign_object({'u': request.user.pk}), max_age=_session_seconds(),
-                            path='/files/', httponly=True, secure=request.is_secure(), samesite='Lax')
+                            path='/files/', httponly=True, secure=request.is_secure(), samesite=_same_site(request))
             return resp
 
         def delete(self, request):
             resp = Response({'ok': True})
-            resp.delete_cookie(COOKIE, path='/files/', samesite='Lax')
+            resp.delete_cookie(COOKIE, path='/files/', samesite=_same_site(request))
             return resp
 
     return FileSessionView

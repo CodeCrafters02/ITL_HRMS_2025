@@ -80,12 +80,35 @@ export const downloadPrivateFile = async (href: string | URL, name?: string) => 
     }
 };
 
+/**
+ * Pictures load with a cookie. Where the browser blocks it (inside Microsoft Teams, Safari), the picture fails;
+ * it is then fetched with the login itself. Pages only hear about the failure when that does not work either.
+ */
+const retryPictureWithLogin = (event: Event) => {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const href = img.currentSrc || img.src;
+    if (!isPrivateFile(href) || img.dataset.retried === href) return;
+    event.stopImmediatePropagation();
+    img.dataset.retried = href;
+    fetchFile(href)
+        .then((blob) => {
+            if (img.src !== href) return;
+            const url = URL.createObjectURL(blob);
+            img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+            img.src = url;
+        })
+        .catch(() => img.dispatchEvent(new Event('error')));
+};
+
 let installed = false;
 
 /** Routes every link and window.open() to a private file through openPrivateFile / downloadPrivateFile. */
 export const installSecureFileLinks = () => {
     if (installed) return;
     installed = true;
+
+    document.addEventListener('error', retryPictureWithLogin, true);
 
     document.addEventListener(
         'click',

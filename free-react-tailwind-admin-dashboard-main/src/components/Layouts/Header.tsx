@@ -247,7 +247,9 @@ const Header = () => {
         const token = localStorage.getItem('access_token');
         if (!token) return;
 
-        const loadProfile = async () => {
+        // On a first sign-in the server is still copying the Microsoft photo: look once more a little later
+        let again: number | undefined;
+        const loadProfile = async (event?: Event | null, last = false) => {
             try {
                 if (!['employee', 'admin', 'master'].includes(userRole)) return;
                 const res = await fetch(`${API_BASE_URL}/employee/employee-profile/`, {
@@ -263,6 +265,7 @@ const Header = () => {
                     setAvatarUrl(fullUrl);
                 } else {
                     setAvatarUrl(null);
+                    if (!event && !last) again = window.setTimeout(() => loadProfile(null, true), 8000);
                 }
                 if (data?.status) {
                     setCurrentStatus(data.status);
@@ -273,7 +276,10 @@ const Header = () => {
         };
         loadProfile();
         window.addEventListener(PROFILE_CHANGED, loadProfile);
-        return () => window.removeEventListener(PROFILE_CHANGED, loadProfile);
+        return () => {
+            window.clearTimeout(again);
+            window.removeEventListener(PROFILE_CHANGED, loadProfile);
+        };
     }, [API_BASE_URL, userRole]);
 
     useEffect(() => {

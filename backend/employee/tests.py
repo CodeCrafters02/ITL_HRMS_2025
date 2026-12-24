@@ -620,6 +620,30 @@ class PhotoSyncTests(TestCase):
             ok = outlook.sync_ms_profile_photo(self.user.id, access_token)
         return ok, calls
 
+    def test_daily_refresh_for_open_sessions(self):
+        from django.core.cache import caches
+        from app import outlook
+        caches['teams_state'].delete(f'ms_photo_checked:{self.user.pk}')
+        with mock.patch.object(outlook, 'sync_ms_profile_photo_later') as later:
+            outlook.refresh_ms_profile_photo_daily(self.user)
+            outlook.refresh_ms_profile_photo_daily(self.user)
+            later.assert_called_once_with(self.user.pk)
+            caches['teams_state'].delete(f'ms_photo_checked:{self.user.pk}')
+            Employee.objects.filter(pk=self.emp.pk).update(photo='employee/photos/mine.png')
+            outlook.refresh_ms_profile_photo_daily(self.user)
+            later.assert_called_once()
+        caches['teams_state'].delete(f'ms_photo_checked:{self.user.pk}')
+
+    def test_file_cookie_works_inside_teams(self):
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(self.user)
+        with mock.patch('app.outlook.refresh_ms_profile_photo_daily'):
+            safe = c.post('/app/file-session/', secure=True).cookies['hrms_files']
+            plain = c.post('/app/file-session/').cookies['hrms_files']
+        self.assertEqual((safe['samesite'], bool(safe['secure'])), ('None', True))
+        self.assertEqual((plain['samesite'], bool(plain['secure'])), ('Lax', False))
+
     def test_delegated_token_used(self):
         ok, calls = self.run_sync([self.resp(200, b'\x89PNG' + b'1' * 50)], access_token='at')
         self.assertTrue(ok)
