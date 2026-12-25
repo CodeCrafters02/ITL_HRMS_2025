@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 
 /// Timer widget that displays time in HH:MM:SS format
 class TimerWidget extends StatefulWidget {
@@ -17,7 +18,7 @@ class TimerWidget extends StatefulWidget {
   State<TimerWidget> createState() => _TimerWidgetState();
 }
 
-class _TimerWidgetState extends State<TimerWidget> {
+class _TimerWidgetState extends State<TimerWidget> with SafeState {
   @override
   Widget build(BuildContext context) {
     return Text(
@@ -26,8 +27,8 @@ class _TimerWidgetState extends State<TimerWidget> {
           TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
-            fontFamily: 'monospace',
-            color: widget.textColor ?? const Color(0xFF374151),
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: widget.textColor ?? const Color(0xFF334155),
           ),
     );
   }

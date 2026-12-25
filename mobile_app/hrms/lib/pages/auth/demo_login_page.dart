@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
 import '../../widgets/stitch_background.dart';
 import '../../utils/performance_helper.dart';
 import '../../services/auth_service.dart';
-import '../../services/storage_service.dart';
 import '../../config/api_config.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
@@ -14,7 +14,7 @@ class DemoLoginPage extends StatefulWidget {
   State<DemoLoginPage> createState() => _DemoLoginPageState();
 }
 
-class _DemoLoginPageState extends State<DemoLoginPage> {
+class _DemoLoginPageState extends State<DemoLoginPage> with SafeState {
   final _usernameController = TextEditingController(text: 'demo');
   final _passwordController = TextEditingController(text: 'demo123');
   bool _isLoading = false;
@@ -54,7 +54,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
     final password = _passwordController.text.trim();
 
     if (username.isEmpty || password.isEmpty) {
-      _showErrorDialog('Please enter both username and password');
+      _showErrorDialog('Enter the username and password.');
       return;
     }
 
@@ -73,7 +73,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
         if (response.success) {
           Navigator.pushNamedAndRemoveUntil(context, '/employee', (route) => false);
         } else {
-          _showErrorDialog(response.message ?? 'Demo login failed');
+          _showErrorDialog(response.message ?? 'That did not work. Try again.');
         }
       }
     } catch (e) {
@@ -81,7 +81,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
         setState(() {
           _isLoading = false;
         });
-        _showErrorDialog('Login error: ${e.toString()}');
+        _showErrorDialog('That did not work. Check your connection and try again.');
       }
     }
   }
@@ -90,7 +90,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Demo Login Failed'),
+        title: const Text('Could not sign in'),
         content: Text(message),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
       ),
@@ -120,14 +120,14 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
 
                   // Title
                   Text(
-                    'Demo Mode Login',
+                    'Try the demo',
                     style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.grey[800]),
                   ),
                   const SizedBox(height: 8),
 
                   // Subtitle
                   Text(
-                    'Enter demo credentials to explore the app',
+                    'Sign in with the demo details to look around.',
                     style: TextStyle(fontSize: 14, color: Colors.grey[600]),
                     textAlign: TextAlign.center,
                   ),
@@ -199,7 +199,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
                               height: 20,
                               child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(Colors.white)),
                             )
-                          : const Text('Login to Demo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                          : const Text('Open the demo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -224,7 +224,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
                             Icon(Icons.info_outline, color: Colors.grey[600], size: 16),
                             const SizedBox(width: 8),
                             Text(
-                              'About Demo Mode',
+                              'About the demo',
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey[700]),
                             ),
                           ],
@@ -232,7 +232,7 @@ class _DemoLoginPageState extends State<DemoLoginPage> {
                         const SizedBox(height: 8),
                         Text(
                           'Demo mode lets you explore all app features with sample data. '
-                          'No real account required. Regular Google SSO login continues to work normally.',
+                          'No real account required. Nothing you do here changes real records.',
                           style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                         ),
                       ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import '../../../services/employee_service.dart';
 import '../../../models/presence_model.dart';
 import '../../../theme/app_stitch_theme.dart';
@@ -21,6 +22,12 @@ Color presenceColor(String s) {
   }
 }
 
+/// "DoNotDisturb" becomes "Do not disturb".
+String sayStatus(String s) {
+  final words = s.replaceAllMapped(RegExp(r'(?<=[a-z])[A-Z]'), (m) => ' ${m[0]!.toLowerCase()}');
+  return words.replaceFirst(' idle', ', idle');
+}
+
 class _Dot extends StatelessWidget {
   const _Dot(this.status);
   final String status;
@@ -39,46 +46,37 @@ class PresenceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final cur = presence.availability ?? 'Unknown';
-    final sh = presence.shift;
-    final muted = t.labelSmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted, fontWeight: FontWeight.w700, letterSpacing: 0.4);
-    final val = t.bodyMedium?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface);
-    Widget pair(String l, String v) => Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('${l.toUpperCase()} ', style: muted),
-          Text(v, style: val),
-        ]);
+    final p = presence;
+    final notes = [
+      if (p.currentSince != null) 'Since ${p.currentSince}',
+      if (p.overtimeSeconds > 0) '${p.overtimeLabel ?? ''} overtime',
+      if (p.shift != null && !p.shift!.assigned) 'You have no shift yet',
+    ];
     return GlassCard(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
-          builder: (_) => PresenceDetailsSheet(presence: presence),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 6,
-            children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                _Dot(cur),
-                const SizedBox(width: 8),
-                Text('Teams: ${presence.displayLabel}${presence.outOfOffice && presence.displayLabel != 'Out of office' ? ' · Out of office' : ''}', style: val),
-                if (presence.currentSince != null) Text('  since ${presence.currentSince}', style: muted),
-              ]),
-              if (sh != null)
-                sh.assigned
-                    ? pair('In shift ${sh.start}–${sh.end}', sh.workingLabel ?? '')
-                    : Text('Not assigned to any shift', style: t.bodySmall?.copyWith(color: const Color(0xFFD97706), fontWeight: FontWeight.w700)),
-              if (presence.overtimeSeconds > 0) pair('Overtime', presence.overtimeLabel ?? ''),
-              Text('View details', style: t.bodySmall?.copyWith(color: AppStitchTheme.primary, decoration: TextDecoration.underline)),
-            ],
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      onTap: () => showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => PresenceDetailsSheet(presence: presence),
+      ),
+      child: Row(
+        children: [
+          _Dot(p.availability ?? 'Unknown'),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${p.displayLabel} in Teams', style: t.titleSmall),
+                if (p.outOfOffice && p.displayLabel != 'Out of office') Text('Out of office is on', style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                if (notes.isNotEmpty) Text(notes.join(', '), style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+              ],
+            ),
           ),
-        ),
+          Text('Details', style: t.labelLarge?.copyWith(color: AppStitchTheme.primary)),
+          const Icon(Icons.chevron_right_rounded, color: AppStitchTheme.primary),
+        ],
       ),
     );
   }
@@ -101,19 +99,19 @@ List<Widget> presenceDetailChildren(BuildContext context, PresenceSummary p) {
             child: Column(children: [
               Text(l.toUpperCase(), style: muted),
               const SizedBox(height: 4),
-              Text(v, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
+              Text(v, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface)),
             ]),
           ),
         );
     Widget section(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(top: 16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title.toUpperCase(), style: muted),
+            Text(title, style: muted),
             const SizedBox(height: 6),
             ...children,
           ]),
         );
-    Widget statusLabel(String s) => Row(mainAxisSize: MainAxisSize.min, children: [_Dot(s), const SizedBox(width: 8), Text(s, style: bold)]);
+    Widget statusLabel(String s) => Row(mainAxisSize: MainAxisSize.min, children: [_Dot(s), const SizedBox(width: 8), Text(sayStatus(s), style: bold)]);
     final sh = p.shift;
   Widget notice(String text, Color c) => Container(
         margin: const EdgeInsets.only(bottom: 10),
@@ -124,13 +122,13 @@ List<Widget> presenceDetailChildren(BuildContext context, PresenceSummary p) {
   return [
               if (p.isOffDay)
                 notice('${p.dayLabel ?? 'Day off'}${(p.dayDetail ?? '').isNotEmpty ? ' (${p.dayDetail})' : ''}: all time worked counts as overtime.',
-                    const Color(0xFFD97706)),
+                    const Color(0xFFB45309)),
               if (p.outOfOffice)
-                notice('Out of office${p.oooMessage.isNotEmpty ? ': ${p.oooMessage}' : ''}', const Color(0xFF805DCA)),
+                notice('Out of office${p.oooMessage.isNotEmpty ? ': ${p.oooMessage}' : ''}', const Color(0xFF6D28D9)),
               Row(children: [
                 stat('Working', p.workingLabel ?? '0h 00m'),
                 stat('Overtime', p.overtimeLabel ?? '0h 00m'),
-                stat('Punch', '${p.punchIn ?? '--:--'} / ${p.punchLive ? 'Live' : (p.punchOut ?? '--:--')}'),
+                stat('In and out', p.punchIn == null ? 'None yet' : '${p.punchIn} to ${p.punchLive ? 'now' : (p.punchOut ?? '…')}'),
               ]),
               if (sh != null)
                 section('Shift', sh.assigned
@@ -140,7 +138,7 @@ List<Widget> presenceDetailChildren(BuildContext context, PresenceSummary p) {
                         row(Text('Outside shift timings', style: bold), sh.outsideLabel ?? ''),
                         row(Text('Expected per day', style: soft), sh.fullDayLabel ?? ''),
                       ]
-                    : [Text('Not assigned to any shift', style: bold?.copyWith(color: const Color(0xFFD97706)))]),
+                    : [Text('Not assigned to any shift', style: bold?.copyWith(color: const Color(0xFFB45309)))]),
               if (p.statuses.isNotEmpty)
                 section('Time by status', [for (final r in p.statuses) row(statusLabel(r.status), r.label)]),
               if (p.timeline.isNotEmpty)
@@ -156,13 +154,13 @@ List<Widget> presenceDetailChildren(BuildContext context, PresenceSummary p) {
                       ),
                   ]),
                   const SizedBox(height: 6),
-                  Text('Working time counts Available, Busy and Do Not Disturb only.', style: soft),
+                  Text('Working time counts Available, Busy and Do not disturb only.', style: soft),
                 ]),
   ];
 }
 
 class PresenceDetailsSheet extends StatelessWidget {
-  const PresenceDetailsSheet({super.key, required this.presence, this.title = 'Teams activity — today'});
+  const PresenceDetailsSheet({super.key, required this.presence, this.title = 'Your Teams activity today'});
   final PresenceSummary presence;
   final String title;
 
@@ -197,12 +195,12 @@ class PresenceDetailsSheet extends StatelessWidget {
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
+                  Text(title, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface)),
                   const SizedBox(height: 4),
                   Row(children: [
                     _Dot(cur),
                     const SizedBox(width: 8),
-                    Text('$cur${p.currentSince != null ? ' since ${p.currentSince}' : ''}', style: soft),
+                    Text('${p.displayLabel}${p.currentSince != null ? ' since ${p.currentSince}' : ''}', style: soft),
                   ]),
                 ]),
               ),
@@ -239,7 +237,7 @@ class TeamsActivitySection extends StatefulWidget {
   State<TeamsActivitySection> createState() => _TeamsActivitySectionState();
 }
 
-class _TeamsActivitySectionState extends State<TeamsActivitySection> {
+class _TeamsActivitySectionState extends State<TeamsActivitySection> with SafeState {
   PresenceSummary? _p;
   bool _loading = true;
   bool _open = false;
@@ -284,9 +282,9 @@ class _TeamsActivitySectionState extends State<TeamsActivitySection> {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Teams status - today', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
+                  Text('Teams status today', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface)),
                   Text(
-                    '${p.displayLabel}${p.currentSince != null ? ' since ${p.currentSince}' : ''} - Working ${p.workingLabel ?? '0h 00m'}',
+                    '${p.displayLabel}${p.currentSince != null ? ' since ${p.currentSince}' : ''}, worked ${p.workingLabel ?? '0h 00m'}',
                     style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted),
                   ),
                 ]),

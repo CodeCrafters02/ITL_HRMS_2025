@@ -1,107 +1,77 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:pdfx/pdfx.dart';
-import '../../../services/storage_service.dart';
+
 import '../../../config/api_config.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/app_header.dart';
+import '../../../widgets/file_actions.dart';
+import '../../../widgets/page_states.dart';
+import '../../../widgets/stitch_background.dart';
 
 class PdfViewerPage extends StatefulWidget {
+  const PdfViewerPage({super.key, required this.pdfUrl, required this.title});
+
   final String pdfUrl;
   final String title;
-
-  const PdfViewerPage({
-    super.key,
-    required this.pdfUrl,
-    required this.title,
-  });
 
   @override
   State<PdfViewerPage> createState() => _PdfViewerPageState();
 }
 
-class _PdfViewerPageState extends State<PdfViewerPage> {
-  late PdfController _pdfController;
-  bool _isLoading = true;
-  String? _error;
+class _PdfViewerPageState extends State<PdfViewerPage> with SafeState {
+  PdfController? _pdf;
+  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    _loadPdf();
+    _load();
   }
 
-  Future<void> _loadPdf() async {
+  Future<void> _load() async {
+    setState(() => _failed = false);
     try {
-      // Get auth token
-      final token = await StorageService.getAccessToken();
-      
-      // Fetch PDF from URL
-      final response = await http.get(
-        Uri.parse(widget.pdfUrl),
-        headers: token != null ? ApiConfig.getAuthHeaders(token) : {},
-      );
-
-      if (response.statusCode == 200) {
-        final Uint8List pdfData = response.bodyBytes;
-        
-        _pdfController = PdfController(
-          document: PdfDocument.openData(pdfData),
-        );
-        setState(() {
-          _isLoading = false;
-        });
-      } else {
-        setState(() {
-          _error = 'Failed to load PDF: HTTP ${response.statusCode}';
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      setState(() {
-        _error = 'Failed to load PDF: ${e.toString()}';
-        _isLoading = false;
-      });
+      final url = ApiConfig.fileUrl(widget.pdfUrl);
+      final response = await http.get(Uri.parse(url), headers: headersFor(url) ?? {});
+      if (response.statusCode != 200) throw Exception(response.statusCode);
+      if (!mounted) return;
+      setState(() => _pdf = PdfController(document: PdfDocument.openData(response.bodyBytes)));
+    } catch (_) {
+      setState(() => _failed = true);
     }
   }
 
   @override
   void dispose() {
-    _pdfController.dispose();
+    _pdf?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF111827),
-        elevation: 0,
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.error_outline,
-                            size: 64, color: Color(0xFFDC2626)),
-                        const SizedBox(height: 16),
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFF6B7280)),
-                        ),
-                      ],
-                    ),
+  Widget build(BuildContext context) => Scaffold(
+        body: StitchBackground(
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                  child: AppHeader(
+                    title: widget.title,
+                    showBackButton: true,
+                    actions: [IconButton(onPressed: () => saveFile(context, widget.pdfUrl, widget.title), tooltip: 'Save or share', icon: const Icon(Icons.ios_share_rounded))],
                   ),
-                )
-              : PdfView(controller: _pdfController),
-    );
-  }
+                ),
+                Expanded(
+                  child: _failed
+                      ? EmptyState.error(title: 'Could not open this PDF', message: 'Check your connection and try again.', onAction: _load)
+                      : _pdf == null
+                          ? const Center(child: CircularProgressIndicator())
+                          : PdfView(controller: _pdf!, scrollDirection: Axis.vertical),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
-

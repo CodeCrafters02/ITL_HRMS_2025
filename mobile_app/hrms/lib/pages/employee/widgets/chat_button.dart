@@ -26,7 +26,7 @@ class ChatButton extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
-                color: const Color(0xFF16A34A),
+                color: const Color(0xFF15803D),
                 shape: BoxShape.circle,
                 border: Border.all(
                   color: Colors.white,
@@ -42,7 +42,7 @@ class ChatButton extends StatelessWidget {
                   badge > 99 ? '99+' : badge.toString(),
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: FontWeight.bold,
                     height: 1,
                   ),

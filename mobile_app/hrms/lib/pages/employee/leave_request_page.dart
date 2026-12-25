@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/status_pill.dart';
+import '../../utils/text.dart';
+import '../../widgets/optimized_image.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import '../../models/leave_request_model.dart';
 import '../../services/employee_service.dart';
 import '../../theme/app_stitch_theme.dart';
@@ -13,7 +18,7 @@ class LeaveRequestPage extends StatefulWidget {
   State<LeaveRequestPage> createState() => _LeaveRequestPageState();
 }
 
-class _LeaveRequestPageState extends State<LeaveRequestPage> {
+class _LeaveRequestPageState extends State<LeaveRequestPage> with SafeState {
   List<LeaveRequest> _leaveRequests = [];
   bool _isLoading = false;
   String? _error;
@@ -45,16 +50,36 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
     }
   }
 
-  Future<void> _handleAction(int leaveId, String action) async {
+  final Set<int> _busy = {};
+
+  Future<void> _handleAction(LeaveRequest leave, String action) async {
+    final leaveId = leave.id;
+    if (action == 'reject') {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reject this leave?'),
+          content: Text('${leave.employeeName} will be told that their leave for ${sayRange(leave.fromDate, leave.toDate)} was rejected.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Go back')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), style: ElevatedButton.styleFrom(backgroundColor: AppStitchTheme.danger), child: const Text('Reject leave')),
+          ],
+        ),
+      );
+      if (sure != true) return;
+    }
+    if (!mounted || !_busy.add(leaveId)) return;
+    setState(() {});
     final response = action == 'approve'
         ? await EmployeeService.approveLeave(leaveId)
         : await EmployeeService.rejectLeave(leaveId);
+    setState(() => _busy.remove(leaveId));
 
     if (response.success) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(response.message ?? 'Leave $action successfully'),
+            content: Text(action == 'approve' ? 'Leave approved' : 'Leave rejected'),
           ),
         );
         _fetchLeaveRequests();
@@ -63,27 +88,13 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(response.message ?? 'Failed to $action leave'),
+            content: Text(response.message ?? 'That did not work. Try again.'),
           ),
         );
       }
     }
   }
 
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'approved':
-        return const Color(0xFF10B981);
-      case 'rejected':
-        return const Color(0xFFDC2626);
-      case 'pending':
-        return const Color(0xFFF59E0B);
-      case 'cancelled':
-        return const Color(0xFF6B7280);
-      default:
-        return const Color(0xFF6B7280);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -95,36 +106,22 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
               children: [
-                GlassCard(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_ios_new_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Leave requests',
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                        ),
-                      ),
-                      IconButton(
+                AppHeader(
+title: 'Leave requests',
+subtitle: 'From your team',
+showBackButton: true,
+actions: [
+IconButton(
                         onPressed: _fetchLeaveRequests,
                         tooltip: 'Refresh',
                         icon: const Icon(Icons.refresh_rounded),
                       ),
-                    ],
-                  ),
-                ),
+],
+),
                 const SizedBox(height: 12),
                 Expanded(
                   child: _isLoading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const PageSkeleton()
                       : _error != null
                           ? _buildErrorState()
                           : _leaveRequests.isEmpty
@@ -139,89 +136,9 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
     );
   }
 
-  Widget _buildErrorState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFFEF4444).withValues(alpha: 0.10),
-                border: Border.all(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.20),
-                ),
-              ),
-              child: const Icon(Icons.error_outline_rounded, color: Color(0xFFEF4444)),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              _error ?? 'Unknown error',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _fetchLeaveRequests,
-                child: const Text('Retry'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildErrorState() => EmptyState.error(title: 'Could not load leave requests', message: 'Check your connection and try again.', onAction: _fetchLeaveRequests);
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.60),
-                border: Border.all(
-                  color: AppStitchTheme.lightOutline.withValues(alpha: 0.70),
-                ),
-              ),
-              child: const Icon(Icons.event_busy_outlined, color: AppStitchTheme.primary),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'No leave requests',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: AppStitchTheme.lightOnSurface,
-                  ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Leave requests from your reportees will appear here.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildEmptyState() => const EmptyState(icon: Icons.event_available_rounded, title: 'No leave requests', message: 'When someone in your team asks for leave, you can answer it here.');
 
   Widget _buildLeaveRequestsList() {
     return RefreshIndicator(
@@ -238,9 +155,9 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
   }
 
   Widget _buildLeaveRequestCard(LeaveRequest leave) {
-    final isPending = leave.status.toLowerCase() == 'pending';
-    final statusColor = _getStatusColor(leave.status);
-
+    final t = Theme.of(context).textTheme;
+    final busy = _busy.contains(leave.id);
+    const muted = AppStitchTheme.lightOnSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
@@ -250,113 +167,42 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
           children: [
             Row(
               children: [
+                OptimizedAvatar(radius: 22, initials: initialsOf(leave.employeeName), backgroundColor: AppStitchTheme.primary),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        leave.employeeName,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: AppStitchTheme.lightOnSurface,
-                            ),
-                      ),
-                      if (leave.leaveTypeName != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          leave.leaveTypeName!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: AppStitchTheme.lightOnSurfaceMuted,
-                              ),
-                        ),
-                      ],
+                      Text(leave.employeeName, style: t.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w800)),
+                      if (leave.leaveTypeName != null) Text(leave.leaveTypeName!, style: t.bodyMedium?.copyWith(color: muted)),
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: statusColor.withValues(alpha: 0.3)),
-                  ),
-                  child: Text(
-                    leave.status,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: statusColor,
-                    ),
-                  ),
-                ),
+                const SizedBox(width: 8),
+                StatusPill(leave.status),
               ],
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.calendar_today, size: 16, color: Color(0xFF6B7280)),
-                const SizedBox(width: 6),
-                Text(
-                  '${DateFormat('MMM dd, yyyy').format(DateTime.parse(leave.fromDate))} - ${DateFormat('MMM dd, yyyy').format(DateTime.parse(leave.toDate))}',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-              ],
-            ),
-            if (leave.reason.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text(
-                'Reason:',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF6B7280),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                leave.reason,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF111827),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              'Requested: ${DateFormat('MMM dd, yyyy HH:mm').format(DateTime.parse(leave.createdAt))}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFF6B7280),
-              ),
-            ),
-            if (isPending) ...[
-              const SizedBox(height: 16),
+            const SizedBox(height: 14),
+            Text(sayRange(leave.fromDate, leave.toDate), style: t.titleMedium),
+            if (leave.reason.isNotEmpty) ...[const SizedBox(height: 4), Text(leave.reason, style: t.bodyMedium?.copyWith(height: 1.45))],
+            const SizedBox(height: 6),
+            Text('Asked on ${sayDate(leave.createdAt)}', style: t.bodySmall?.copyWith(color: muted)),
+            if (leave.status.toLowerCase() == 'pending') ...[
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => _handleAction(leave.id, 'reject'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFDC2626),
-                        side: const BorderSide(color: Color(0xFFDC2626)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
+                      onPressed: busy ? null : () => _handleAction(leave, 'reject'),
+                      style: OutlinedButton.styleFrom(foregroundColor: AppStitchTheme.danger),
                       child: const Text('Reject'),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () => _handleAction(leave.id, 'approve'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
+                      onPressed: busy ? null : () => _handleAction(leave, 'approve'),
+                      style: ElevatedButton.styleFrom(backgroundColor: AppStitchTheme.success),
                       child: const Text('Approve'),
                     ),
                   ),

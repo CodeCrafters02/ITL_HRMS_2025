@@ -20,7 +20,8 @@ class AuthWrapper extends StatefulWidget {
 
 class _AuthWrapperState extends State<AuthWrapper> {
   bool _isAuthLoading = true;
-  bool _isSplashFinished = false;
+  // Only phones play the opening film.
+  bool _isSplashFinished = kIsWeb || (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS);
   bool _isAuthenticated = false;
   bool _isBiometricEnabled = false;
 
@@ -112,7 +113,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     if (_isAuthenticated && _isBiometricEnabled) {
       return BiometricUnlockGate(
         child: widget.authenticatedChild,
-        onUseGoogleSignIn: () async {
+        onSignInAgain: () async {
           await AuthService.logout();
           if (!mounted) {
             return;

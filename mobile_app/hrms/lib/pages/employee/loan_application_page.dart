@@ -1,5 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../utils/text.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:file_picker/file_picker.dart';
@@ -22,6 +28,7 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
   List<LoanCategory> _categories = [];
   List<LoanApplication> _myApplications = [];
   bool _isLoading = true;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -45,6 +52,7 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
     if (mounted) {
       setState(() {
         _isLoading = false;
+        _failed = !results.every((r) => r.success);
         if (results[0].success && results[0].data != null) {
           _categories = (results[0].data as List<LoanCategory>)
               .where((c) => c.isActive)
@@ -57,20 +65,11 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
     }
   }
 
-  void _showError(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: const Color(0xFFEF4444),
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
-
   void _showSuccess(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: const Color(0xFF059669),
+      backgroundColor: const Color(0xFF047857),
       behavior: SnackBarBehavior.floating,
     ));
   }
@@ -88,11 +87,10 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
               setState(() => _myApplications = resp.data!);
             }
           });
-          _showSuccess('Loan application submitted!');
+          _showSuccess('Loan application sent');
           _tabController.animateTo(1);
         },
-        onError: _showError,
-      ),
+              ),
     );
   }
 
@@ -105,67 +103,30 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Loan Application',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                            ),
-                            Text(
-                              'Browse categories & track your applications',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: AppStitchTheme.lightOnSurfaceMuted,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.refresh_rounded),
-                        onPressed: _isLoading ? null : _loadData,
-                      ),
-                    ],
-                  ),
-                ),
+                child: AppHeader(
+title: 'Loans',
+subtitle: 'Apply and follow your loans',
+showBackButton: true,
+actions: [
+IconButton(onPressed: _isLoading ? null : _loadData, tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded)),
+],
+),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: EdgeInsets.zero,
-                  child: TabBar(
-                    controller: _tabController,
-                    labelColor: AppStitchTheme.primary,
-                    unselectedLabelColor: AppStitchTheme.lightOnSurfaceMuted,
-                    indicatorColor: AppStitchTheme.primary,
-                    indicatorSize: TabBarIndicatorSize.tab,
+                child: PillTabs(
+                    controller: _tabController,
                     tabs: [
-                      const Tab(text: 'Available Loans'),
-                      const Tab(text: 'My Applications'),
+                      const Tab(text: 'Loan types'),
+                      const Tab(text: 'My loans'),
                     ],
-                  ),
                 ),
               ),
               Expanded(
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
+                    : _failed
+                    ? EmptyState.error(title: 'Could not load your loans', message: 'Check your connection and try again.', onAction: _loadData)
                     : TabBarView(
                         controller: _tabController,
                         children: [
@@ -183,10 +144,10 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
 
   Widget _buildCategoriesTab() {
     if (_categories.isEmpty) {
-      return _emptyState(
+      return EmptyState(
         icon: Icons.account_balance_rounded,
-        title: 'No Loan Categories',
-        subtitle: 'No loan categories are available at this time.',
+        title: 'No loans on offer',
+        message: 'Loan types show up here when your company adds them.',
       );
     }
     return ListView.builder(
@@ -201,10 +162,10 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
 
   Widget _buildApplicationsTab() {
     if (_myApplications.isEmpty) {
-      return _emptyState(
+      return EmptyState(
         icon: Icons.receipt_long_rounded,
-        title: 'No Applications Yet',
-        subtitle: 'Your loan applications will appear here.',
+        title: 'No loans yet',
+        message: 'Loans you apply for show up here.',
       );
     }
     return RefreshIndicator(
@@ -217,33 +178,6 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
     );
   }
 
-  Widget _emptyState({required IconData icon, required String title, required String subtitle}) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: GlassCard(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 64, color: AppStitchTheme.lightOnSurfaceMuted),
-              const SizedBox(height: 16),
-              Text(title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      )),
-              const SizedBox(height: 8),
-              Text(subtitle,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                      )),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _LoanCategoryCard extends StatelessWidget {
@@ -254,17 +188,12 @@ class _LoanCategoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0.00');
+    final fmt = NumberFormat.decimalPattern('en_IN');
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
         padding: EdgeInsets.zero,
         child: Container(
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(color: AppStitchTheme.primary, width: 4),
-            ),
-          ),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -306,18 +235,15 @@ class _LoanCategoryCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    _InfoChip(
-                      label: 'Max: ₹${fmt.format(category.maxLoanLimit)}',
-                      color: const Color(0xFF10B981),
+                    StatusPill('', label: 'Up to ₹${fmt.format(category.maxLoanLimit)}',
+                      color: AppStitchTheme.success,
                     ),
-                    _InfoChip(
-                      label: 'Up to ${category.maxRepaymentMonths} months',
+                    StatusPill('', label: 'Repay in ${category.maxRepaymentMonths} months or less',
                       color: AppStitchTheme.primary,
                     ),
                     if (category.minTenureMonths > 0)
-                      _InfoChip(
-                        label: 'Min ${category.minTenureMonths}m tenure',
-                        color: const Color(0xFFF59E0B),
+                      StatusPill('', label: 'After ${category.minTenureMonths} months in the company',
+                        color: AppStitchTheme.warning,
                       ),
                   ],
                 ),
@@ -327,7 +253,7 @@ class _LoanCategoryCard extends StatelessWidget {
                   child: ElevatedButton.icon(
                     onPressed: onApply,
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Apply Now'),
+                    label: const Text('Apply'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppStitchTheme.primary,
                       foregroundColor: Colors.white,
@@ -346,27 +272,6 @@ class _LoanCategoryCard extends StatelessWidget {
   }
 }
 
-class _InfoChip extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _InfoChip({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
-      ),
-    );
-  }
-}
 
 class _LoanApplicationCard extends StatelessWidget {
   final LoanApplication application;
@@ -377,28 +282,24 @@ class _LoanApplicationCard extends StatelessWidget {
     switch (application.status) {
       case LoanStatus.approved:
       case LoanStatus.cleared:
-        return const Color(0xFF10B981);
+        return const Color(0xFF047857);
       case LoanStatus.rejected:
-        return const Color(0xFFEF4444);
+        return const Color(0xFFDC2626);
       case LoanStatus.managerApproved:
-        return const Color(0xFF3B82F6);
+        return const Color(0xFF2563EB);
       default:
-        return const Color(0xFFF59E0B);
+        return const Color(0xFFB45309);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0.00');
-    final dateFmt = DateFormat('dd MMM yyyy');
+    final fmt = NumberFormat.decimalPattern('en_IN');
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
         padding: EdgeInsets.zero,
         child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: _statusColor, width: 4)),
-          ),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -414,41 +315,28 @@ class _LoanApplicationCard extends StatelessWidget {
                             ),
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _statusColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        application.status.displayName,
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: _statusColor),
-                      ),
-                    ),
+                    StatusPill('', label: application.status.displayName, color: _statusColor),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 10,
                   children: [
                     _DetailItem(
                         label: 'Amount',
                         value: '₹${fmt.format(application.requestedAmount)}'),
-                    const SizedBox(width: 16),
                     _DetailItem(
-                        label: 'EMI',
-                        value: '₹${fmt.format(application.emiAmount)}/mo'),
-                    const SizedBox(width: 16),
+                        label: 'Each month',
+                        value: '₹${fmt.format(application.emiAmount)}'),
                     _DetailItem(
-                        label: 'Tenure',
+                        label: 'For',
                         value: '${application.repaymentMonths} months'),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Applied: ${dateFmt.format(application.createdAt)}',
+                  'Applied on ${sayDate(application.createdAt)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: AppStitchTheme.lightOnSurfaceMuted,
                       ),
@@ -464,7 +352,7 @@ class _LoanApplicationCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'Remarks: ${application.adminRemarks}',
+                      'Note from HR: ${application.adminRemarks}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: AppStitchTheme.lightOnSurfaceMuted,
                           ),
@@ -494,7 +382,7 @@ class _DetailItem extends StatelessWidget {
         Text(label,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: AppStitchTheme.lightOnSurfaceMuted,
-                  fontSize: 10,
+                  fontSize: 12,
                 )),
         Text(value,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -508,19 +396,17 @@ class _DetailItem extends StatelessWidget {
 class _LoanApplySheet extends StatefulWidget {
   final LoanCategory category;
   final VoidCallback onSubmitted;
-  final void Function(String) onError;
 
   const _LoanApplySheet({
     required this.category,
     required this.onSubmitted,
-    required this.onError,
   });
 
   @override
   State<_LoanApplySheet> createState() => _LoanApplySheetState();
 }
 
-class _LoanApplySheetState extends State<_LoanApplySheet> {
+class _LoanApplySheetState extends State<_LoanApplySheet> with SafeState {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
   final _reasonController = TextEditingController();
@@ -531,14 +417,19 @@ class _LoanApplySheetState extends State<_LoanApplySheet> {
   bool _isCheckingEligibility = false;
   bool _isSubmitting = false;
   Map<String, dynamic>? _eligibilityResult;
+  String _checkedAmount = '';
   File? _document;
+  String? _failure;
 
   @override
   void initState() {
     super.initState();
     _repaymentMonths = widget.category.maxRepaymentMonths.clamp(1, widget.category.maxRepaymentMonths);
     _loadSlabs();
-    _amountController.addListener(_recalculateEmi);
+    _amountController.addListener(() {
+      if (_amountController.text != _checkedAmount) _eligibilityResult = null; // a new amount needs a new check
+      _recalculateEmi();
+    });
   }
 
   @override
@@ -556,59 +447,32 @@ class _LoanApplySheetState extends State<_LoanApplySheet> {
     }
   }
 
+  /// The same sum the server uses, so the amount shown is the amount deducted.
   void _recalculateEmi() {
     final amount = double.tryParse(_amountController.text) ?? 0;
-    if (amount <= 0 || _repaymentMonths <= 0) {
-      setState(() { _emiAmount = 0; _interestRate = 0; });
-      return;
-    }
-    double rate = 0;
-    for (final slab in _slabs) {
-      if (amount >= slab.minAmount && amount <= slab.maxAmount) {
-        rate = slab.interestRate;
-        break;
-      }
-    }
-    if (rate == 0 && _slabs.isNotEmpty) {
-      rate = _slabs.last.interestRate;
-    }
-    final monthlyRate = rate / 100 / 12;
-    double emi;
-    if (monthlyRate == 0) {
-      emi = amount / _repaymentMonths;
-    } else {
-      emi = (amount * monthlyRate * pow(1 + monthlyRate, _repaymentMonths)) /
-          (pow(1 + monthlyRate, _repaymentMonths) - 1);
-    }
+    final slab = _slabs.where((x) => amount >= x.minAmount && amount <= x.maxAmount).firstOrNull ??
+        (_slabs.isEmpty ? null : _slabs.reduce((a, b) => b.maxAmount > a.maxAmount ? b : a));
     setState(() {
-      _interestRate = rate;
-      _emiAmount = emi;
+      _interestRate = slab?.interestRate ?? 0;
+      _emiAmount = amount <= 0 ? 0 : loanEmi(amount, _interestRate, _repaymentMonths);
     });
   }
 
-  double pow(double base, int exp) {
-    double result = 1;
-    for (int i = 0; i < exp; i++) result *= base;
-    return result;
-  }
-
   Future<void> _checkEligibility() async {
-    final amount = double.tryParse(_amountController.text) ?? 0;
-    if (amount <= 0) {
-      widget.onError('Please enter a valid amount');
-      return;
-    }
-    setState(() => _isCheckingEligibility = true);
-    final resp = await LoanService.checkEligibility(
-      categoryId: widget.category.id,
-      amount: amount,
-    );
-    if (mounted) {
-      setState(() {
-        _isCheckingEligibility = false;
-        _eligibilityResult = resp.data;
-      });
-    }
+    if (!_formKey.currentState!.validate()) return;
+    final typed = _amountController.text;
+    setState(() {
+      _isCheckingEligibility = true;
+      _failure = null;
+    });
+    final resp = await LoanService.checkEligibility(categoryId: widget.category.id, amount: double.parse(typed));
+    setState(() {
+      _isCheckingEligibility = false;
+      if (typed != _amountController.text) return;
+      _checkedAmount = typed;
+      _eligibilityResult = resp.data;
+      if (resp.data == null) _failure = 'Could not check this. Try again.';
+    });
   }
 
   Future<void> _pickDocument() async {
@@ -620,292 +484,103 @@ class _LoanApplySheetState extends State<_LoanApplySheet> {
       setState(() => _document = File(result.files.single.path!));
     }
   }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_eligibilityResult == null) {
-      widget.onError('Please check eligibility first');
-      return;
-    }
-    if (_eligibilityResult!['eligible'] == false) {
-      widget.onError(_eligibilityResult!['reason'] ?? 'Not eligible');
-      return;
-    }
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _failure = null;
+    });
     final resp = await LoanService.applyForLoan(
       categoryId: widget.category.id,
       requestedAmount: double.parse(_amountController.text),
       repaymentMonths: _repaymentMonths,
       interestRate: _interestRate,
       emiAmount: _emiAmount,
-      reason: _reasonController.text,
+      reason: _reasonController.text.trim(),
       supportingDocument: _document,
     );
-    if (mounted) {
-      setState(() => _isSubmitting = false);
+    if (!mounted) return;
+    if (resp.success) {
       Navigator.pop(context);
-      if (resp.success) {
-        widget.onSubmitted();
-      } else {
-        widget.onError(resp.message ?? 'Submission failed');
-      }
+      widget.onSubmitted();
+    } else {
+      setState(() {
+        _isSubmitting = false;
+        _failure = resp.message ?? 'That did not go through. Try again.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0.00');
-    final eligible = _eligibilityResult?['eligible'] as bool?;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: GlassCard(
-        borderRadius: 20,
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('Apply: ${widget.category.name}',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              )),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _amountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}')),
-                  ],
-                  decoration: InputDecoration(
-                    labelText: 'Loan Amount (₹)',
-                    hintText: 'Max ₹${fmt.format(widget.category.maxLoanLimit)}',
-                    prefixIcon: const Icon(Icons.currency_rupee_rounded),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.06),
-                  ),
-                  validator: (v) {
-                    final val = double.tryParse(v ?? '');
-                    if (val == null || val <= 0) return 'Enter a valid amount';
-                    if (val > widget.category.maxLoanLimit) {
-                      return 'Exceeds max limit ₹${fmt.format(widget.category.maxLoanLimit)}';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 14),
-
-                Text(
-                  'Repayment Period: $_repaymentMonths months',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-                Slider(
-                  value: _repaymentMonths.toDouble(),
-                  min: 1,
-                  max: widget.category.maxRepaymentMonths.toDouble(),
-                  divisions: widget.category.maxRepaymentMonths - 1,
-                  activeColor: AppStitchTheme.primary,
-                  label: '$_repaymentMonths months',
-                  onChanged: (v) {
-                    setState(() => _repaymentMonths = v.round());
-                    _recalculateEmi();
-                  },
-                ),
-                const SizedBox(height: 4),
-
-                if (_emiAmount > 0)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppStitchTheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: AppStitchTheme.primary.withValues(alpha: 0.25)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _EmiDetail(
-                            label: 'Monthly EMI',
-                            value: '₹${fmt.format(_emiAmount)}'),
-                        _EmiDetail(
-                            label: 'Interest Rate',
-                            value: '${_interestRate.toStringAsFixed(1)}% p.a.'),
-                        _EmiDetail(
-                            label: 'Total Payable',
-                            value: '₹${fmt.format(_emiAmount * _repaymentMonths)}'),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 14),
-
-                TextFormField(
-                  controller: _reasonController,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    labelText: 'Reason / Purpose',
-                    hintText: 'Briefly describe the purpose of the loan',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.06),
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                OutlinedButton.icon(
-                  onPressed: _pickDocument,
-                  icon: const Icon(Icons.attach_file_rounded, size: 18),
-                  label: Text(_document == null
-                      ? 'Attach Supporting Document (optional)'
-                      : _document!.path.split('/').last),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppStitchTheme.primary,
-                    side: BorderSide(
-                        color: AppStitchTheme.primary.withValues(alpha: 0.4)),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                if (_eligibilityResult != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: eligible == true
-                          ? const Color(0xFF10B981).withValues(alpha: 0.1)
-                          : const Color(0xFFEF4444).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: eligible == true
-                            ? const Color(0xFF10B981).withValues(alpha: 0.4)
-                            : const Color(0xFFEF4444).withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          eligible == true
-                              ? Icons.check_circle_rounded
-                              : Icons.cancel_rounded,
-                          color: eligible == true
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFEF4444),
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            eligible == true
-                                ? 'You are eligible for this loan'
-                                : (_eligibilityResult!['reason'] ?? 'Not eligible'),
-                            style: TextStyle(
-                              color: eligible == true
-                                  ? const Color(0xFF10B981)
-                                  : const Color(0xFFEF4444),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _isCheckingEligibility ? null : _checkEligibility,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppStitchTheme.primary,
-                          side: BorderSide(
-                              color: AppStitchTheme.primary.withValues(alpha: 0.4)),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: _isCheckingEligibility
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('Check Eligibility'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: (_isSubmitting || eligible != true) ? null : _submit,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppStitchTheme.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: _isSubmitting
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation(Colors.white)))
-                            : const Text('Submit'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+    final t = Theme.of(context).textTheme;
+    final fmt = NumberFormat.decimalPattern('en_IN');
+    final eligible = _eligibilityResult?['eligible'] == true;
+    final maxMonths = widget.category.maxRepaymentMonths < 1 ? 1 : widget.category.maxRepaymentMonths;
+    return Form(
+      key: _formKey,
+      child: SheetShell(
+        title: widget.category.name,
+        subtitle: eligible ? 'You can apply for this loan' : 'First we check if you can get this loan',
+        error: _failure ?? (_eligibilityResult != null && !eligible ? '${_eligibilityResult!['reason'] ?? 'You cannot get this loan right now.'}' : null),
+        action: eligible
+            ? BusyButton(label: 'Send application', busy: _isSubmitting, onPressed: _submit)
+            : BusyButton(label: 'Check if I can apply', busy: _isCheckingEligibility, onPressed: _checkEligibility),
+        children: [
+          TextFormField(
+            controller: _amountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+            decoration: InputDecoration(labelText: 'How much do you need?', prefixText: '₹ ', helperText: 'Up to ₹${fmt.format(widget.category.maxLoanLimit)}'),
+            validator: (v) {
+              final val = double.tryParse(v ?? '');
+              if (val == null || val <= 0) return 'Enter an amount';
+              if (val > widget.category.maxLoanLimit) return 'The most you can ask for is ₹${fmt.format(widget.category.maxLoanLimit)}';
+              return null;
+            },
           ),
-        ),
+          const SizedBox(height: 18),
+          Text(_repaymentMonths == 1 ? 'Pay back in 1 month' : 'Pay back in $_repaymentMonths months', style: t.titleSmall),
+          if (maxMonths > 1)
+            Slider(
+              value: _repaymentMonths.toDouble().clamp(1, maxMonths.toDouble()),
+              min: 1,
+              max: maxMonths.toDouble(),
+              divisions: maxMonths - 1,
+              label: '$_repaymentMonths months',
+              onChanged: (v) {
+                setState(() => _repaymentMonths = v.round());
+                _recalculateEmi();
+              },
+            ),
+          if (_emiAmount > 0)
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: AppStitchTheme.brandTint, borderRadius: BorderRadius.circular(16)),
+              child: Wrap(
+                spacing: 24,
+                runSpacing: 10,
+                children: [
+                  _DetailItem(label: 'Each month', value: '₹${fmt.format(double.parse(_emiAmount.toStringAsFixed(2)))}'),
+                  _DetailItem(label: 'Interest a year', value: '${_interestRate.toStringAsFixed(1)}%'),
+                  _DetailItem(label: 'You pay in total', value: '₹${fmt.format((_emiAmount * _repaymentMonths).round())}'),
+                ],
+              ),
+            ),
+          const SizedBox(height: 18),
+          TextFormField(controller: _reasonController, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'What is it for? (optional)', alignLabelWithHint: true)),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _pickDocument,
+            icon: const Icon(Icons.attach_file_rounded, size: 20),
+            label: Text(_document == null ? 'Add a document (optional)' : _document!.path.split(RegExp(r'[\\/]')).last, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _EmiDetail extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _EmiDetail({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label,
-            style: TextStyle(
-                fontSize: 10,
-                color: AppStitchTheme.lightOnSurfaceMuted,
-                fontWeight: FontWeight.w500)),
-        const SizedBox(height: 2),
-        Text(value,
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: AppStitchTheme.primary)),
-      ],
-    );
-  }
-}
+/// Flat interest for the whole period, split into equal months.
+double loanEmi(double amount, double yearlyRate, int months) => months < 1 ? 0 : (amount + amount * yearlyRate * months / 1200) / months;

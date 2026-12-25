@@ -12,7 +12,6 @@ class DemoModeIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
 
     if (isCompact) {
       return Container(
@@ -34,7 +33,7 @@ class DemoModeIndicator extends StatelessWidget {
             Text(
               'DEMO',
               style: TextStyle(
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: Colors.amber.shade800,
               ),
@@ -93,7 +92,7 @@ class DemoModeIndicator extends StatelessWidget {
               child: Text(
                 'TESTING',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: Colors.amber.shade800,
                 ),

@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import '../../widgets/office_map.dart' show plainError;
+import '../../widgets/sheet_shell.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/file_actions.dart';
+import '../../widgets/page_states.dart';
+import '../../utils/text.dart';
+import '../../widgets/app_header.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'dart:io';
 import '../../models/employee_reference_model.dart';
 import '../../services/employee_service.dart';
-import '../../config/api_config.dart';
 import '../../theme/app_stitch_theme.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/stitch_background.dart';
@@ -17,7 +22,7 @@ class ReferencesPage extends StatefulWidget {
   State<ReferencesPage> createState() => _ReferencesPageState();
 }
 
-class _ReferencesPageState extends State<ReferencesPage> {
+class _ReferencesPageState extends State<ReferencesPage> with SafeState {
   List<EmployeeReference> _references = [];
   bool _isLoading = false;
   String? _error;
@@ -49,81 +54,19 @@ class _ReferencesPageState extends State<ReferencesPage> {
     }
   }
 
-  Future<void> _addReference() async {
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => _ReferenceDialog(),
-    );
-
-    if (result != null) {
-      final response = await EmployeeService.createEmployeeReference(
-        name: result['name'] as String,
-        designation: result['designation'] as String,
-        contactNumber: result['contactNumber'] as String,
-        email: result['email'] as String,
-        resume: result['resume'] as File?,
-      );
-
-      if (response.success) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Reference added successfully')),
-          );
-          _fetchReferences();
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(response.message ?? 'Failed to add reference'),
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _editReference(EmployeeReference reference) async {
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => _ReferenceDialog(reference: reference),
-    );
-
-    if (result != null) {
-      final response = await EmployeeService.updateEmployeeReference(
-        referenceId: reference.id,
-        name: result['name'] as String?,
-        designation: result['designation'] as String?,
-        contactNumber: result['contactNumber'] as String?,
-        email: result['email'] as String?,
-        resume: result['resume'] as File?,
-      );
-
-      if (response.success) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Reference updated successfully')),
-          );
-          _fetchReferences();
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(response.message ?? 'Failed to update reference'),
-            ),
-          );
-        }
-      }
-    }
+  Future<void> _openForm([EmployeeReference? reference]) async {
+    final saved = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, backgroundColor: Colors.transparent, builder: (_) => _ReferenceForm(reference: reference));
+    if (saved != true || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reference == null ? 'Reference sent' : 'Reference saved')));
+    _fetchReferences();
   }
 
   Future<void> _deleteReference(int referenceId, String name) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Reference'),
-        content: Text('Are you sure you want to delete reference for $name?'),
+        title: const Text('Delete this reference?'),
+        content: Text('$name will be removed from your list.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -131,7 +74,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger),
             child: const Text('Delete'),
           ),
         ],
@@ -146,7 +89,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
       if (response.success) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Reference deleted successfully')),
+            const SnackBar(content: Text('Reference deleted')),
           );
           _fetchReferences();
         }
@@ -154,7 +97,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(response.message ?? 'Failed to delete reference'),
+              content: Text(plainError(response.message ?? '', 'It was not deleted. Try again.')),
             ),
           );
         }
@@ -162,42 +105,8 @@ class _ReferencesPageState extends State<ReferencesPage> {
     }
   }
 
-  Future<void> _viewResume(String? resumeUrl) async {
-    if (resumeUrl == null || resumeUrl.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No resume available')));
-      return;
-    }
+  Future<void> _viewResume(EmployeeReference r) => openFile(context, r.resume!, '${r.name} resume');
 
-    // Construct full URL
-    final fullUrl = resumeUrl.startsWith('http')
-        ? resumeUrl
-        : '${ApiConfig.baseUrl}$resumeUrl';
-
-    final uri = Uri.parse(fullUrl);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Could not open resume')));
-      }
-    }
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'approved':
-        return const Color(0xFF10B981);
-      case 'rejected':
-        return const Color(0xFFDC2626);
-      case 'pending':
-      default:
-        return const Color(0xFFF59E0B);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,36 +118,15 @@ class _ReferencesPageState extends State<ReferencesPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
               children: [
-                GlassCard(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_ios_new_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'References',
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: _addReference,
-                        tooltip: 'Add Reference',
-                        icon: const Icon(Icons.add_rounded),
-                      ),
-                    ],
-                  ),
-                ),
+                AppHeader(
+title: 'References',
+subtitle: 'People you recommend for a job here',
+showBackButton: true,
+),
                 const SizedBox(height: 12),
                 Expanded(
                   child: _isLoading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const PageSkeleton()
                       : _error != null
                           ? _buildErrorState()
                           : _references.isEmpty
@@ -250,75 +138,15 @@ class _ReferencesPageState extends State<ReferencesPage> {
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addReference,
-        backgroundColor: AppStitchTheme.primary,
-        child: const Icon(Icons.add, color: Colors.white),
-      ),
+      floatingActionButton: _isLoading || _references.isEmpty
+          ? null
+          : FloatingActionButton.extended(onPressed: _openForm, icon: const Icon(Icons.person_add_alt_1_rounded), label: const Text('Recommend someone')),
     );
   }
 
-  Widget _buildErrorState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 64, color: Color(0xFFDC2626)),
-            const SizedBox(height: 16),
-            Text(
-              _error ?? 'Unknown error',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF6B7280)),
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchReferences,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF4F46E5),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildErrorState() => EmptyState.error(title: 'Could not load your references', message: 'Check your connection and try again.', onAction: _fetchReferences);
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.person_outline,
-              size: 64,
-              color: Color(0xFF6B7280),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'No references found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF111827),
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Add a reference to get started',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF6B7280)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildEmptyState() => EmptyState(icon: Icons.person_add_alt_1_rounded, title: 'Know someone great?', message: 'Recommend them for a job here and follow what happens next.', actionLabel: 'Recommend someone', onAction: _openForm);
 
   Widget _buildReferencesList() {
     return RefreshIndicator(
@@ -351,7 +179,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                       Text(
                         reference.name,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w800,
                               color: AppStitchTheme.lightOnSurface,
                             ),
                       ),
@@ -366,30 +194,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _getStatusColor(reference.status)
-                        .withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: _getStatusColor(reference.status)
-                          .withValues(alpha: 0.3),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    reference.status.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: _getStatusColor(reference.status),
-                    ),
-                  ),
-                ),
+                StatusPill(reference.status),
               ],
             ),
             const SizedBox(height: 12),
@@ -399,7 +204,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
             if (reference.resume != null && reference.resume!.isNotEmpty) ...[
               const SizedBox(height: 8),
               InkWell(
-                onTap: () => _viewResume(reference.resume),
+                onTap: () => _viewResume(reference),
                 child: Row(
                   children: [
                     const Icon(
@@ -409,7 +214,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'View Resume',
+                      'Open resume',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                             color: AppStitchTheme.primary,
@@ -436,9 +241,9 @@ class _ReferencesPageState extends State<ReferencesPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Admin Comment:',
+                      'Reply from HR',
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w800,
                             color: AppStitchTheme.lightOnSurfaceMuted,
                           ),
                     ),
@@ -458,24 +263,28 @@ class _ReferencesPageState extends State<ReferencesPage> {
             Row(
               children: [
                 Text(
-                  'Submitted: ${DateFormat('MMM dd, yyyy').format(DateTime.parse(reference.submittedAt))}',
+                  'Sent ${sayDate(reference.submittedAt)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: FontWeight.w600,
                         color: AppStitchTheme.lightOnSurfaceMuted,
                       ),
                 ),
                 const Spacer(),
+                if (reference.status == 'Pending') ...[
                 IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  tooltip: 'Edit',
+                  icon: const Icon(Icons.edit_outlined, size: 22),
                   color: AppStitchTheme.primary,
-                  onPressed: () => _editReference(reference),
+                  onPressed: () => _openForm(reference),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline, size: 20),
-                  color: Colors.red,
+                  tooltip: 'Delete',
+                  icon: const Icon(Icons.delete_outline_rounded, size: 22),
+                  color: AppStitchTheme.danger,
                   onPressed: () =>
                       _deleteReference(reference.id, reference.name),
                 ),
+                ],
               ],
             ),
           ],
@@ -503,229 +312,91 @@ class _ReferencesPageState extends State<ReferencesPage> {
   }
 }
 
-class _ReferenceDialog extends StatefulWidget {
+class _ReferenceForm extends StatefulWidget {
+  const _ReferenceForm({this.reference});
   final EmployeeReference? reference;
 
-  const _ReferenceDialog({this.reference});
-
   @override
-  State<_ReferenceDialog> createState() => _ReferenceDialogState();
+  State<_ReferenceForm> createState() => _ReferenceFormState();
 }
 
-class _ReferenceDialogState extends State<_ReferenceDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
-  final _designationController = TextEditingController();
-  final _contactController = TextEditingController();
-  final _emailController = TextEditingController();
-  File? _selectedFile;
-  String? _existingResumeUrl;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.reference != null) {
-      _nameController.text = widget.reference!.name;
-      _designationController.text = widget.reference!.designation;
-      _contactController.text = widget.reference!.contactNumber;
-      _emailController.text = widget.reference!.email;
-      _existingResumeUrl = widget.reference!.resume;
-    }
-  }
+class _ReferenceFormState extends State<_ReferenceForm> with SafeState {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.reference?.name);
+  late final _job = TextEditingController(text: widget.reference?.designation);
+  late final _phone = TextEditingController(text: widget.reference?.contactNumber);
+  late final _email = TextEditingController(text: widget.reference?.email);
+  File? _resume;
+  bool _busy = false;
+  String? _error;
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _designationController.dispose();
-    _contactController.dispose();
-    _emailController.dispose();
+    for (final c in [_name, _job, _phone, _email]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'doc', 'docx'],
+      final path = (await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'doc', 'docx']))?.files.single.path;
+      if (path != null) setState(() => _resume = File(path));
+    } catch (_) {
+      setState(() => _error = 'Could not open that file. Try another one.');
+    }
+  }
+
+  Future<void> _send() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final name = _name.text.trim(), job = _job.text.trim(), phone = _phone.text.trim(), email = _email.text.trim();
+    final r = widget.reference == null
+        ? await EmployeeService.createEmployeeReference(name: name, designation: job, contactNumber: phone, email: email, resume: _resume)
+        : await EmployeeService.updateEmployeeReference(referenceId: widget.reference!.id, name: name, designation: job, contactNumber: phone, email: email, resume: _resume);
+    if (!mounted) return;
+    if (r.success) return Navigator.pop(context, true);
+    setState(() {
+      _busy = false;
+      _error = plainError(r.message ?? '', 'It was not saved. Check your connection and try again.');
+    });
+  }
+
+  Widget _field(TextEditingController c, String label, String? Function(String) check, {TextInputType? keyboard, TextCapitalization caps = TextCapitalization.none}) => Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: TextFormField(controller: c, keyboardType: keyboard, textCapitalization: caps, decoration: InputDecoration(labelText: label), autovalidateMode: AutovalidateMode.onUserInteraction, validator: (v) => check((v ?? '').trim())),
       );
 
-      if (result != null && result.files.single.path != null) {
-        setState(() {
-          _selectedFile = File(result.files.single.path!);
-        });
-      } else if (result != null && result.files.single.bytes != null) {
-        // Handle case where path might be null but bytes are available
-        // For now, we'll just show a message
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'File selected but path not available. Please try again.',
-              ),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error picking file: $e')));
-      }
-    }
-  }
-
-  void _submit() {
-    if (_formKey.currentState!.validate()) {
-      Navigator.pop(context, {
-        'name': _nameController.text.trim(),
-        'designation': _designationController.text.trim(),
-        'contactNumber': _contactController.text.trim(),
-        'email': _emailController.text.trim(),
-        'resume': _selectedFile,
-      });
-    }
-  }
-
   @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.9,
-          maxHeight: MediaQuery.of(context).size.height * 0.8,
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                widget.reference == null ? 'Add Reference' : 'Edit Reference',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF111827),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextFormField(
-                        controller: _nameController,
-                        decoration: const InputDecoration(
-                          labelText: 'Name *',
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter a name';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _designationController,
-                        decoration: const InputDecoration(
-                          labelText: 'Designation *',
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter a designation';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _contactController,
-                        decoration: const InputDecoration(
-                          labelText: 'Contact Number *',
-                          border: OutlineInputBorder(),
-                        ),
-                        keyboardType: TextInputType.phone,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter a contact number';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        controller: _emailController,
-                        decoration: const InputDecoration(
-                          labelText: 'Email *',
-                          border: OutlineInputBorder(),
-                        ),
-                        keyboardType: TextInputType.emailAddress,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Please enter an email';
-                          }
-                          if (!value.contains('@')) {
-                            return 'Please enter a valid email';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        onPressed: _pickFile,
-                        icon: const Icon(Icons.attach_file),
-                        label: Text(
-                          _selectedFile != null
-                              ? _selectedFile!.path.split('/').last
-                              : _existingResumeUrl != null
-                              ? 'Change Resume (Current: Resume uploaded)'
-                              : 'Upload Resume (Optional)',
-                        ),
-                      ),
-                      if (_selectedFile != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          'Selected: ${_selectedFile!.path.split('/').last}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    onPressed: _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF4F46E5),
-                      foregroundColor: Colors.white,
-                    ),
-                    child: Text(widget.reference == null ? 'Add' : 'Update'),
-                  ),
-                ],
-              ),
-            ],
+  Widget build(BuildContext context) => SheetShell(
+        title: widget.reference == null ? 'Refer someone' : 'Edit reference',
+        subtitle: 'HR sees these details and gets in touch.',
+        error: _error,
+        action: BusyButton(label: widget.reference == null ? 'Send reference' : 'Save changes', busy: _busy, onPressed: _send),
+        children: [
+          Form(
+            key: _form,
+            child: Column(
+              children: [
+                _field(_name, 'Full name', (v) => v.isEmpty ? 'Enter their name' : null, caps: TextCapitalization.words),
+                _field(_job, 'Job they would suit', (v) => v.isEmpty ? 'Enter a job title' : null, caps: TextCapitalization.sentences),
+                _field(_phone, 'Phone', (v) => RegExp(r'^\+?[\d\s()-]{7,20}$').hasMatch(v) ? null : 'Enter a phone number', keyboard: TextInputType.phone),
+                _field(_email, 'Email', (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v) ? null : 'Enter an email address', keyboard: TextInputType.emailAddress),
+              ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _pickFile,
+            icon: const Icon(Icons.attach_file_rounded),
+            label: Text(
+              _resume != null ? _resume!.path.split(RegExp(r'[/\\]')).last : (widget.reference?.resume != null ? 'Replace resume' : 'Add resume (optional)'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
 }

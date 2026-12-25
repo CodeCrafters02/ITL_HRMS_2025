@@ -1,256 +1,141 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
-import '../theme/app_stitch_theme.dart';
+import '../utils/performance_helper.dart';
 
+/// Which light the sky has. It follows the clock: warm in the morning, clear by day, violet in the evening.
+enum DayPart { morning, day, evening }
+
+DayPart dayPartAt(DateTime t) => t.hour < 11 ? DayPart.morning : (t.hour < 17 ? DayPart.day : DayPart.evening);
+
+/// The bright sky behind every screen. The clouds drift only where [living] is set (sign in, home and dashboard),
+/// so ordinary screens draw it once and cost nothing while scrolling.
 class StitchBackground extends StatelessWidget {
   const StitchBackground({
     super.key,
     required this.child,
-    this.backgroundAssetPath = 'assets/reference/vector-background.jpg',
+    this.living = false,
     this.showParticles = true,
     this.enableAnimations = true,
+    this.at,
   });
 
-  /// Set to false on low-end devices to disable particle animations
-
   final Widget child;
-  final String backgroundAssetPath;
+  final bool living;
+
+  /// Kept for screens that switch the movement off.
   final bool showParticles;
   final bool enableAnimations;
 
+  /// For tests; the current time otherwise.
+  final DateTime? at;
+
+  static const _skies = {
+    DayPart.morning: [Color(0xFFBFE0FF), Color(0xFFE3F1FF), Color(0xFFFFF6EA), Color(0xFFF7FAFF)],
+    DayPart.day: [Color(0xFFB5DBFF), Color(0xFFDCEEFF), Color(0xFFF0F7FF), Color(0xFFF8FBFF)],
+    DayPart.evening: [Color(0xFFB9D2FF), Color(0xFFDBE8FF), Color(0xFFF4F4FF), Color(0xFFF8FAFF)],
+  };
+  static const _glows = {DayPart.morning: Color(0xFFFFD9A0), DayPart.day: Color(0xFFFFFFFF), DayPart.evening: Color(0xFFFFF1E6)};
+
   @override
   Widget build(BuildContext context) {
+    final part = dayPartAt(at ?? DateTime.now());
+    final moves = living && showParticles && enableAnimations && PerformanceHelper.enableAnimations && !MediaQuery.disableAnimationsOf(context);
     return Stack(
       fit: StackFit.expand,
       children: [
-        Positioned.fill(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.asset(
-                backgroundAssetPath,
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-                errorBuilder: (context, error, stackTrace) =>
-                    const ColoredBox(color: AppStitchTheme.lightScaffold),
+        RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: _skies[part]!, stops: const [0, 0.24, 0.52, 1]),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(center: const Alignment(0.95, -1.05), radius: 0.95, colors: [_glows[part]!.withValues(alpha: 0.7), _glows[part]!.withValues(alpha: 0)]),
               ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        AppStitchTheme.primary.withValues(alpha: 0.08),
-                        const Color(0xFF6366F1).withValues(alpha: 0.06),
-                        const Color(0xFFC7D2FE).withValues(alpha: 0.22),
-                        const Color(0xFFEEF2FF).withValues(alpha: 0.35),
-                      ],
-                      stops: const [0.0, 0.35, 0.72, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-              // Soft frosted fog + subtle vignette to improve contrast.
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.white.withValues(alpha: 0.10),
-                        Colors.white.withValues(alpha: 0.16),
-                        Colors.white.withValues(alpha: 0.22),
-                      ],
-                      stops: const [0.0, 0.55, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, -0.25),
-                      radius: 1.05,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: 0.06),
-                      ],
-                      stops: const [0.62, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-              if (showParticles && enableAnimations)
-                const Positioned.fill(
-                  child: RepaintBoundary(
-                    child: IgnorePointer(child: StitchParticlesLayer()),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
+        ExcludeSemantics(child: IgnorePointer(child: _Clouds(moves: moves))),
         child,
       ],
     );
   }
 }
 
-/// Soft drifting dots + bokeh orbs (no interaction) to break up flat areas.
-class StitchParticlesLayer extends StatefulWidget {
-  const StitchParticlesLayer({super.key});
+class _Clouds extends StatefulWidget {
+  const _Clouds({required this.moves});
+  final bool moves;
 
   @override
-  State<StitchParticlesLayer> createState() => _StitchParticlesLayerState();
+  State<_Clouds> createState() => _CloudsState();
 }
 
-class _StitchParticlesLayerState extends State<StitchParticlesLayer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+class _CloudsState extends State<_Clouds> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 26));
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 45), // Slowed from 28s
-    )..repeat();
+    if (widget.moves) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(_Clouds old) {
+    super.didUpdateWidget(old);
+    if (widget.moves == old.moves) return;
+    widget.moves ? _c.repeat(reverse: true) : _c.stop();
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _c.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return AnimatedBuilder(
-          animation: _controller,
-          builder: (context, child) {
-            return CustomPaint(
-              painter: _ParticlesPainter(progress: _controller.value),
-              size: Size(constraints.maxWidth, constraints.maxHeight),
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-class _ParticleSpec {
-  const _ParticleSpec({
-    required this.nx,
-    required this.ny,
-    required this.radius,
-    required this.opacity,
-    required this.phase,
-    required this.drift,
-    required this.hue,
-  });
-
-  final double nx;
-  final double ny;
-  final double radius;
-  final double opacity;
-  final double phase;
-  final double drift;
-
-  /// 0 = indigo bias, 1 = violet, 2 = blue
-  final int hue;
-}
-
-class _ParticlesPainter extends CustomPainter {
-  _ParticlesPainter({required this.progress});
-
-  final double progress;
-  static const double _opacityScale = 0.68; // calmer, "soft frosted" feel
-
-  static final List<_ParticleSpec> _specs = _buildSpecs();
-
-  static List<_ParticleSpec> _buildSpecs() {
-    final rnd = math.Random(2026);
-    return List<_ParticleSpec>.generate(20, (i) { // Reduced from 56 to 20
-      final hue = i % 3;
-      return _ParticleSpec(
-        nx: rnd.nextDouble(),
-        ny: rnd.nextDouble(),
-        radius: 1.2 + rnd.nextDouble() * 3.8,
-        opacity: 0.08 + rnd.nextDouble() * 0.38,
-        phase: rnd.nextDouble() * math.pi * 2,
-        drift: 0.4 + rnd.nextDouble() * 1.4,
-        hue: hue,
+  // Each layer is painted once and then only moved.
+  Widget _layer(double travel, List<(double, double, double)> clouds) => AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) => Transform.translate(offset: Offset(travel * (Curves.easeInOut.transform(_c.value) - 0.5), 0), child: child),
+        child: RepaintBoundary(child: CustomPaint(painter: _CloudPainter(clouds), size: Size.infinite)),
       );
-    });
-  }
 
-  Color _colorForHue(int hue, double opacity) {
-    switch (hue) {
-      case 1:
-        return const Color(0xFF8B5CF6).withValues(alpha: opacity);
-      case 2:
-        return const Color(0xFF3B82F6).withValues(alpha: opacity);
-      default:
-        return const Color(0xFF6366F1).withValues(alpha: opacity);
-    }
-  }
+  @override
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.expand,
+        children: [
+          _layer(46, const [(0.86, 0.075, 0.72), (0.10, 0.185, 0.60)]),
+          _layer(-74, const [(0.20, 0.045, 0.95), (0.80, 0.235, 0.85)]),
+        ],
+      );
+}
+
+class _CloudPainter extends CustomPainter {
+  const _CloudPainter(this.clouds);
+
+  /// Centre x and y as a share of the screen, and size.
+  final List<(double, double, double)> clouds;
+
+  static const _puffs = [(-0.95, 0.12, 0.62), (-0.42, -0.16, 0.86), (0.22, -0.30, 1.0), (0.78, -0.02, 0.74), (1.24, 0.16, 0.50), (0.05, 0.20, 0.95)];
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = progress * math.pi * 2;
-    for (final p in _specs) {
-      final ox = math.sin(t * p.drift + p.phase) * 14 * size.width / 400;
-      final oy =
-          math.cos(t * p.drift * 0.85 + p.phase * 1.1) * 12 * size.height / 800;
-      final cx = p.nx * size.width + ox;
-      final cy = p.ny * size.height + oy;
-      final relY = cy / size.height;
-      final relX = cx / size.width;
-      final inCardZone =
-          relY > 0.30 && relY < 0.72 && relX > 0.08 && relX < 0.92;
-      final opacityMul = inCardZone ? 0.28 : 1.0;
-      final paint = Paint()
-        ..color = _colorForHue(p.hue, p.opacity * opacityMul * _opacityScale)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(Offset(cx, cy), p.radius, paint);
+    for (final (x, y, scale) in clouds) {
+      final unit = 58.0 * scale;
+      final c = Offset(size.width * x, size.height * y);
+      for (final (px, py, r) in _puffs) {
+        final centre = c + Offset(px * unit, py * unit);
+        final radius = r * unit;
+        canvas.drawCircle(
+          centre,
+          radius,
+          Paint()
+            ..shader = RadialGradient(colors: [Colors.white.withValues(alpha: 0.62), Colors.white.withValues(alpha: 0.34), Colors.white.withValues(alpha: 0)], stops: const [0, 0.55, 1])
+                .createShader(Rect.fromCircle(center: centre, radius: radius)),
+        );
+      }
     }
-
-    // Large soft orbs (static positions, subtle parallax via t)
-    final orbPaint = Paint()..style = PaintingStyle.fill;
-    void drawOrb(double nx, double ny, double r, Color c) {
-      final wobbleX = math.sin(t * 0.35 + nx * 5) * 12;
-      final wobbleY = math.cos(t * 0.28 + ny * 4) * 10;
-      final cx0 = nx * size.width + wobbleX;
-      final cy0 = ny * size.height + wobbleY;
-      final relY = cy0 / size.height;
-      final relX = cx0 / size.width;
-      final inCardZone =
-          relY > 0.30 && relY < 0.72 && relX > 0.08 && relX < 0.92;
-      final aMul = inCardZone ? 0.32 : 1.0;
-      orbPaint.shader = RadialGradient(
-        colors: [
-          c.withValues(alpha: 0.18 * aMul * _opacityScale),
-          c.withValues(alpha: 0),
-        ],
-      ).createShader(Rect.fromCircle(center: Offset(cx0, cy0), radius: r));
-      canvas.drawCircle(Offset(cx0, cy0), r, orbPaint);
-    }
-
-    drawOrb(0.12, 0.2, size.shortestSide * 0.42, const Color(0xFF6366F1));
-    drawOrb(0.88, 0.75, size.shortestSide * 0.38, const Color(0xFFA78BFA));
-    drawOrb(0.55, 0.08, size.shortestSide * 0.28, const Color(0xFF60A5FA));
   }
 
   @override
-  bool shouldRepaint(covariant _ParticlesPainter oldDelegate) {
-    return oldDelegate.progress != progress;
-  }
+  bool shouldRepaint(_CloudPainter old) => old.clouds != clouds;
 }
-

@@ -5,19 +5,22 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../services/lms_service.dart';
+import '../../../theme/app_stitch_theme.dart';
+import '../../../utils/text.dart';
+import '../../../widgets/page_states.dart' as app;
 
-/// Design tokens for the Learning module — calm indigo/slate with a teal accent.
+/// The app's look, in the words the Learning and Performance modules use.
 class Lc {
   static const ink = Color(0xFF0F172A);
   static const text = Color(0xFF1E293B);
-  static const muted = Color(0xFF64748B);
-  static const faint = Color(0xFF94A3B8);
+  static const muted = Color(0xFF475569);
+  static const faint = Color(0xFF5B6B80);
   static const line = Color(0xFFE2E8F0);
   static const bg = Color(0xFFF5F7FB);
   static const surface = Colors.white;
 
-  static const primary = Color(0xFF4338CA);
-  static const primarySoft = Color(0xFFEEF2FF);
+  static const primary = AppStitchTheme.primary;
+  static const primarySoft = Color(0xFFEBF2FD);
   static const teal = Color(0xFF0F766E);
   static const tealSoft = Color(0xFFF0FDFA);
   static const success = Color(0xFF15803D);
@@ -27,63 +30,45 @@ class Lc {
   static const danger = Color(0xFFB91C1C);
   static const dangerSoft = Color(0xFFFEF2F2);
 
-  static const hero = [Color(0xFF1E1B4B), Color(0xFF3730A3)];
+  static const hero = [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)];
 
   static const r = 22.0;
-  static List<BoxShadow> get shadow => [
-    BoxShadow(color: Colors.black.withValues(alpha: 0.10), blurRadius: 24, offset: const Offset(0, 12)),
-    BoxShadow(color: Colors.white.withValues(alpha: 0.26), blurRadius: 18, offset: const Offset(0, 1)),
-  ];
+  static const shadow = AppStitchTheme.cardShadow;
 
-  /// Frosted bars (app bar, tab strips, bottom nav) over the dashboard background.
-  static final bar = Colors.white.withValues(alpha: 0.72);
-  static const glassBorder = Color(0xC7CBD5E1); // AppStitchTheme.lightOutline @ 0.78
-
-  /// Employee-dashboard GlassCard fill; [tint] gives status cards a coloured glass.
-  static LinearGradient glassGradient([Color? tint]) => LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: tint == null
-        ? [
-            Colors.white.withValues(alpha: 0.78),
-            const Color(0xFF4285F4).withValues(alpha: 0.10),
-            Colors.white.withValues(alpha: 0.62),
-          ]
-        : [tint.withValues(alpha: 0.92), tint.withValues(alpha: 0.72), tint.withValues(alpha: 0.85)],
-    stops: const [0.0, 0.55, 1.0],
-  );
+  static const bar = Colors.white;
+  static const glassBorder = Color(0xFFE1EAF5);
 
   static BoxDecoration glass({double radius = r, Color? tint, bool shadowed = true}) => BoxDecoration(
-    gradient: glassGradient(tint),
+    color: tint ?? surface,
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(color: glassBorder),
     boxShadow: shadowed ? shadow : null,
   );
 
-  static const h1 = TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink, letterSpacing: -0.3);
-  static const h2 = TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink, letterSpacing: -0.2);
-  static const h3 = TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: text, height: 1.3);
-  static const body = TextStyle(fontSize: 13.5, color: muted, height: 1.45);
-  static const small = TextStyle(fontSize: 12, color: muted);
-  static const overline = TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: muted, letterSpacing: 0.8);
+  static const h1 = TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: ink, letterSpacing: 0);
+  static const h2 = TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink, letterSpacing: 0);
+  static const h3 = TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: text, height: 1.3);
+  static const body = TextStyle(fontSize: 14.5, color: muted, height: 1.45);
+  static const small = TextStyle(fontSize: 13, color: muted);
+  static const overline = TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: muted);
 }
 
 // Back-compat aliases used across the LMS pages.
 const lmsPrimary = Lc.primary;
 const lmsGradient = Lc.hero;
 
-String fmtDate(dynamic raw, [String pattern = 'dd MMM yyyy']) {
+String fmtDate(dynamic raw, [String pattern = 'd MMM yyyy']) {
   final d = DateTime.tryParse('${raw ?? ''}');
-  return d == null ? '—' : DateFormat(pattern).format(d.toLocal());
+  return d == null ? 'No date' : DateFormat(pattern).format(d.toLocal());
 }
 
-String titleCase(String s) =>
-    s.split(RegExp(r'[_\s]+')).where((w) => w.isNotEmpty).map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
+/// "in_progress" as "In progress".
+String titleCase(String s) => sentence(s.replaceAll('_', ' ').trim());
 
 /// Muted, professional tints for placeholder thumbnails.
 ({Color bg, Color fg}) courseTint(int seed) {
   const t = [
-    (bg: Color(0xFFE0E7FF), fg: Color(0xFF3730A3)),
+    (bg: Color(0xFFDBEAFE), fg: AppStitchTheme.primary),
     (bg: Color(0xFFCCFBF1), fg: Color(0xFF0F766E)),
     (bg: Color(0xFFE2E8F0), fg: Color(0xFF334155)),
     (bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
@@ -171,7 +156,7 @@ class Pill extends StatelessWidget {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: solid ? Colors.white : color),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: solid ? Colors.white : color),
           ),
         ),
       ],
@@ -303,7 +288,7 @@ class SectionHeader extends StatelessWidget {
             decoration: BoxDecoration(color: Lc.line, borderRadius: BorderRadius.circular(99)),
             child: Text(
               '$count',
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Lc.muted),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.muted),
             ),
           ),
         ],
@@ -333,24 +318,12 @@ class EmptyState extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 40, 32, 32),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(color: Lc.primarySoft, borderRadius: BorderRadius.circular(20)),
-          child: Icon(icon, size: 34, color: Lc.primary),
-        ),
-        const SizedBox(height: 16),
-        Text(title, textAlign: TextAlign.center, style: Lc.h3),
-        const SizedBox(height: 6),
-        Text(message, textAlign: TextAlign.center, style: Lc.body),
-        if (action != null) ...[const SizedBox(height: 18), action!],
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      app.EmptyState(icon: icon, title: title, message: message),
+      if (action != null) Padding(padding: const EdgeInsets.fromLTRB(32, 0, 32, 24), child: action!),
+    ],
   );
 }
 
@@ -362,8 +335,8 @@ class ErrorRetry extends StatelessWidget {
   @override
   Widget build(BuildContext context) => EmptyState(
     icon: Icons.cloud_off_rounded,
-    title: 'Couldn\'t load',
-    message: message,
+    title: 'Could not load this',
+    message: 'Check your connection and try again.',
     action: FilledButton.icon(
       onPressed: onRetry,
       style: lmsPrimaryButton(height: 44),
@@ -379,62 +352,29 @@ ButtonStyle lmsPrimaryButton({double height = 48, Color color = Lc.primary}) => 
   disabledBackgroundColor: Lc.line,
   minimumSize: Size.fromHeight(height),
   elevation: 0,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-  textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppStitchTheme.radiusControl)),
+  textStyle: const TextStyle(fontFamily: AppStitchTheme.font, fontWeight: FontWeight.w700, fontSize: 14.5),
 );
 
 ButtonStyle lmsSecondaryButton({double height = 48}) => OutlinedButton.styleFrom(
   foregroundColor: Lc.primary,
   minimumSize: Size.fromHeight(height),
   side: const BorderSide(color: Lc.line),
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-  textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppStitchTheme.radiusControl)),
+  textStyle: const TextStyle(fontFamily: AppStitchTheme.font, fontWeight: FontWeight.w700, fontSize: 14.5),
 );
 
 InputDecoration lmsInput(String label, {IconData? icon}) => InputDecoration(
   labelText: label,
   alignLabelWithHint: true,
   prefixIcon: icon == null ? null : Icon(icon, color: Lc.faint),
-  filled: true,
-  fillColor: Lc.surface,
-  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-  border: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(12),
-    borderSide: const BorderSide(color: Lc.line),
-  ),
-  enabledBorder: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(12),
-    borderSide: const BorderSide(color: Lc.line),
-  ),
-  focusedBorder: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(12),
-    borderSide: const BorderSide(color: Lc.primary, width: 1.5),
-  ),
 );
 
 void lmsToast(BuildContext context, String msg, {bool error = false}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              error ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(msg, style: const TextStyle(fontWeight: FontWeight.w500)),
-            ),
-          ],
-        ),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: error ? Lc.danger : Lc.ink,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      ),
+      SnackBar(content: Text(msg)),
     );
 }
 

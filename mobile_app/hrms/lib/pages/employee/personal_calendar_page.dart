@@ -1,5 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../utils/text.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/page_states.dart';
 import 'package:intl/intl.dart';
 import '../../models/calendar_model.dart';
 import '../../models/calendar_event_model.dart';
@@ -14,6 +19,11 @@ import '../../widgets/stitch_background.dart';
 import '../../widgets/app_header.dart';
 import 'widgets/calendar_event_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+String _plain(Object e) {
+  final m = e.toString().replaceFirst(RegExp(r'^\w*Exception:\s*'), '');
+  return m.contains('SocketException') || m.contains('ClientException') || m.length > 160 ? 'Could not reach Outlook. Check your connection and try again.' : m;
+}
 
 class PersonalCalendarPage extends StatefulWidget {
   const PersonalCalendarPage({super.key});
@@ -35,7 +45,7 @@ class _OutlookCreateEventSheet extends StatefulWidget {
   State<_OutlookCreateEventSheet> createState() => _OutlookCreateEventSheetState();
 }
 
-class _OutlookCreateEventSheetState extends State<_OutlookCreateEventSheet> {
+class _OutlookCreateEventSheetState extends State<_OutlookCreateEventSheet> with SafeState {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _guestsCtrl = TextEditingController();
@@ -51,6 +61,7 @@ class _OutlookCreateEventSheetState extends State<_OutlookCreateEventSheet> {
   TimeOfDay _end = const TimeOfDay(hour: 11, minute: 0);
   bool _meet = true;
   bool _saving = false;
+  String? _problem;
 
   @override
   void initState() {
@@ -125,15 +136,18 @@ class _OutlookCreateEventSheetState extends State<_OutlookCreateEventSheet> {
 
   Future<void> _submit() async {
     final title = _titleCtrl.text.trim();
-    if (title.isEmpty) return;
+    if (title.isEmpty) return setState(() => _problem = 'Give the event a name');
 
     final start = _allDay ? _date : _combine(_date, _start);
     final end = _allDay
         ? _date.add(const Duration(days: 1))
         : _combine(_date, _end);
-    if (!_allDay && !end.isAfter(start)) return;
+    if (!_allDay && !end.isAfter(start)) return setState(() => _problem = 'The end time must be after the start time');
 
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
     try {
       final guests = {..._picked.values.map((u) => u.email.toLowerCase()), ..._parseGuests(_guestsCtrl.text).map((e) => e.toLowerCase())}.toList();
       await OutlookCalendarService.createEvent(
@@ -148,223 +162,68 @@ class _OutlookCreateEventSheetState extends State<_OutlookCreateEventSheet> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Saved to Outlook Calendar')),
+        const SnackBar(content: Text('Event added to Outlook')),
       );
       widget.onCreated();
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
+      setState(() => _problem = _plain(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final bottom = MediaQuery.of(context).viewInsets.bottom;
-          final maxH = constraints.maxHeight;
-          return Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottom),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                // Keep room above keyboard; prevent RenderFlex overflow.
-                maxHeight: maxH * 0.88,
-              ),
-              child: GlassCard(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 40,
-                              height: 5,
-                              decoration: BoxDecoration(
-                                color: AppStitchTheme.lightOutline
-                                    .withValues(alpha: 0.8),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'New Outlook event',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w900,
-                                          color: AppStitchTheme.lightOnSurface,
-                                        ),
-                                  ),
-                                ),
-                                IconButton(
-                                  onPressed:
-                                      _saving ? null : () => Navigator.pop(context),
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _titleCtrl,
-                              decoration: const InputDecoration(labelText: 'Title'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _descCtrl,
-                              minLines: 2,
-                              maxLines: 4,
-                              decoration: const InputDecoration(
-                                labelText: 'Description (optional)',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _saving ? null : _pickDate,
-                                    icon: const Icon(Icons.calendar_today_rounded,
-                                        size: 18),
-                                    label: Text(
-                                      DateFormat('MMM dd, yyyy').format(_date),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            SwitchListTile(
-                              value: _allDay,
-                              onChanged: _saving
-                                  ? null
-                                  : (v) => setState(() => _allDay = v),
-                              title: const Text('All day'),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                            if (!_allDay) ...[
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: OutlinedButton(
-                                      onPressed: _saving
-                                          ? null
-                                          : () => _pickTime(isStart: true),
-                                      child:
-                                          Text('Start: ${_start.format(context)}'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: OutlinedButton(
-                                      onPressed: _saving
-                                          ? null
-                                          : () => _pickTime(isStart: false),
-                                      child: Text('End: ${_end.format(context)}'),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _locationCtrl,
-                              decoration: const InputDecoration(labelText: 'Location (optional)'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _searchCtrl,
-                              onChanged: _onSearch,
-                              decoration: const InputDecoration(
-                                labelText: 'Invite colleagues (search name or email)',
-                                prefixIcon: Icon(Icons.search_rounded),
-                              ),
-                            ),
-                            if (_picked.isNotEmpty)
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Wrap(
-                                  spacing: 6,
-                                  children: [
-                                    for (final u in _picked.values)
-                                      InputChip(
-                                        label: Text(u.displayName),
-                                        onDeleted: () => setState(() => _picked.remove(u.id)),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            for (final u in _results)
-                              ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(u.displayName),
-                                subtitle: Text(u.email),
-                                onTap: () => setState(() {
-                                  _picked[u.id] = u;
-                                  _results = [];
-                                  _searchCtrl.clear();
-                                }),
-                              ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _guestsCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'External guests (emails, comma separated)',
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            SwitchListTile(
-                              value: _meet,
-                              onChanged: _saving
-                                  ? null
-                                  : (v) => setState(() => _meet = v),
-                              title: const Text('Add Teams meeting link'),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: _saving ? null : _submit,
-                        child:
-                            Text(_saving ? 'Saving…' : 'Create in Outlook Calendar'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+  Widget build(BuildContext context) => SheetShell(
+        title: 'New Outlook event',
+        error: _problem,
+        action: BusyButton(label: 'Add to Outlook', busy: _saving, onPressed: _submit),
+        children: [
+          TextField(controller: _titleCtrl, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(labelText: 'Name')),
+          const SizedBox(height: 14),
+          PickerField(label: 'Date', value: sayDate(_date), onTap: _pickDate),
+          SwitchListTile(value: _allDay, onChanged: (v) => setState(() => _allDay = v), title: const Text('All day'), contentPadding: EdgeInsets.zero),
+          if (!_allDay)
+            Row(
+              children: [
+                Expanded(child: PickerField(label: 'Starts', value: _start.format(context), icon: Icons.schedule_rounded, onTap: () => _pickTime(isStart: true))),
+                const SizedBox(width: 12),
+                Expanded(child: PickerField(label: 'Ends', value: _end.format(context), icon: Icons.schedule_rounded, onTap: () => _pickTime(isStart: false))),
+              ],
             ),
-          );
-        },
-      ),
-    );
-  }
+          if (!_allDay) SwitchListTile(value: _meet, onChanged: (v) => setState(() => _meet = v), title: const Text('Add a Teams meeting link'), contentPadding: EdgeInsets.zero),
+          const SizedBox(height: 6),
+          TextField(controller: _searchCtrl, onChanged: _onSearch, decoration: const InputDecoration(labelText: 'Invite a colleague', hintText: 'Name or email', prefixIcon: Icon(Icons.search_rounded))),
+          for (final u in _results)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(u.displayName),
+              subtitle: Text(u.email),
+              onTap: () => setState(() {
+                _picked[u.id] = u;
+                _results = [];
+                _searchCtrl.clear();
+              }),
+            ),
+          if (_picked.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [for (final u in _picked.values) InputChip(label: Text(u.displayName), onDeleted: () => setState(() => _picked.remove(u.id)))]),
+          ],
+          const SizedBox(height: 14),
+          TextField(controller: _guestsCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'People outside the company', hintText: 'Emails, with commas between them')),
+          const SizedBox(height: 14),
+          TextField(controller: _locationCtrl, decoration: const InputDecoration(labelText: 'Place (optional)')),
+          const SizedBox(height: 14),
+          TextField(controller: _descCtrl, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Notes (optional)', alignLabelWithHint: true)),
+        ],
+      );
 }
 
-class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
+class _PersonalCalendarPageState extends State<PersonalCalendarPage> with SafeState {
   CalendarData? _calendarData;
   bool _isLoading = false;
   String? _error;
   DateTime _currentMonth = DateTime.now();
-  DateTime? _selectedDate;
+  DateTime? _selectedDate = DateUtils.dateOnly(DateTime.now());
   List<CalendarEvent> _selectedDateEvents = [];
 
   int _tabIndex = 0; // 0 = HRMS, 1 = Outlook
@@ -390,11 +249,9 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       _error = null;
     });
 
-    final response = await EmployeeService.getCalendarData(
-      year: _currentMonth.year,
-      month: _currentMonth.month,
-      day: _currentMonth.day,
-    );
+    final asked = _currentMonth;
+    final response = await EmployeeService.getCalendarData(year: asked.year, month: asked.month, day: asked.day);
+    if (!mounted || asked != _currentMonth) return; // another month was chosen meanwhile
 
     if (response.success && response.data != null) {
       setState(() {
@@ -419,11 +276,9 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       _outlookError = null;
     });
     try {
-      final items = await OutlookCalendarService.listEvents(
-        timeMin: _monthStart(_currentMonth),
-        timeMax: _monthEndExclusive(_currentMonth),
-      );
-      if (!mounted) return;
+      final asked = _currentMonth;
+      final items = await OutlookCalendarService.listEvents(timeMin: _monthStart(asked), timeMax: _monthEndExclusive(asked));
+      if (!mounted || asked != _currentMonth) return;
       setState(() {
         _outlookConnected = items != null;
         _outlookEvents = items ?? [];
@@ -434,7 +289,7 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       setState(() {
         _outlookEvents = [];
         _outlookLoading = false;
-        _outlookError = e.toString();
+        _outlookError = _plain(e);
       });
     }
   }
@@ -453,14 +308,14 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       if (!mounted) return;
       setState(() {
         _outlookLoading = false;
-        _outlookError = e.toString();
+        _outlookError = _plain(e);
       });
     }
   }
 
   List<OutlookCalendarEvent> _outlookOn(DateTime d) {
     final s = DateTime(d.year, d.month, d.day);
-    final n = s.add(const Duration(days: 1));
+    final n = DateTime(d.year, d.month, d.day + 1);
     return _outlookEvents.where((e) => e.start.isBefore(n) && (e.end.isAfter(s) || e.start == s)).toList();
   }
 
@@ -483,15 +338,16 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       }
     }
   }
+  void _navigateMonth(int direction) => _goToMonth(DateTime(_currentMonth.year, _currentMonth.month + direction));
 
-  void _navigateMonth(int direction) {
+  void _goToMonth(DateTime month) {
+    final today = DateUtils.dateOnly(DateTime.now());
     setState(() {
-      _currentMonth = DateTime(_currentMonth.year, _currentMonth.month + direction, 1);
+      _currentMonth = DateTime(month.year, month.month);
+      _selectedDate = DateUtils.isSameMonth(today, month) ? today : _currentMonth;
     });
     _fetchCalendarData();
-    if (_outlookConnected) {
-      _fetchOutlookEvents();
-    }
+    if (_outlookConnected || _outlookError != null) _fetchOutlookEvents();
   }
 
   void _selectDate(DateTime date) {
@@ -519,14 +375,14 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       if (response.success) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Event created successfully')),
+            const SnackBar(content: Text('Event added')),
           );
           _fetchCalendarData();
         }
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(response.message ?? 'Failed to create event')),
+            SnackBar(content: Text(response.message ?? 'That did not work. Try again.')),
           );
         }
       }
@@ -560,14 +416,14 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       if (response.success) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Event updated successfully')),
+            const SnackBar(content: Text('Event saved')),
           );
           _fetchCalendarData();
         }
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(response.message ?? 'Failed to update event')),
+            SnackBar(content: Text(response.message ?? 'That did not work. Try again.')),
           );
         }
       }
@@ -583,8 +439,8 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Event'),
-        content: Text('Are you sure you want to delete "${event.title}"?'),
+        title: const Text('Delete this event?'),
+        content: Text('"${event.title}" will be removed from your calendar.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -605,14 +461,14 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       if (response.success) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Event deleted successfully')),
+            const SnackBar(content: Text('Event deleted')),
           );
           _fetchCalendarData();
         }
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(response.message ?? 'Failed to delete event')),
+            SnackBar(content: Text(response.message ?? 'That did not work. Try again.')),
           );
         }
       }
@@ -626,310 +482,218 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       body: StitchBackground(
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Column(
               children: [
-                _buildHeader(),
-                const SizedBox(height: 12),
-                _buildTabs(),
-                const SizedBox(height: 12),
-                Expanded(child: _buildBody()),
+                AppHeader(title: 'Calendar', showBackButton: ModalRoute.of(context)?.canPop ?? false),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: const [ButtonSegment(value: 0, label: Text('Month')), ButtonSegment(value: 1, label: Text('Outlook'))],
+                    selected: {_tabIndex},
+                    onSelectionChanged: (v) {
+                      setState(() => _tabIndex = v.first);
+                      if (_tabIndex == 1 && _outlookConnected) _fetchOutlookEvents();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Expanded(child: _tabIndex == 0 ? _monthTab() : _buildOutlookBody()),
               ],
             ),
           ),
         ),
       ),
-      floatingActionButton: _tabIndex == 0
-          ? FloatingActionButton(
-              onPressed: _showAddChooser,
-              backgroundColor: AppStitchTheme.primary,
-              child: const Icon(Icons.add, color: Colors.white),
-            )
-          : (_outlookConnected
-              ? FloatingActionButton(
-                  onPressed: _openCreateOutlookEventSheet,
-                  backgroundColor: AppStitchTheme.primary,
-                  child: const Icon(Icons.add, color: Colors.white),
-                )
-              : null),
+      floatingActionButton: _tabIndex == 0 || _outlookConnected
+          ? FloatingActionButton.extended(onPressed: _tabIndex == 0 ? _showAddChooser : _openCreateOutlookEventSheet, icon: const Icon(Icons.add_rounded), label: const Text('Add event'))
+          : null,
     );
   }
 
-  Widget _buildHeader() {
-    final canPop = ModalRoute.of(context)?.canPop ?? false;
-    final subtitle = DateFormat('MMMM yyyy').format(_currentMonth);
-
-    if (canPop) {
-      return AppHeader(
-        title: 'Calendar',
-        subtitle: subtitle,
-        showBackButton: true,
-        actions: [
-          IconButton(
-            onPressed: _isLoading ? null : () => _navigateMonth(-1),
-            icon: const Icon(Icons.chevron_left_rounded),
-          ),
-          IconButton(
-            onPressed: _isLoading ? null : () => _navigateMonth(1),
-            icon: const Icon(Icons.chevron_right_rounded),
-          ),
-        ],
-      );
-    } else {
-      // Minimal header for tab view (if ever used as a tab)
-      return GlassCard(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            const Icon(Icons.calendar_month_rounded, size: 20, color: AppStitchTheme.primary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                subtitle,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
-                  color: AppStitchTheme.lightOnSurface,
-                ),
-              ),
-            ),
-            IconButton(
-              onPressed: _isLoading ? null : () => _navigateMonth(-1),
-              icon: const Icon(Icons.chevron_left_rounded, size: 20),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              onPressed: _isLoading ? null : () => _navigateMonth(1),
-              icon: const Icon(Icons.chevron_right_rounded, size: 20),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
-  Widget _buildTabs() {
-    return GlassCard(
-      padding: const EdgeInsets.all(6),
-      child: Row(
+  Widget _monthBar() => Row(
         children: [
-          Expanded(
-            child: _tabButton('HRMS', _tabIndex == 0, () {
-              setState(() => _tabIndex = 0);
-            }),
-          ),
-          Expanded(
-            child: _tabButton('Outlook', _tabIndex == 1, () {
-              setState(() => _tabIndex = 1);
-              if (_outlookConnected) _fetchOutlookEvents();
-            }),
-          ),
+          IconButton(onPressed: () => _navigateMonth(-1), tooltip: 'Previous month', icon: const Icon(Icons.chevron_left_rounded, size: 28)),
+          Expanded(child: Text(DateFormat('MMMM yyyy').format(_currentMonth), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 19, fontWeight: FontWeight.w800))),
+          if (!DateUtils.isSameMonth(_currentMonth, DateTime.now())) TextButton(onPressed: () => _goToMonth(DateTime.now()), child: const Text('Today')),
+          IconButton(onPressed: () => _navigateMonth(1), tooltip: 'Next month', icon: const Icon(Icons.chevron_right_rounded, size: 28)),
         ],
-      ),
-    );
-  }
+      );
 
-  Widget _tabButton(String label, bool active, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: AnimatedContainer(
+  Widget _monthTab() {
+    if (_error != null) return EmptyState.error(title: 'Could not load the calendar', message: 'Check your connection and try again.', onAction: _fetchCalendarData);
+    if (_calendarData == null) return const PageSkeleton();
+    final month = GlassCard(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+      child: AnimatedOpacity(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: active ? AppStitchTheme.primary : Colors.transparent,
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                  color: active ? Colors.white : AppStitchTheme.lightOnSurfaceMuted,
-                ),
-          ),
-        ),
+        opacity: _isLoading ? 0.45 : 1,
+        child: Column(children: [_monthBar(), const SizedBox(height: 4), _weekNames(), for (final week in _calendarData!.weeks) Row(children: [for (final day in week) Expanded(child: _dayCell(day))]), const SizedBox(height: 10), _legend()]),
       ),
     );
-  }
-
-  Widget _buildBody() {
-    if (_tabIndex == 0) {
-      if (_isLoading) return const Center(child: CircularProgressIndicator());
-      if (_error != null) return _buildErrorState();
-      if (_calendarData == null) {
-        return Center(
-          child: GlassCard(
-            padding: const EdgeInsets.all(18),
-            child: Text(
-              'No calendar data',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-          ),
-        );
-      }
-      return _buildCalendarView();
+    final wide = MediaQuery.sizeOf(context).width > 800;
+    Future<void> refresh() => Future.wait([_fetchCalendarData(), _fetchOutlookEvents()]);
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 3, child: SingleChildScrollView(padding: const EdgeInsets.only(bottom: 24), child: month)),
+          const SizedBox(width: 20),
+          Expanded(flex: 2, child: ListView(padding: const EdgeInsets.only(bottom: 96), children: _dayEvents())),
+        ],
+      );
     }
-
-    return _buildOutlookBody();
+    return RefreshIndicator(onRefresh: refresh, child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [month, const SizedBox(height: 14), ..._dayEvents()]));
   }
 
-  Widget _buildOutlookBody() {
-    return Column(
-      children: [
-        GlassCard(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Row(
+  Widget _weekNames() => Row(
+        children: [
+          for (final d in const ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(d, textAlign: TextAlign.center, maxLines: 1, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)))),
+        ],
+      );
+
+  static const _companyColor = AppStitchTheme.success, _mineColor = AppStitchTheme.warning, _outlookColor = AppStitchTheme.primary;
+
+  Widget _legend() {
+    Widget item(Color c, String label) => Row(mainAxisSize: MainAxisSize.min, children: [_dot(c), const SizedBox(width: 6), Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))]);
+    return Wrap(spacing: 16, runSpacing: 6, alignment: WrapAlignment.center, children: [item(_companyColor, 'Company'), item(_mineColor, 'Yours'), if (_outlookConnected) item(_outlookColor, 'Outlook')]);
+  }
+
+  Widget _dot(Color c) => Container(width: 7, height: 7, decoration: BoxDecoration(color: c, shape: BoxShape.circle));
+
+  Widget _dayCell(CalendarDay day) {
+    final date = day.date;
+    if (date == null) return const SizedBox(height: 50);
+    final on = DateUtils.isSameDay(date, _selectedDate);
+    final today = DateUtils.isSameDay(date, DateTime.now());
+    final dots = [if (day.adminEvents.isNotEmpty) _companyColor, if (day.personalEvents.isNotEmpty) _mineColor, if (_outlookOn(date).isNotEmpty) _outlookColor];
+    final weekend = date.weekday > 5;
+    return Semantics(
+      button: true,
+      selected: on,
+      label: '${DateFormat('EEEE d MMMM').format(date)}${dots.isEmpty ? '' : ', has events'}',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => _selectDate(date),
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 46,
+          margin: const EdgeInsets.all(2),
+          decoration: BoxDecoration(color: on ? AppStitchTheme.primary : (today ? AppStitchTheme.brandTint : null), borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  _outlookConnected || _outlookError != null || _outlookLoading ? 'Outlook Calendar (Microsoft account)' : 'Grant Outlook Calendar access',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: AppStitchTheme.lightOnSurface,
-                      ),
-                ),
-              ),
-              if (_outlookConnected)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton(
-                      onPressed: _outlookLoading ? null : _syncCompanyHolidaysToOutlook,
-                      child: const Text('Sync holidays'),
-                    ),
-                  ],
-                )
-              else if (_outlookError != null)
-                ElevatedButton(
-                  onPressed: _outlookLoading ? null : _fetchOutlookEvents,
-                  child: const Text('Retry'),
-                )
-              else
-                ElevatedButton(
-                  onPressed: _outlookLoading ? null : _connectOutlook,
-                  child: const Text('Allow'),
-                ),
+              Text('${date.day}', textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3), style: TextStyle(fontSize: 15.5, height: 1.2, fontWeight: on || today ? FontWeight.w900 : FontWeight.w700, color: on ? Colors.white : (today ? AppStitchTheme.primary : (weekend ? AppStitchTheme.lightOnSurfaceVariant : AppStitchTheme.lightOnSurface)))),
+              const SizedBox(height: 3),
+              SizedBox(height: 7, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [for (final c in dots) Padding(padding: const EdgeInsets.symmetric(horizontal: 1), child: _dot(on ? Colors.white : c))])),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+      ),
+    );
+  }
+
+  List<Widget> _dayEvents() {
+    final t = Theme.of(context).textTheme;
+    final date = _selectedDate ?? DateTime.now();
+    final outlook = _outlookOn(date);
+    return [
+      Text(DateUtils.isSameDay(date, DateTime.now()) ? 'Today' : DateFormat('EEEE, d MMMM').format(date), style: t.titleLarge?.copyWith(fontSize: 18)),
+      const SizedBox(height: 10),
+      if (_selectedDateEvents.isEmpty && outlook.isEmpty) GlassCard(child: Text('Nothing planned', style: t.bodyLarge?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))),
+      for (final e in _selectedDateEvents) _eventCard(e),
+      for (final e in outlook) _buildOutlookEventTile(e, withDate: false),
+    ];
+  }
+
+  Widget _eventCard(CalendarEvent e) {
+    final t = Theme.of(context).textTheme;
+    final mine = e.type == 'personal';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GlassCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+        child: Row(
+          children: [
+            IconTile(mine ? Icons.event_note_rounded : Icons.celebration_rounded, color: mine ? _mineColor : _companyColor, size: 42),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(e.title, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  if ((e.description ?? '').trim().isNotEmpty) Text(e.description!.trim(), style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                ],
+              ),
+            ),
+            if (mine) ...[
+              IconButton(onPressed: () => _editEvent(e), tooltip: 'Edit', icon: const Icon(Icons.edit_rounded, size: 21)),
+              IconButton(onPressed: () => _deleteEvent(e), tooltip: 'Delete', color: AppStitchTheme.danger, icon: const Icon(Icons.delete_outline_rounded, size: 22)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOutlookBody() {
+    if (_outlookLoading) return const PageSkeleton();
+    if (_outlookError != null) return EmptyState.error(title: 'Could not load Outlook', message: _outlookError, onAction: _fetchOutlookEvents);
+    if (!_outlookConnected) {
+      return EmptyState(icon: Icons.event_available_rounded, title: 'See your meetings here', message: 'Connect your Microsoft account to see and add Outlook events.', actionLabel: 'Connect Outlook', onAction: _connectOutlook);
+    }
+    return Column(
+      children: [
+        _monthBar(),
         Expanded(
-          child: _outlookLoading
-              ? const Center(child: CircularProgressIndicator())
-              : (_outlookError != null
-                  ? Center(
-                      child: GlassCard(
-                        padding: const EdgeInsets.all(18),
-                        child: Text(
-                          _outlookError!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: AppStitchTheme.lightOnSurfaceMuted,
-                                fontWeight: FontWeight.w600,
-                              ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
-                  : (!_outlookConnected
-                      ? Center(
-                          child: GlassCard(
-                            padding: const EdgeInsets.all(18),
-                            child: Text(
-                              'Connect to view and manage your Outlook events.',
-                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: AppStitchTheme.lightOnSurfaceMuted,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        )
-                      : _outlookEvents.isEmpty
-                          ? Center(
-                              child: GlassCard(
-                                padding: const EdgeInsets.all(18),
-                                child: Text(
-                                  'No Outlook events in this month.',
-                                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                        color: AppStitchTheme.lightOnSurfaceMuted,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                ),
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: _outlookEvents.length,
-                              separatorBuilder: (context, index) => const SizedBox(height: 10),
-                              itemBuilder: (context, i) {
-                                final e = _outlookEvents[i];
-                                return _buildOutlookEventTile(e);
-                              },
-                            ))),
+          child: RefreshIndicator(
+            onRefresh: _fetchOutlookEvents,
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 96),
+              children: [
+                if (_outlookEvents.isEmpty) const EmptyState(icon: Icons.event_available_rounded, title: 'A free month', message: 'You have no Outlook events this month.'),
+                for (final e in _outlookEvents) _buildOutlookEventTile(e),
+                const SizedBox(height: 6),
+                TextButton.icon(onPressed: _syncCompanyHolidaysToOutlook, icon: const Icon(Icons.sync_rounded), label: const Text('Copy company holidays to Outlook')),
+              ],
+            ),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildOutlookEventTile(OutlookCalendarEvent e) {
-    final startLabel = DateFormat('MMM dd').format(e.start.toLocal());
-    final timeLabel = e.allDay ? 'All day' : DateFormat('HH:mm').format(e.start.toLocal());
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: InkWell(
+  String _when(OutlookCalendarEvent e, {bool withDate = true}) {
+    final a = e.start.toLocal(), b = e.end.toLocal();
+    final time = e.allDay ? 'All day' : '${DateFormat('h:mm a').format(a).toLowerCase()} to ${DateFormat('h:mm a').format(b).toLowerCase()}';
+    return withDate ? '${DateFormat('EEE, d MMM').format(a)}, ${e.allDay ? 'all day' : time}' : time;
+  }
+
+  Widget _buildOutlookEventTile(OutlookCalendarEvent e, {bool withDate = true}) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GlassCard(
         onTap: () => _openOutlookEventDetails(e),
-        borderRadius: BorderRadius.circular(28),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  color: Colors.white.withValues(alpha: 0.60),
-                  border: Border.all(
-                    color: AppStitchTheme.lightOutline.withValues(alpha: 0.70),
-                  ),
-                ),
-                child: const Icon(Icons.event_rounded, color: AppStitchTheme.primary),
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        child: Row(
+          children: [
+            IconTile(e.meetingLink == null ? Icons.event_rounded : Icons.videocam_rounded, color: _outlookColor, size: 42),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(e.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  Text(_when(e, withDate: withDate), style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      e.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            color: AppStitchTheme.lightOnSurface,
-                          ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$startLabel • $timeLabel',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right_rounded),
-            ],
-          ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppStitchTheme.lightOnSurfaceVariant),
+          ],
         ),
       ),
     );
@@ -939,13 +703,13 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Outlook event?'),
-        content: Text('Delete "${e.title}" from your Outlook Calendar?'),
+        title: const Text('Delete this event?'),
+        content: Text('"${e.title}" will be removed from your Outlook calendar.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: const Color(0xFFEF4444)),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
             child: const Text('Delete'),
           ),
         ],
@@ -955,11 +719,11 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     try {
       await OutlookCalendarService.deleteEvent(e.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Deleted from Outlook Calendar')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Event deleted')));
       await _fetchOutlookEvents();
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_plain(err))));
     }
   }
 
@@ -977,13 +741,14 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.videocam_rounded, color: Color(0xFF0078D4)),
-                  title: const Text('Schedule meeting'),
-                  subtitle: const Text('Outlook calendar with Teams link'),
+                  title: const Text('Meeting'),
+                  subtitle: const Text('In Outlook, with a Teams link'),
                   onTap: () => Navigator.pop(ctx, 'meeting'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.event_note_rounded, color: AppStitchTheme.primary),
-                  title: const Text('Add personal event'),
+                  title: const Text('Personal event'),
+                  subtitle: const Text('Only you can see it'),
                   onTap: () => Navigator.pop(ctx, 'event'),
                 ),
               ],
@@ -995,7 +760,7 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     if (!mounted || choice == null) return;
     if (choice == 'event') return _addEvent(null);
     if (!_outlookConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Outlook calendar is not connected yet.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Connect Outlook first, in the Outlook tab.')));
       return;
     }
     await _openCreateOutlookEventSheet();
@@ -1040,7 +805,7 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     if (holidays.isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No company holidays/events to sync')),
+        const SnackBar(content: Text('There are no company events this month')),
       );
       return;
     }
@@ -1095,277 +860,15 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
       await OutlookCalendarService.writeHolidayMap(username, nextMap);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Synced ${holidays.length} company holidays to Outlook')),
+        SnackBar(content: Text('Copied ${holidays.length} company events to Outlook')),
       );
       await _fetchOutlookEvents();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_plain(e))));
     } finally {
       if (mounted) setState(() => _outlookLoading = false);
     }
-  }
-
-  // Existing UI below remains (HRMS calendar rendering + helpers).
-
-  Widget _buildErrorState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 64, color: Color(0xFFDC2626)),
-            const SizedBox(height: 16),
-            Text(
-              _error ?? 'Unknown error',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF6B7280)),
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchCalendarData,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCalendarView() {
-    return Column(
-      children: [
-        Expanded(
-          flex: MediaQuery.of(context).size.width > 800 ? 1 : 2,
-          child: Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _buildCalendarGrid(),
-                ),
-              ),
-              if (MediaQuery.of(context).size.width > 800)
-                Expanded(
-                  flex: 1,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12, bottom: 12),
-                    child: _buildEventsList(),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (MediaQuery.of(context).size.width <= 800)
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.35,
-            ),
-            child: _buildEventsList(),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildCalendarGrid() {
-    if (_calendarData == null) return const SizedBox();
-
-    final weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          // Week day headers
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: AppStitchTheme.lightOutline.withValues(alpha: 0.55),
-                  width: 1,
-                ),
-              ),
-            ),
-            child: Row(
-              children: weekDays.map((day) {
-                return Expanded(
-                  child: Center(
-                    child: Text(
-                      day,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                          ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          // Calendar days
-          Expanded(
-            child: ListView.builder(
-              itemCount: _calendarData!.weeks.length,
-              itemBuilder: (context, weekIndex) {
-                final week = _calendarData!.weeks[weekIndex];
-                return SizedBox(
-                  height: 80,
-                  child: Row(
-                    children: week.asMap().entries.map((entry) {
-                      final day = entry.value;
-                      return Expanded(
-                        child: _buildDayCell(day),
-                      );
-                    }).toList(),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDayCell(CalendarDay day) {
-    final isSelected = day.date != null &&
-        _selectedDate != null &&
-        day.date!.year == _selectedDate!.year &&
-        day.date!.month == _selectedDate!.month &&
-        day.date!.day == _selectedDate!.day;
-
-    final personalCount = day.personalEvents.length;
-    final adminCount = day.adminEvents.length;
-    final outlookCount = day.date == null ? 0 : _outlookOn(day.date!).length;
-    final totalCount = personalCount + adminCount + outlookCount;
-
-    final isInactive = day.date == null;
-    final hasEvents = totalCount > 0;
-    final isWeekend = day.date != null &&
-        (day.date!.weekday == DateTime.saturday ||
-            day.date!.weekday == DateTime.sunday);
-
-    Color dayTextColor() {
-      if (isInactive) return AppStitchTheme.lightOnSurfaceMuted;
-      if (isSelected) return Colors.white;
-      if (day.isToday) return AppStitchTheme.primary;
-      if (isWeekend) return AppStitchTheme.lightOnSurfaceVariant;
-      return AppStitchTheme.lightOnSurface;
-    }
-
-    return InkWell(
-      onTap: day.date != null ? () => _selectDate(day.date!) : null,
-      borderRadius: BorderRadius.circular(14),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        height: 80,
-        margin: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppStitchTheme.primary
-              : (day.isToday
-                  ? Colors.white.withValues(alpha: 0.60)
-                  : Colors.transparent),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isSelected
-                ? AppStitchTheme.primary
-                : (day.isToday
-                    ? AppStitchTheme.primary.withValues(alpha: 0.25)
-                    : (hasEvents
-                        ? AppStitchTheme.lightOutline.withValues(alpha: 0.35)
-                        : Colors.transparent)),
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              day.day?.toString() ?? '',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight:
-                    (day.isToday || isSelected) ? FontWeight.w900 : FontWeight.w700,
-                color: dayTextColor(),
-              ),
-            ),
-            if (hasEvents) const SizedBox(height: 8),
-            if (hasEvents)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (personalCount > 0)
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: isSelected ? Colors.white : AppStitchTheme.primary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  if (personalCount > 0 && adminCount > 0)
-                    const SizedBox(width: 3),
-                  if (adminCount > 0)
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? Colors.white.withValues(alpha: 0.85)
-                            : const Color(0xFF10B981),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  if (outlookCount > 0) ...[
-                    if (personalCount + adminCount > 0) const SizedBox(width: 3),
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: isSelected ? Colors.white : const Color(0xFF0078D4),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ],
-                  if (totalCount >= 3) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? Colors.white.withValues(alpha: 0.18)
-                            : Colors.white.withValues(alpha: 0.60),
-                        borderRadius: BorderRadius.circular(99),
-                        border: Border.all(
-                          color: (isSelected
-                                  ? Colors.white
-                                  : AppStitchTheme.lightOutline)
-                              .withValues(alpha: 0.55),
-                        ),
-                      ),
-                      child: Text(
-                        '$totalCount',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                          color: isSelected
-                              ? Colors.white
-                              : AppStitchTheme.lightOnSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-          ],
-        ),
-      ),
-    );
   }
 
   Future<void> _openUrl(String url) async {
@@ -1374,356 +877,27 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _openOutlookEventDetails(OutlookCalendarEvent e) async {
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: GlassCard(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: AppStitchTheme.lightOutline.withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          e.title,
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      e.allDay
-                          ? DateFormat('MMM dd, yyyy').format(e.start.toLocal())
-                          : '${DateFormat('MMM dd, yyyy • HH:mm').format(e.start.toLocal())} → ${DateFormat('HH:mm').format(e.end.toLocal())}',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                  ),
-                  if ((e.description ?? '').trim().isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        e.description!.trim(),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: AppStitchTheme.lightOnSurface,
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: e.webLink == null
-                              ? null
-                              : () => _openUrl(e.webLink!),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                          label: const Text('Open'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: e.meetingLink == null
-                              ? null
-                              : () => _openUrl(e.meetingLink!),
-                          icon: const Icon(Icons.video_call_rounded, size: 18),
-                          label: const Text('Teams'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFEF4444),
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () async {
-                        Navigator.pop(context);
-                        await _confirmDeleteOutlookEvent(e);
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      label: const Text('Delete from Outlook Calendar'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildEventsList() {
-    return GlassCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _selectedDate != null ? 'Events' : 'Select a date',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: AppStitchTheme.lightOnSurface,
-                      ),
-                ),
-              ),
-              if (_selectedDate != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    borderRadius:
-                        BorderRadius.circular(AppStitchTheme.radiusPill),
-                    border: Border.all(
-                      color: AppStitchTheme.lightOutline.withValues(alpha: 0.65),
-                    ),
-                  ),
-                  child: Text(
-                    DateFormat('MMM dd, yyyy').format(_selectedDate!),
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: AppStitchTheme.lightOnSurface,
-                        ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (_selectedDate == null)
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppStitchTheme.primary.withValues(alpha: 0.10),
-                        border: Border.all(
-                          color:
-                              AppStitchTheme.primary.withValues(alpha: 0.22),
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.touch_app_rounded,
-                        color: AppStitchTheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Tap a date to view events',
-                      style:
-                          Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: AppStitchTheme.lightOnSurfaceMuted,
-                                fontWeight: FontWeight.w600,
-                              ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else if (_selectedDateEvents.isEmpty && _outlookOn(_selectedDate!).isEmpty)
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withValues(alpha: 0.60),
-                        border: Border.all(
-                          color: AppStitchTheme.lightOutline.withValues(alpha: 0.65),
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.event_busy_rounded,
-                        color: AppStitchTheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'No events on this date',
-                      style:
-                          Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: AppStitchTheme.lightOnSurfaceMuted,
-                                fontWeight: FontWeight.w600,
-                              ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            Expanded(
-              child: ListView.builder(
-                itemCount: _selectedDateEvents.length + _outlookOn(_selectedDate!).length,
-                itemBuilder: (context, index) {
-                  if (index < _selectedDateEvents.length) return _buildEventCard(_selectedDateEvents[index]);
-                  return _buildOutlookDayCard(_outlookOn(_selectedDate!)[index - _selectedDateEvents.length]);
-                },
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOutlookDayCard(OutlookCalendarEvent e) {
-    final time = e.allDay ? 'All day' : '${DateFormat('h:mm a').format(e.start)} - ${DateFormat('h:mm a').format(e.end)}';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: InkWell(
-          onTap: () => _openOutlookEventDetails(e),
-          child: Row(
-            children: [
-              const Icon(Icons.event_rounded, color: Color(0xFF0078D4)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(e.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
-                    Text('Outlook · $time',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceMuted, fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-              if (e.meetingLink != null) const Icon(Icons.videocam_rounded, size: 18, color: Color(0xFF0078D4)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEventCard(CalendarEvent event) {
-    final isPersonal = event.type == 'personal';
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Row(
+  Future<void> _openOutlookEventDetails(OutlookCalendarEvent e) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => SheetShell(
+          title: e.title,
+          subtitle: _when(e),
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                color: Colors.white.withValues(alpha: 0.60),
-                border: Border.all(
-                  color: AppStitchTheme.lightOutline.withValues(alpha: 0.65),
-                ),
-              ),
-              child: Icon(
-                isPersonal ? Icons.person_rounded : Icons.business_rounded,
-                color: isPersonal ? AppStitchTheme.primary : const Color(0xFF10B981),
-              ),
+            if ((e.description ?? '').trim().isNotEmpty) ...[Text(e.description!.trim(), style: Theme.of(ctx).textTheme.bodyLarge), const SizedBox(height: 18)],
+            if (e.meetingLink != null) ElevatedButton.icon(onPressed: () => _openUrl(e.meetingLink!), icon: const Icon(Icons.videocam_rounded), label: const Text('Join in Teams')),
+            if (e.webLink != null) ...[const SizedBox(height: 10), OutlinedButton.icon(onPressed: () => _openUrl(e.webLink!), icon: const Icon(Icons.open_in_new_rounded, size: 20), label: const Text('Open in Outlook'))],
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _confirmDeleteOutlookEvent(e);
+              },
+              style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger),
+              child: const Text('Delete event'),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    event.title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w900,
-                          color: AppStitchTheme.lightOnSurface,
-                        ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (event.description != null &&
-                      event.description!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      event.description!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (isPersonal) ...[
-              IconButton(
-                icon: const Icon(Icons.edit_rounded, size: 18),
-                onPressed: () => _editEvent(event),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                icon: const Icon(
-                  Icons.delete_outline_rounded,
-                  size: 18,
-                  color: Color(0xFFEF4444),
-                ),
-                onPressed: () => _deleteEvent(event),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-              ),
-            ],
           ],
         ),
-      ),
-    );
-  }
+      );
 }

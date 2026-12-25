@@ -43,7 +43,7 @@ class TodayStatusCard extends StatelessWidget {
                       Expanded(
                         child: _buildSection(
                           icon: Icons.person,
-                          iconColor: const Color(0xFF6366F1),
+                          iconColor: const Color(0xFF2563EB),
                           title: 'Shift Information',
                           items: [
                             _StatusItem(
@@ -57,12 +57,12 @@ class TodayStatusCard extends StatelessWidget {
                             _StatusItem(
                               label: 'Check-in:',
                               value: dashboardData.checkinTime ?? '--:--',
-                              valueColor: const Color(0xFF10B981),
+                              valueColor: const Color(0xFF047857),
                             ),
                             _StatusItem(
                               label: 'Check-out:',
                               value: dashboardData.checkoutTime ?? '--:--',
-                              valueColor: const Color(0xFFEF4444),
+                              valueColor: const Color(0xFFDC2626),
                             ),
                           ],
                         ),
@@ -82,18 +82,18 @@ class TodayStatusCard extends StatelessWidget {
                             _StatusItem(
                               label: 'Effective Time:',
                               value: dashboardData.effectiveTime,
-                              valueColor: const Color(0xFF10B981),
+                              valueColor: const Color(0xFF047857),
                             ),
                             _StatusItem(
                               label: 'Break Time:',
                               value:
                                   '${dashboardData.totalBreakMinutes} minutes',
-                              valueColor: const Color(0xFFF59E0B),
+                              valueColor: const Color(0xFFB45309),
                             ),
                             _StatusItem(
                               label: 'Overtime:',
                               value: dashboardData.overtime?.formatted ?? '0h',
-                              valueColor: const Color(0xFF9333EA),
+                              valueColor: const Color(0xFF7C3AED),
                             ),
                           ],
                         ),
@@ -105,7 +105,7 @@ class TodayStatusCard extends StatelessWidget {
                     children: [
                       _buildSection(
                         icon: Icons.person,
-                        iconColor: const Color(0xFF6366F1),
+                        iconColor: const Color(0xFF2563EB),
                         title: 'Shift Information',
                         items: [
                           _StatusItem(
@@ -119,12 +119,12 @@ class TodayStatusCard extends StatelessWidget {
                           _StatusItem(
                             label: 'Check-in:',
                             value: dashboardData.checkinTime ?? '--:--',
-                            valueColor: const Color(0xFF10B981),
+                            valueColor: const Color(0xFF047857),
                           ),
                           _StatusItem(
                             label: 'Check-out:',
                             value: dashboardData.checkoutTime ?? '--:--',
-                            valueColor: const Color(0xFFEF4444),
+                            valueColor: const Color(0xFFDC2626),
                           ),
                         ],
                       ),
@@ -142,17 +142,17 @@ class TodayStatusCard extends StatelessWidget {
                           _StatusItem(
                             label: 'Effective Time:',
                             value: dashboardData.effectiveTime,
-                            valueColor: const Color(0xFF10B981),
+                            valueColor: const Color(0xFF047857),
                           ),
                           _StatusItem(
                             label: 'Break Time:',
                             value: '${dashboardData.totalBreakMinutes} minutes',
-                            valueColor: const Color(0xFFF59E0B),
+                            valueColor: const Color(0xFFB45309),
                           ),
                           _StatusItem(
                             label: 'Overtime:',
                             value: dashboardData.overtime?.formatted ?? '0h',
-                            valueColor: const Color(0xFF9333EA),
+                            valueColor: const Color(0xFF7C3AED),
                           ),
                         ],
                       ),
@@ -165,11 +165,11 @@ class TodayStatusCard extends StatelessWidget {
                               vertical: 8,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444)
+                              color: const Color(0xFFDC2626)
                                   .withValues(alpha: 0.08),
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: const Color(0xFFEF4444)
+                                color: const Color(0xFFDC2626)
                                     .withValues(alpha: 0.25),
                               ),
                             ),

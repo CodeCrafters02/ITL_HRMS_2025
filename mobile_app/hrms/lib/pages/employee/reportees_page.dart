@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/optimized_image.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import '../../models/reportee_model.dart';
 import '../../services/employee_service.dart';
 import '../../services/storage_service.dart';
@@ -17,7 +21,7 @@ class ReporteesPage extends StatefulWidget {
   State<ReporteesPage> createState() => _ReporteesPageState();
 }
 
-class _ReporteesPageState extends State<ReporteesPage> {
+class _ReporteesPageState extends State<ReporteesPage> with SafeState {
   List<Reportee> _reportees = [];
   bool _isLoading = false;
   String? _error;
@@ -88,36 +92,22 @@ class _ReporteesPageState extends State<ReporteesPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
               children: [
-                GlassCard(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_ios_new_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Reportees',
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                        ),
-                      ),
-                      IconButton(
+                AppHeader(
+title: 'My team',
+subtitle: 'People who report to you',
+showBackButton: true,
+actions: [
+IconButton(
                         onPressed: _fetchReportees,
                         tooltip: 'Refresh',
                         icon: const Icon(Icons.refresh_rounded),
                       ),
-                    ],
-                  ),
-                ),
+],
+),
                 const SizedBox(height: 12),
                 Expanded(
                   child: _isLoading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const PageSkeleton()
                       : _error != null
                           ? _buildErrorState()
                           : _reportees.isEmpty
@@ -132,277 +122,58 @@ class _ReporteesPageState extends State<ReporteesPage> {
     );
   }
 
-  Widget _buildErrorState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFFEF4444).withValues(alpha: 0.10),
-                border: Border.all(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.20),
-                ),
-              ),
-              child: const Icon(Icons.error_outline_rounded, color: Color(0xFFEF4444)),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              _error ?? 'Unknown error',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _fetchReportees,
-                child: const Text('Retry'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildErrorState() => EmptyState.error(title: 'Could not load your team', message: 'Check your connection and try again.', onAction: _fetchReportees);
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.60),
-                border: Border.all(
-                  color: AppStitchTheme.lightOutline.withValues(alpha: 0.70),
-                ),
-              ),
-              child: const Icon(Icons.people_outline_rounded, color: AppStitchTheme.primary),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'No reportees found',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: AppStitchTheme.lightOnSurface,
-                  ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'You don\'t have any employees reporting to you.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildEmptyState() => const EmptyState(icon: Icons.groups_rounded, title: 'No one reports to you', message: 'People appear here when HR makes you their manager.');
 
-  Widget _buildReporteesList() {
-    return RefreshIndicator(
-      onRefresh: _fetchReportees,
-      color: AppStitchTheme.primary,
-      child: ListView(
-        padding: EdgeInsets.zero,
+  Widget _buildReporteesList() => RefreshIndicator(
+        onRefresh: _fetchReportees,
+        child: ListView.separated(
+          padding: const EdgeInsets.only(bottom: 24),
+          itemCount: _reportees.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (_, i) => _person(_reportees[i]),
+        ),
+      );
+
+  Widget _person(Reportee r) {
+    final t = Theme.of(context).textTheme;
+    final about = [r.designationName, r.departmentName].where((v) => v != null && v.isNotEmpty).join(', ');
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      child: Row(
         children: [
-          GlassCard(
-            padding: const EdgeInsets.all(0),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              OptimizedAvatar(radius: 24, imageUrl: r.photo, initials: r.initials, backgroundColor: AppStitchTheme.primary),
+              Positioned(
+                right: -1,
+                bottom: -1,
+                child: Container(
+                  width: 15,
+                  height: 15,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: presenceColor(r.teamsStatus ?? 'Offline'), border: Border.all(color: Colors.white, width: 2.5)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 14),
+          Expanded(
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header row
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.25),
-                    border: Border(
-                      bottom: BorderSide(
-                        color: AppStitchTheme.lightOutline.withValues(alpha: 0.55),
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                  child: const Row(
-                    children: [
-                      Expanded(
-                        flex: 1,
-                        child: Text(
-                          'S.No',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          'Full Name',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          'Department',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          'Teams Status',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          'Designation',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Data rows
-                ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _reportees.length,
-                  itemBuilder: (context, index) {
-                    final reportee = _reportees[index];
-                    return Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(
-                            color: index < _reportees.length - 1
-                                ? const Color(0xFFE5E7EB)
-                                : Colors.transparent,
-                            width: 1,
-                          ),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 1,
-                            child: Text(
-                              '${index + 1}',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF111827),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 3,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  reportee.fullName,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                    color: Color(0xFF111827),
-                                  ),
-                                ),
-                                if (reportee.presence.outOfOffice && reportee.presence.oooMessage.isNotEmpty)
-                                  Text(
-                                    'Out of office: ${reportee.presence.oooMessage}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11, color: Color(0xFF805DCA)),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              reportee.departmentName ?? '-',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF6B7280),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 9,
-                                  height: 9,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: presenceColor(reportee.teamsStatus ?? 'Offline'),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    reportee.statusLabel,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF111827)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              reportee.designationName ?? '-',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Color(0xFF6B7280),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                Text(r.fullName, style: t.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w800)),
+                if (about.isNotEmpty) Text(about, style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                if (r.presence.outOfOffice && r.presence.oooMessage.isNotEmpty)
+                  Text('Out of office: ${r.presence.oooMessage}', maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySmall?.copyWith(color: AppStitchTheme.violet, fontWeight: FontWeight.w600)),
               ],
             ),
+          ),
+          const SizedBox(width: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 104),
+            child: Text(r.statusLabel, textAlign: TextAlign.end, style: t.labelMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
           ),
         ],
       ),

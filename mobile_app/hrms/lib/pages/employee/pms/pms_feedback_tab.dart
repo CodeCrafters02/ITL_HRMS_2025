@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
 
 import '../../../services/lms_service.dart' show Json;
 import '../../../services/pms_service.dart';
@@ -27,7 +29,7 @@ class PmsFeedbackTab extends StatefulWidget {
   State<PmsFeedbackTab> createState() => _PmsFeedbackTabState();
 }
 
-class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
+class _PmsFeedbackTabState extends State<PmsFeedbackTab> with SafeState {
   String _seg = 'received';
   String _kind = 'appraisal';
   bool _loading = true;
@@ -79,7 +81,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
       _acking = null;
       if (r.success) f['acknowledged'] = true;
     });
-    if (!r.success) lmsToast(context, r.message ?? 'Failed to acknowledge', error: true);
+    if (!r.success) lmsToast(context, r.message ?? 'That did not work. Try again.', error: true);
   }
 
   @override
@@ -88,10 +90,10 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
     return Column(
       children: [
         Container(
-          color: Lc.bar,
+          color: Colors.transparent,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Segmented<String>(
-            items: [('received', unread > 0 ? 'Received · $unread new' : 'Received'), ('give', 'Give feedback')],
+            items: [('received', unread > 0 ? 'Received ($unread new)' : 'Received'), ('give', 'Give feedback')],
             value: _seg,
             onChanged: (v) => setState(() => _seg = v),
           ),
@@ -99,7 +101,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
         const Divider(height: 1, color: Lc.line),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: Pc.primary, strokeWidth: 2.5))
+              ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
               : _error != null
               ? SingleChildScrollView(
                   child: ErrorRetry(message: _error!, onRetry: _load),
@@ -120,7 +122,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
         child: Row(
           children: [
             _kindChip('appraisal', 'Appraisal feedback', Icons.fact_check_outlined),
-            _kindChip('direct', unread > 0 ? 'Direct · $unread' : 'Direct', Icons.forum_outlined),
+            _kindChip('direct', unread > 0 ? 'Direct ($unread)' : 'Direct', Icons.forum_outlined),
           ],
         ),
       ),
@@ -137,9 +139,9 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
       selected: _kind == v,
       onSelected: (_) => setState(() => _kind = v),
       showCheckmark: false,
-      selectedColor: Lc.ink,
+      selectedColor: Lc.primary,
       backgroundColor: Lc.surface,
-      side: BorderSide(color: _kind == v ? Lc.ink : Lc.line),
+      side: BorderSide(color: _kind == v ? Lc.primary : Lc.line),
       labelStyle: TextStyle(color: _kind == v ? Colors.white : Lc.text, fontWeight: FontWeight.w600, fontSize: 12.5),
     ),
   );
@@ -204,7 +206,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
                           children: [
                             Text(
                               Pc.roleLabel(r),
-                              style: TextStyle(fontSize: 11, color: Pc.role(r), fontWeight: FontWeight.w700),
+                              style: TextStyle(fontSize: 12, color: Pc.role(r), fontWeight: FontWeight.w700),
                             ),
                             Text(
                               roleAvg[r]?.toStringAsFixed(1) ?? '—',
@@ -247,13 +249,6 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          Container(
-            height: 3,
-            decoration: BoxDecoration(
-              color: Pc.role(role),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(Lc.r)),
-            ),
-          ),
           if (title != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
@@ -363,12 +358,12 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> {
                   const SizedBox(height: 10),
                   unread
                       ? SizedBox(
-                          height: 36,
+                          height: 44,
                           child: OutlinedButton.icon(
                             onPressed: _acking == id ? null : () => _ack(f),
-                            style: lmsSecondaryButton(height: 36).copyWith(
+                            style: lmsSecondaryButton(height: 44).copyWith(
                               foregroundColor: const WidgetStatePropertyAll(Pc.primary),
-                              minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+                              minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
                             ),
                             icon: const Icon(Icons.done_all_rounded, size: 17),
                             label: Text(
@@ -405,7 +400,7 @@ class _GiveFeedback extends StatefulWidget {
   State<_GiveFeedback> createState() => _GiveFeedbackState();
 }
 
-class _GiveFeedbackState extends State<_GiveFeedback> {
+class _GiveFeedbackState extends State<_GiveFeedback> with SafeState {
   Json? _sel;
   List<Json> _history = [];
   bool _histLoading = false, _saving = false;
@@ -452,7 +447,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
     );
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!r.success) return lmsToast(context, r.message ?? 'Failed to submit feedback', error: true);
+    if (!r.success) return lmsToast(context, r.message ?? 'That did not work. Try again.', error: true);
     lmsToast(context, 'Feedback sent to ${_sel!['name']}');
     FocusScope.of(context).unfocus();
     setState(() {
@@ -491,7 +486,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
           const SizedBox(height: 10),
         ],
         SizedBox(
-          height: 92,
+          height: 62 + MediaQuery.textScalerOf(context).scale(30),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: people.length,
@@ -544,11 +539,11 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
               children: [
                 Text('Feedback for ${_sel!['name']}', style: Lc.h2),
                 Text(
-                  [_sel!['designation'], _sel!['department']].where((x) => '${x ?? ''}'.isNotEmpty).join(' · '),
+                  [_sel!['designation'], _sel!['department']].where((x) => '${x ?? ''}'.isNotEmpty).join(', '),
                   style: Lc.small,
                 ),
                 const SizedBox(height: 16),
-                const Text('CATEGORY', style: Lc.overline),
+                const Text('What kind?', style: Lc.overline),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -573,7 +568,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                const Text('RATING', style: Lc.overline),
+                const Text('Rating', style: Lc.overline),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -591,7 +586,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                const Text('VISIBILITY', style: Lc.overline),
+                const Text('Who can see it?', style: Lc.overline),
                 const SizedBox(height: 8),
                 Segmented<String>(
                   items: const [('private', 'Private'), ('team', 'Team'), ('public', 'Public')],
@@ -653,7 +648,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> {
                       const SizedBox(height: 8),
                       Text('${h['feedback_text'] ?? ''}', style: Lc.body.copyWith(color: Lc.text)),
                       const SizedBox(height: 6),
-                      Text('${h['sender_name'] ?? ''} · ${fmtDateTime(h['created_at'])}', style: Lc.small),
+                      Text('${h['sender_name'] ?? ''}, ${fmtDateTime(h['created_at'])}', style: Lc.small),
                     ],
                   ),
                 ),

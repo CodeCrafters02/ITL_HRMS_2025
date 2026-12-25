@@ -73,7 +73,7 @@ class _EmployeeAppBarState extends State<EmployeeAppBar> {
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF6366F1), Color(0xFFA5B4FC)],
+            colors: [Color(0xFF2563EB), Color(0xFF7DD3FC)],
           ),
           border: Border.all(color: Colors.white, width: 2),
           boxShadow: [
@@ -159,7 +159,7 @@ class _EmployeeAppBarState extends State<EmployeeAppBar> {
         if (widget.actions != null) ...widget.actions!,
         const SizedBox(width: 8),
       ],
-      backgroundColor: const Color(0xFF4F46E5),
+      backgroundColor: const Color(0xFF0062E0),
       foregroundColor: Colors.white,
       elevation: 0,
     );

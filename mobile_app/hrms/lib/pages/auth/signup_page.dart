@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_stitch_theme.dart';
 import 'widgets/auth_branding_panel.dart';
@@ -12,7 +13,7 @@ class SignupPage extends StatefulWidget {
   State<SignupPage> createState() => _SignupPageState();
 }
 
-class _SignupPageState extends State<SignupPage> {
+class _SignupPageState extends State<SignupPage> with SafeState {
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
@@ -41,22 +42,22 @@ class _SignupPageState extends State<SignupPage> {
         email.isEmpty ||
         password.isEmpty ||
         confirmPassword.isEmpty) {
-      _showErrorDialog('Please fill in all fields');
+      _showErrorDialog('Fill in every field.');
       return;
     }
 
     if (!_isValidEmail(email)) {
-      _showErrorDialog('Please enter a valid email address');
+      _showErrorDialog('Enter a valid email address.');
       return;
     }
 
     if (password.length < 6) {
-      _showErrorDialog('Password must be at least 6 characters long');
+      _showErrorDialog('Use at least 6 characters in the password.');
       return;
     }
 
     if (password != confirmPassword) {
-      _showErrorDialog('Passwords do not match');
+      _showErrorDialog('The two passwords are different.');
       return;
     }
 
@@ -78,14 +79,14 @@ class _SignupPageState extends State<SignupPage> {
 
         if (response.success) {
           _showSuccessDialog(
-            response.message ?? 'Registration successful!',
+            response.message ?? 'Account created',
             onOk: () {
               Navigator.pop(context);
               Navigator.pushReplacementNamed(context, '/login');
             },
           );
         } else {
-          _showErrorDialog(response.message ?? 'Registration failed');
+          _showErrorDialog(response.message ?? 'That did not work. Try again.');
         }
       }
     } catch (e) {
@@ -93,7 +94,7 @@ class _SignupPageState extends State<SignupPage> {
         setState(() {
           _isLoading = false;
         });
-        _showErrorDialog('An error occurred: ${e.toString()}');
+        _showErrorDialog('That did not work. Check your connection and try again.');
       }
     }
   }
@@ -113,7 +114,7 @@ class _SignupPageState extends State<SignupPage> {
           ),
         ),
         title: Text(
-          'Error',
+          'Check this',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -148,7 +149,7 @@ class _SignupPageState extends State<SignupPage> {
           ),
         ),
         title: Text(
-          'Success',
+          'Done',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),

@@ -11,7 +11,7 @@ void main() {
       'id': 1, 'full_name': 'A B', 'status': 'busy', 'teams_status': 'Busy',
       'teams_presence': {'teams_label': 'In a meeting', 'teams_key': 'in_a_meeting', 'out_of_office': true, 'ooo_message': 'Back Monday'},
     });
-    expect(r.statusLabel, 'In a meeting · Out of office');
+    expect(r.statusLabel, 'In a meeting, out of office');
     expect(r.presence.oooMessage, 'Back Monday');
     expect(r.statusBucket, 'dnd');
   });

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
 import '../../../theme/app_stitch_theme.dart';
 import '../../../widgets/glass_chrome.dart';
 import '../../../widgets/stitch_background.dart';
@@ -22,7 +24,7 @@ class QuizPage extends StatefulWidget {
   State<QuizPage> createState() => _QuizPageState();
 }
 
-class _QuizPageState extends State<QuizPage> {
+class _QuizPageState extends State<QuizPage> with SafeState {
   final _pager = PageController();
   List<Json> _questions = [];
   final Map<int, String> _answers = {};
@@ -166,7 +168,7 @@ class _QuizPageState extends State<QuizPage> {
                 ),
                 Expanded(
                   child: _loading
-                      ? const Center(child: CircularProgressIndicator(color: lmsPrimary))
+                      ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
                       : _error != null
                       ? ErrorRetry(message: _error!, onRetry: _load)
                       : _result != null
@@ -259,7 +261,7 @@ class _QuizPageState extends State<QuizPage> {
           Icon(i, color: lmsPrimary, size: 20),
           const SizedBox(height: 4),
           Text(v, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-          Text(l, style: const TextStyle(fontSize: 10.5, color: Lc.muted)),
+          Text(l, style: const TextStyle(fontSize: 12, color: Lc.muted)),
         ],
       ),
     ),
@@ -538,7 +540,7 @@ class _QuizPageState extends State<QuizPage> {
             ),
             const SizedBox(height: 18),
             Text(
-              r.passed ? 'You passed' : 'Not quite there',
+              r.passed ? 'You passed' : 'Not passed this time',
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),

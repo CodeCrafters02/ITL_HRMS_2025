@@ -23,7 +23,7 @@ void main() {
         expect(find.byType(GlassBottomNav), findsOneWidget);
         // switch through every tab
         for (final label in e.key == 'learning'
-            ? ['Explore', 'Achievements', 'Requests', 'My Learning']
+            ? ['Explore', 'Achievements', 'Requests', 'My learning']
             : ['Goals', 'Feedback', 'Appraisal', 'Overview']) {
           await tester.tap(find.descendant(of: find.byType(GlassBottomNav), matching: find.text(label)));
           await tester.pump(const Duration(milliseconds: 300));

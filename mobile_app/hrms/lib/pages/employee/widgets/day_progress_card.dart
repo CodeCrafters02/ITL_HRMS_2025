@@ -21,10 +21,10 @@ class DayProgressCard extends StatelessWidget {
 
   static const _muted = AppStitchTheme.lightOnSurfaceMuted;
   static const _ink = AppStitchTheme.lightOnSurface;
-  static const _green = Color(0xFF10B981);
-  static const _blue = Color(0xFF0EA5E9);
-  static const _amber = Color(0xFFF59E0B);
-  static const _grey = Color(0xFF94A3B8);
+  static const _green = Color(0xFF047857);
+  static const _blue = Color(0xFF0369A1);
+  static const _amber = Color(0xFFB45309);
+  static const _grey = Color(0xFF64748B);
 
   String _fmt(int seconds) {
     final m = (seconds < 0 ? 0 : seconds) ~/ 60;
@@ -60,7 +60,7 @@ class DayProgressCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Text('TODAY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: _muted)),
+              const Text('TODAY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: _muted)),
               if (info != null) ...[
                 const SizedBox(width: 8),
                 Flexible(child: DayTypePill(info: info!)),
@@ -69,7 +69,7 @@ class DayProgressCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
-                child: Text(badge, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color)),
+                child: Text(badge, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color)),
               ),
             ],
           ),
@@ -80,7 +80,7 @@ class DayProgressCard extends StatelessWidget {
                   ? const Text('Check in to start counting', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _muted))
                   : Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: _fmt(nextLeft), style: const TextStyle(fontWeight: FontWeight.w900, color: _ink)),
+                        TextSpan(text: _fmt(nextLeft), style: const TextStyle(fontWeight: FontWeight.w800, color: _ink)),
                         TextSpan(text: ' $nextLabel${onBreak ? ' · paused (break)' : ''}'),
                       ]),
                       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _muted),
@@ -111,13 +111,13 @@ class DayProgressCard extends StatelessWidget {
                       ),
                     ),
                     Positioned(left: w * halfPct - 1, top: -3, child: Container(width: 2, height: 14, color: const Color(0xFF64748B))),
-                    const Positioned(left: 0, top: 13, child: Text('0', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: _muted))),
+                    const Positioned(left: 0, top: 13, child: Text('0', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _muted))),
                     Positioned(
                       left: (w * halfPct - 36).clamp(14.0, w - 120),
                       top: 13,
-                      child: Text('Half · ${_fmt(half)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _muted)),
+                      child: Text('Half · ${_fmt(half)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
                     ),
-                    Positioned(right: 0, top: 13, child: Text('Full · ${_fmt(full)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _muted))),
+                    Positioned(right: 0, top: 13, child: Text('Full · ${_fmt(full)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted))),
                   ],
                 ),
               );
@@ -152,10 +152,10 @@ class DayProgressCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('$title · ${_fmt(target)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: _ink)),
+                Text('$title · ${_fmt(target)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink)),
                 Text(
                   done ? 'Done' : (!started ? '—' : '${_fmt(target - worked)} left'),
-                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: done ? _green : _muted),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: done ? _green : _muted),
                 ),
               ],
             ),

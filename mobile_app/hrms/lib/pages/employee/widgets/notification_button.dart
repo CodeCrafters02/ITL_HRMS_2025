@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import '../../../services/notification_service.dart';
 
 class NotificationButton extends StatefulWidget {
@@ -8,7 +9,7 @@ class NotificationButton extends StatefulWidget {
   State<NotificationButton> createState() => _NotificationButtonState();
 }
 
-class _NotificationButtonState extends State<NotificationButton> with WidgetsBindingObserver {
+class _NotificationButtonState extends State<NotificationButton> with WidgetsBindingObserver, SafeState {
   int _badgeCount = 0;
 
   @override
@@ -89,7 +90,7 @@ class _NotificationButtonState extends State<NotificationButton> with WidgetsBin
                   _badgeCount > 99 ? '99+' : _badgeCount.toString(),
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: FontWeight.bold,
                     height: 1,
                   ),

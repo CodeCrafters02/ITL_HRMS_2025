@@ -1,5 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/file_actions.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../utils/text.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
@@ -18,23 +25,16 @@ class ReimbursementPage extends StatefulWidget {
 
 class _ReimbursementPageState extends State<ReimbursementPage>
     with SingleTickerProviderStateMixin {
-  late TabController _tabController;
   List<ReimbursementRequest> _myRequests = [];
   List<ReimbursementCategory> _categories = [];
   bool _isLoading = true;
+  bool _failed = false;
   String _filterStatus = 'all';
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 1, vsync: this);
     _loadData();
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadData() async {
@@ -46,6 +46,7 @@ class _ReimbursementPageState extends State<ReimbursementPage>
     if (mounted) {
       setState(() {
         _isLoading = false;
+        _failed = !results.every((r) => r.success);
         if (results[0].success && results[0].data != null) {
           _categories = results[0].data as List<ReimbursementCategory>;
         }
@@ -57,20 +58,11 @@ class _ReimbursementPageState extends State<ReimbursementPage>
     }
   }
 
-  void _showError(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: const Color(0xFFEF4444),
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
-
   void _showSuccess(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: const Color(0xFF059669),
+      backgroundColor: const Color(0xFF047857),
       behavior: SnackBarBehavior.floating,
     ));
   }
@@ -84,10 +76,9 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         categories: _categories,
         onSubmitted: () {
           _loadData();
-          _showSuccess('Reimbursement request submitted!');
+          _showSuccess('Claim sent');
         },
-        onError: _showError,
-      ),
+              ),
     );
   }
 
@@ -107,70 +98,21 @@ class _ReimbursementPageState extends State<ReimbursementPage>
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Reimbursements',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w800)),
-                            Text('Submit and track your expense claims',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                        color:
-                                            AppStitchTheme.lightOnSurfaceMuted)),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.refresh_rounded),
-                        onPressed: _isLoading ? null : _loadData,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: EdgeInsets.zero,
-                  child: TabBar(
-                    controller: _tabController,
-                    labelColor: AppStitchTheme.primary,
-                    unselectedLabelColor: AppStitchTheme.lightOnSurfaceMuted,
-                    indicatorColor: AppStitchTheme.primary,
-                    tabs: [
-                      const Tab(text: 'My Claims'),
-                    ],
-                  ),
-                ),
+                child: AppHeader(
+title: 'Expense claims',
+subtitle: 'Get back what you spent for work',
+showBackButton: true,
+actions: [
+IconButton(onPressed: _isLoading ? null : _loadData, tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded)),
+],
+),
               ),
               Expanded(
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildMyClaimsTab(),
-                        ],
-                      ),
+                    ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
+                    : _failed
+                    ? EmptyState.error(title: 'Could not load your claims', message: 'Check your connection and try again.', onAction: _loadData)
+                    : _buildMyClaimsTab(),
               ),
             ],
           ),
@@ -181,7 +123,7 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         backgroundColor: AppStitchTheme.primary,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
-        label: const Text('New Claim'),
+        label: const Text('New claim'),
       ),
     );
   }
@@ -203,21 +145,12 @@ class _ReimbursementPageState extends State<ReimbursementPage>
                 }.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
+                    child: ChoiceChip(
+                      showCheckmark: false,
                       selected: _filterStatus == entry.key,
                       label: Text(entry.value),
                       onSelected: (_) =>
                           setState(() => _filterStatus = entry.key),
-                      selectedColor: AppStitchTheme.primary.withValues(alpha: 0.15),
-                      checkmarkColor: AppStitchTheme.primary,
-                      labelStyle: TextStyle(
-                        color: _filterStatus == entry.key
-                            ? AppStitchTheme.primary
-                            : AppStitchTheme.lightOnSurfaceMuted,
-                        fontWeight: _filterStatus == entry.key
-                            ? FontWeight.w700
-                            : FontWeight.normal,
-                      ),
                     ),
                   ),
               ],
@@ -226,10 +159,10 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         ),
         Expanded(
           child: _filteredMyRequests.isEmpty
-              ? _emptyState(
+              ? EmptyState(
                   icon: Icons.receipt_long_rounded,
-                  title: 'No Claims Found',
-                  subtitle: 'Tap "New Claim" to submit an expense reimbursement.',
+                  title: _filterStatus == 'all' ? 'No claims yet' : 'No $_filterStatus claims',
+                  message: 'Spent your own money for work? Claim it back here.',
                 )
               : RefreshIndicator(
                   onRefresh: _loadData,
@@ -246,34 +179,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
     );
   }
 
-  Widget _emptyState(
-      {required IconData icon, required String title, required String subtitle}) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: GlassCard(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 64, color: AppStitchTheme.lightOnSurfaceMuted),
-              const SizedBox(height: 16),
-              Text(title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      )),
-              const SizedBox(height: 8),
-              Text(subtitle,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                      )),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _ReimbursementCard extends StatelessWidget {
@@ -283,129 +188,39 @@ class _ReimbursementCard extends StatelessWidget {
     required this.request,
   });
 
-  Color get _statusColor {
-    switch (request.status) {
-      case ReimbursementStatus.approved:
-        return const Color(0xFF10B981);
-      case ReimbursementStatus.rejected:
-        return const Color(0xFFEF4444);
-      default:
-        return const Color(0xFFF59E0B);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0.00');
-    final dateFmt = DateFormat('dd MMM yyyy');
+    final t = Theme.of(context).textTheme;
+    const muted = AppStitchTheme.lightOnSurfaceVariant;
+    final bill = request.billAttachment;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: _statusColor, width: 4)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        request.displayCategory,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _statusColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        request.status.displayName,
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: _statusColor),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(Icons.currency_rupee_rounded,
-                        size: 18, color: AppStitchTheme.primary),
-                    const SizedBox(width: 4),
-                    Text(
-                      fmt.format(request.amount),
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: AppStitchTheme.primary,
-                            fontWeight: FontWeight.w800,
-                          ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      dateFmt.format(request.createdAt),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                          ),
-                    ),
-                  ],
-                ),
-                if (request.description.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    request.description,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppStitchTheme.lightOnSurfaceMuted,
-                        ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                if (request.billAttachment != null) ...[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(Icons.attach_file_rounded,
-                          size: 14, color: AppStitchTheme.lightOnSurfaceMuted),
-                      const SizedBox(width: 4),
-                      Text('Receipt attached',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: AppStitchTheme.lightOnSurfaceMuted,
-                              )),
-                    ],
-                  ),
-                ],
-                if (request.rejectionReason != null &&
-                    request.rejectionReason!.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444).withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Reason: ${request.rejectionReason}',
-                      style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFFEF4444),
-                          fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                ],
+                Expanded(child: Text('₹${NumberFormat(request.amount % 1 == 0 ? '#,##,##0' : '#,##,##0.00', 'en_IN').format(request.amount)}', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w900))),
+                const SizedBox(width: 8),
+                StatusPill(request.status.displayName),
               ],
             ),
-          ),
+            Text(request.displayCategory, style: t.titleSmall),
+            if (request.description.isNotEmpty) ...[const SizedBox(height: 6), Text(request.description, style: t.bodyMedium?.copyWith(height: 1.45))],
+            if ((request.rejectionReason ?? '').isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Why it was rejected: ${request.rejectionReason}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.danger, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(child: Text('Sent ${sayDate(request.createdAt)}', style: t.bodySmall?.copyWith(color: muted))),
+                if (bill != null && bill.isNotEmpty) TextButton.icon(onPressed: () => openFile(context, bill, 'Receipt'), icon: const Icon(Icons.receipt_long_rounded, size: 19), label: const Text('See receipt')) else const SizedBox(height: 32),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -415,26 +230,25 @@ class _ReimbursementCard extends StatelessWidget {
 class _ReimbursementForm extends StatefulWidget {
   final List<ReimbursementCategory> categories;
   final VoidCallback onSubmitted;
-  final void Function(String) onError;
 
   const _ReimbursementForm({
     required this.categories,
     required this.onSubmitted,
-    required this.onError,
   });
 
   @override
   State<_ReimbursementForm> createState() => _ReimbursementFormState();
 }
 
-class _ReimbursementFormState extends State<_ReimbursementForm> {
+class _ReimbursementFormState extends State<_ReimbursementForm> with SafeState {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _customCategoryController = TextEditingController();
   ReimbursementCategory? _selectedCategory;
-  bool _useCustomCategory = false;
+  late bool _useCustomCategory = widget.categories.isEmpty;
   File? _receiptFile;
+  String? _failure;
   bool _isSubmitting = false;
 
   @override
@@ -457,12 +271,12 @@ class _ReimbursementFormState extends State<_ReimbursementForm> {
           children: [
             ListTile(
               leading: const Icon(Icons.camera_alt_rounded),
-              title: const Text('Take Photo'),
+              title: const Text('Take a photo'),
               onTap: () => Navigator.pop(ctx, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_rounded),
-              title: const Text('Choose from Gallery'),
+              title: const Text('Choose from gallery'),
               onTap: () => Navigator.pop(ctx, ImageSource.gallery),
             ),
           ],
@@ -476,190 +290,92 @@ class _ReimbursementFormState extends State<_ReimbursementForm> {
       }
     }
   }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (!_useCustomCategory && _selectedCategory == null) {
-      widget.onError('Please select a category');
-      return;
-    }
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _failure = null;
+    });
     final resp = await ReimbursementService.submitReimbursement(
       categoryId: _useCustomCategory ? null : _selectedCategory?.id,
-      customCategory: _useCustomCategory ? _customCategoryController.text : null,
+      customCategory: _useCustomCategory ? _customCategoryController.text.trim() : null,
       amount: double.parse(_amountController.text),
-      description: _descriptionController.text,
+      description: _descriptionController.text.trim(),
       billAttachment: _receiptFile,
     );
-    if (mounted) {
-      setState(() => _isSubmitting = false);
+    if (!mounted) return;
+    if (resp.success) {
       Navigator.pop(context);
-      if (resp.success) {
-        widget.onSubmitted();
-      } else {
-        widget.onError(resp.message ?? 'Submission failed');
-      }
+      widget.onSubmitted();
+    } else {
+      setState(() {
+        _isSubmitting = false;
+        _failure = resp.message ?? 'That did not go through. Try again.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: GlassCard(
-        borderRadius: 20,
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('New Reimbursement Claim',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              )),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                if (!_useCustomCategory && widget.categories.isNotEmpty)
-                  DropdownButtonFormField<ReimbursementCategory>(
-                    value: _selectedCategory,
-                    decoration: InputDecoration(
-                      labelText: 'Category',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.06),
-                    ),
-                    items: widget.categories
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
-                        .toList(),
-                    onChanged: (v) => setState(() => _selectedCategory = v),
-                    validator: (v) =>
-                        (!_useCustomCategory && v == null) ? 'Select a category' : null,
-                  ),
-
-                if (_useCustomCategory)
-                  TextFormField(
-                    controller: _customCategoryController,
-                    decoration: InputDecoration(
-                      labelText: 'Custom Category',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.06),
-                    ),
-                    validator: (v) =>
-                        (_useCustomCategory && (v == null || v.trim().isEmpty))
-                            ? 'Enter category name'
-                            : null,
-                  ),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _useCustomCategory = !_useCustomCategory;
-                        _selectedCategory = null;
-                        _customCategoryController.clear();
-                      }),
-                      child: Text(
-                        _useCustomCategory ? 'Use existing category' : 'Use custom category',
-                        style: TextStyle(
-                            color: AppStitchTheme.primary, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-
-                TextFormField(
-                  controller: _amountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}')),
-                  ],
-                  decoration: InputDecoration(
-                    labelText: 'Amount (₹)',
-                    prefixIcon: const Icon(Icons.currency_rupee_rounded),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.06),
-                  ),
-                  validator: (v) {
-                    final val = double.tryParse(v ?? '');
-                    if (val == null || val <= 0) return 'Enter a valid amount';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 14),
-
-                TextFormField(
-                  controller: _descriptionController,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    labelText: 'Description',
-                    hintText: 'Describe the expense',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.06),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Description is required' : null,
-                ),
-                const SizedBox(height: 14),
-
-                OutlinedButton.icon(
-                  onPressed: _pickReceipt,
-                  icon: const Icon(Icons.receipt_rounded, size: 18),
-                  label: Text(_receiptFile == null
-                      ? 'Attach Receipt / Bill'
-                      : _receiptFile!.path.split('/').last),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppStitchTheme.primary,
-                    side: BorderSide(
-                        color: AppStitchTheme.primary.withValues(alpha: 0.4)),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppStitchTheme.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation(Colors.white)))
-                        : const Text('Submit Claim',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
+    return Form(
+      key: _formKey,
+      child: SheetShell(
+        title: 'New claim',
+        subtitle: 'Get back money you spent for work',
+        error: _failure,
+        action: BusyButton(label: 'Send claim', busy: _isSubmitting, onPressed: _submit),
+        children: [
+          if (_useCustomCategory)
+            TextFormField(
+              controller: _customCategoryController,
+              decoration: const InputDecoration(labelText: 'What kind of expense?'),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Name the kind of expense' : null,
+            )
+          else
+            DropdownButtonFormField<ReimbursementCategory>(
+              initialValue: _selectedCategory,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Category'),
+              items: [for (final c in widget.categories) DropdownMenuItem(value: c, child: Text(c.name, overflow: TextOverflow.ellipsis))],
+              onChanged: (v) => setState(() => _selectedCategory = v),
+              validator: (v) => v == null ? 'Choose a category' : null,
             ),
+          if (widget.categories.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => setState(() {
+                  _useCustomCategory = !_useCustomCategory;
+                  _selectedCategory = null;
+                  _customCategoryController.clear();
+                }),
+                child: Text(_useCustomCategory ? 'Choose from the list' : 'Not in the list?'),
+              ),
+            )
+          else
+            const SizedBox(height: 14),
+          TextFormField(
+            controller: _amountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+            decoration: const InputDecoration(labelText: 'Amount', prefixText: '₹ '),
+            validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? 'Enter an amount' : null,
           ),
-        ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _descriptionController,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(labelText: 'What was it for?', alignLabelWithHint: true),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'Say what the money was for' : null,
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _pickReceipt,
+            icon: Icon(_receiptFile == null ? Icons.add_a_photo_rounded : Icons.check_circle_rounded, size: 20),
+            label: Text(_receiptFile == null ? 'Add a receipt' : 'Receipt added, tap to change'),
+          ),
+        ],
       ),
     );
   }

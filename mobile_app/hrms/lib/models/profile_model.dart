@@ -318,7 +318,7 @@ class TeamsPresenceInfo {
 /// "In a meeting", "Busy", "Do not disturb"... plus " · Out of office" when it is set.
 String teamsDisplayLabel(String? teams, String? fallback, TeamsPresenceInfo p) {
   final base = p.label ?? teamsStatusLabel(teams, fallback);
-  return p.outOfOffice && base != 'Out of office' ? '$base · Out of office' : base;
+  return p.outOfOffice && base != 'Out of office' ? '$base, out of office' : base;
 }
 
 String teamsStatusLabel(String? teams, String? fallback) {

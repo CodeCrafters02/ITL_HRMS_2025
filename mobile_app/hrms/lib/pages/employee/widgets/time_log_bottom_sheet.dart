@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 
 import '../../../models/time_log_model.dart';
 import '../../../services/employee_service.dart';
@@ -21,7 +22,7 @@ class _TimeLogSheet extends StatefulWidget {
   State<_TimeLogSheet> createState() => _TimeLogSheetState();
 }
 
-class _TimeLogSheetState extends State<_TimeLogSheet> {
+class _TimeLogSheetState extends State<_TimeLogSheet> with SafeState {
   bool _loading = true;
   bool _submitting = false;
   List<Project> _projects = const [];
@@ -114,7 +115,7 @@ class _TimeLogSheetState extends State<_TimeLogSheet> {
                     child: Text(
                       'Log time for today',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w800,
                             color: AppStitchTheme.lightOnSurface,
                           ),
                     ),
@@ -195,7 +196,7 @@ class _TimeLogSheetState extends State<_TimeLogSheet> {
                   child: Text(
                     'Today’s entries',
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w800,
                           color: AppStitchTheme.lightOnSurface,
                         ),
                   ),
@@ -253,7 +254,7 @@ class _TimeLogSheetState extends State<_TimeLogSheet> {
                                     .textTheme
                                     .labelLarge
                                     ?.copyWith(
-                                      fontWeight: FontWeight.w900,
+                                      fontWeight: FontWeight.w800,
                                       color: AppStitchTheme.primary,
                                     ),
                               ),

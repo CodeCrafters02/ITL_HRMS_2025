@@ -116,7 +116,7 @@ class ChatService {
   }
 
   Future<List<ChatConversation>> fetchConversations() async {
-    final resp = await HttpClientService.get(ApiConfig.chatConversationsUrl);
+    final resp = await HttpClientService.get(ApiConfig.whole(ApiConfig.chatConversationsUrl));
     final body = _decodeJson(resp);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw ChatServiceException(_extractDetail(body) ?? 'Failed to load chat.',

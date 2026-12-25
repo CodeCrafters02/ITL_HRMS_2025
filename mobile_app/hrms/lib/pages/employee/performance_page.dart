@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
 
 import '../../services/employee_service.dart';
 import '../../theme/app_stitch_theme.dart';
@@ -10,13 +11,13 @@ class PerformancePage extends StatefulWidget {
   State<PerformancePage> createState() => _PerformancePageState();
 }
 
-class _PerformancePageState extends State<PerformancePage> with SingleTickerProviderStateMixin {
+class _PerformancePageState extends State<PerformancePage> with SingleTickerProviderStateMixin, SafeState {
   late final TabController _tabs = TabController(length: 5, vsync: this);
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _data = const {};
 
-  static const _grad = [Color(0xFF10B981), Color(0xFF0D9488)];
+  static const _grad = [Color(0xFF047857), Color(0xFF0F766E)];
 
   @override
   void initState() {
@@ -129,7 +130,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
             crossAxisSpacing: 12,
             childAspectRatio: 1.5,
             children: [
-              _statTile('KRAs', '${s['kras_count'] ?? 0}', Icons.flag_rounded, const Color(0xFF4338CA)),
+              _statTile('KRAs', '${s['kras_count'] ?? 0}', Icons.flag_rounded, const Color(0xFF1D4ED8)),
               _statTile('Total Weightage', '${s['total_kra_weightage'] ?? 0}%', Icons.pie_chart_rounded, const Color(0xFF0369A1)),
               _statTile('Skills', '${s['skills_count'] ?? 0}', Icons.psychology_rounded, const Color(0xFF0F766E)),
               _statTile('Feedback In', '${s['feedbacks_received_count'] ?? 0}', Icons.inbox_rounded, const Color(0xFFB45309)),
@@ -170,9 +171,9 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('9-BOX POSITION', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+          const Text('9-BOX POSITION', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
           const SizedBox(height: 6),
-          Text(title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
+          Text(title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -189,7 +190,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
   Widget _miniMetric(String label, String value) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
           Text(value, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
         ],
@@ -207,7 +208,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Icon(icon, color: color, size: 22),
-            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color)),
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
             Text(label, style: const TextStyle(fontSize: 12, color: AppStitchTheme.lightOnSurfaceMuted, fontWeight: FontWeight.w600)),
           ],
         ),
@@ -228,7 +229,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
           return _sectionCard(
             '${k['kra_name'] ?? 'KRA'}',
             Icons.flag_rounded,
-            trailing: _pill('${k['weightage'] ?? 0}%', const Color(0xFF4338CA)),
+            trailing: _pill('${k['weightage'] ?? 0}%', const Color(0xFF1D4ED8)),
             child: Text(
               '${k['target_description'] ?? 'No target description.'}',
               style: const TextStyle(color: AppStitchTheme.lightOnSurfaceMuted, fontSize: 13, height: 1.4),
@@ -332,7 +333,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
               value: v == null ? 0 : (v / 5).clamp(0, 1),
               minHeight: 7,
               backgroundColor: AppStitchTheme.lightOutline.withValues(alpha: 0.4),
-              valueColor: const AlwaysStoppedAnimation(Color(0xFF10B981)),
+              valueColor: const AlwaysStoppedAnimation(Color(0xFF047857)),
             ),
           ),
           const SizedBox(width: 8),
@@ -386,12 +387,12 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
               ],
             ),
             const SizedBox(height: 4),
-            _pill('${f['feedback_type'] ?? 'Feedback'}', const Color(0xFF4338CA)),
+            _pill('${f['feedback_type'] ?? 'Feedback'}', const Color(0xFF1D4ED8)),
             const SizedBox(height: 8),
             Text('${f['feedback_text'] ?? ''}', style: const TextStyle(fontSize: 13, color: AppStitchTheme.lightOnSurfaceMuted, height: 1.4)),
             if (f['created_at'] != null) ...[
               const SizedBox(height: 6),
-              Text('${f['created_at']}', style: const TextStyle(fontSize: 11, color: AppStitchTheme.lightOnSurfaceVariant)),
+              Text('${f['created_at']}', style: const TextStyle(fontSize: 12, color: AppStitchTheme.lightOnSurfaceVariant)),
             ],
           ],
         ),
@@ -401,7 +402,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
     final r = (rating is num) ? rating.toInt() : 0;
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: List.generate(5, (i) => Icon(i < r ? Icons.star_rounded : Icons.star_border_rounded, size: 16, color: const Color(0xFFF59E0B))),
+      children: List.generate(5, (i) => Icon(i < r ? Icons.star_rounded : Icons.star_border_rounded, size: 16, color: const Color(0xFFB45309))),
     );
   }
 
@@ -420,7 +421,7 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
               children: [
                 Icon(icon, size: 18, color: _grad.first),
                 const SizedBox(width: 8),
-                Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppStitchTheme.lightOnSurface))),
+                Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppStitchTheme.lightOnSurface))),
                 if (trailing != null) trailing,
               ],
             ),
@@ -432,18 +433,18 @@ class _PerformancePageState extends State<PerformancePage> with SingleTickerProv
 
   Widget _subhead(String t) => Padding(
         padding: const EdgeInsets.only(bottom: 10, top: 4),
-        child: Text(t, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppStitchTheme.lightOnSurface)),
+        child: Text(t, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: AppStitchTheme.lightOnSurface)),
       );
 
   Widget _pill(String t, Color c) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(color: c.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(999)),
-        child: Text(t, style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.w800)),
+        child: Text(t, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w800)),
       );
 
   Widget _statusChip(String s) {
     final low = s.toLowerCase();
-    Color c = const Color(0xFF6B7280);
+    Color c = const Color(0xFF475569);
     if (low.contains('complet') || low.contains('approv') || low.contains('final')) {
       c = const Color(0xFF0F766E);
     } else if (low.contains('pending') || low.contains('progress') || low.contains('draft')) {

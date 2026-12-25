@@ -1,6 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../widgets/page_states.dart';
+import '../../utils/text.dart';
+import 'widgets/today_card.dart';
+import '../../utils/safe_state.dart';
 import 'package:intl/intl.dart';
 import '../../models/attendance_history_model.dart';
 import '../../models/presence_model.dart';
@@ -24,7 +28,7 @@ class _StatusStyle {
   final String label;
 }
 
-class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
+class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with SafeState {
   AttendanceHistoryData? _attendanceData;
   bool _isLoading = true;
   String? _error;
@@ -100,29 +104,20 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
   _StatusStyle _style(String status) {
     switch (status.toLowerCase()) {
       case 'present':
-        return const _StatusStyle(Color(0xFF10B981), Icons.check_circle_rounded, 'Present');
+        return const _StatusStyle(Color(0xFF047857), Icons.check_circle_rounded, 'Present');
       case 'leave':
-        return const _StatusStyle(Color(0xFFF59E0B), Icons.beach_access_rounded, 'On leave');
+        return const _StatusStyle(Color(0xFFB45309), Icons.beach_access_rounded, 'On leave');
       case 'half_day':
-        return const _StatusStyle(Color(0xFF8B5CF6), Icons.timelapse_rounded, 'Half day');
+        return const _StatusStyle(Color(0xFF7C3AED), Icons.timelapse_rounded, 'Half day');
       case 'absent':
-        return const _StatusStyle(Color(0xFFEF4444), Icons.cancel_rounded, 'Absent');
+        return const _StatusStyle(Color(0xFFDC2626), Icons.cancel_rounded, 'Absent');
       case 'holiday':
-        return const _StatusStyle(Color(0xFF0EA5E9), Icons.celebration_rounded, 'Holiday');
+        return const _StatusStyle(Color(0xFF0369A1), Icons.celebration_rounded, 'Holiday');
       case 'weekend':
-        return const _StatusStyle(Color(0xFF94A3B8), Icons.weekend_rounded, 'Weekend');
+        return const _StatusStyle(Color(0xFF64748B), Icons.weekend_rounded, 'Weekend');
       default:
-        return _StatusStyle(const Color(0xFF94A3B8), Icons.help_outline_rounded, _titleCase(status));
+        return _StatusStyle(const Color(0xFF64748B), Icons.help_outline_rounded, status.isEmpty ? 'No record' : sentence(status));
     }
-  }
-
-  String _titleCase(String status) {
-    if (status.isEmpty) return '—';
-    return status
-        .replaceAll('_', ' ')
-        .split(' ')
-        .map((w) => w.isEmpty ? '' : w[0].toUpperCase() + w.substring(1))
-        .join(' ');
   }
 
   DateTime _parse(String s) => DateTime.tryParse(s) ?? DateTime.now();
@@ -148,10 +143,12 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
   _StatusStyle _dayStyle(MonthlyAttendance r) {
     if (_isHoliday(r)) return _style('holiday');
     if (r.isWeekend || r.status.toLowerCase() == 'weekend') return _style('weekend');
+    if (r.status.toLowerCase() == 'no_data') return const _StatusStyle(Color(0xFF64748B), Icons.schedule_rounded, 'Not checked in');
+    if (r.status.toLowerCase() == 'checked_in') return const _StatusStyle(Color(0xFF047857), Icons.login_rounded, 'Checked in');
     return _style(r.status);
   }
 
-  String _clock(String v) => (v.isEmpty || v == '-') ? '—' : v;
+  String _clock(String v) => (v.isEmpty || v == '-') ? 'None' : v;
 
   /// HH:mm for compact rows (drops seconds); other formats pass through.
   String _short(String v) {
@@ -161,7 +158,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
 
   String _hours(String v) {
     final n = double.tryParse(v);
-    return n == null ? v : '${n.toStringAsFixed(2)} h';
+    return n == null ? v : sayHours((n * 3600).round());
   }
 
   // ───────────────────────────── build ─────────────────────────────
@@ -264,9 +261,14 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth)),
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _ink),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth)),
+                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _ink),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 4),
                         const Icon(Icons.expand_more_rounded, size: 20, color: _muted),
@@ -274,7 +276,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _isCurrentMonth ? 'This month' : 'Tap to jump to a month',
+                      _isCurrentMonth ? 'This month' : 'Tap to choose a month',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _muted),
                     ),
                   ],
@@ -403,11 +405,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF4B2BEE), Color(0xFF7C5CFA), Color(0xFF4285F4)],
-        ),
+        gradient: AppStitchTheme.brandGradient,
         boxShadow: [
           BoxShadow(color: AppStitchTheme.primary.withValues(alpha: 0.32), blurRadius: 24, offset: const Offset(0, 12)),
         ],
@@ -426,7 +424,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                 child: Center(
                   child: Text(
                     '${(v * 100).round()}%',
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white),
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white),
                   ),
                 ),
               ),
@@ -444,7 +442,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                 const SizedBox(height: 4),
                 Text(
                   s.workingDays > 0 ? '$presentLabel of ${s.workingDays} days' : 'No working days yet',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.white, height: 1.15),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white, height: 1.15),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -453,7 +451,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                   children: [
                     if (s.late > 0) _heroChip(Icons.schedule_rounded, '${s.late} late'),
                     if (s.absent > 0) _heroChip(Icons.cancel_rounded, '${_num(s.absent)} absent'),
-                    if (s.late == 0 && s.absent == 0) _heroChip(Icons.emoji_events_rounded, 'Great record!'),
+                    if (s.late == 0 && s.absent == 0) _heroChip(Icons.emoji_events_rounded, 'Never late or absent'),
                   ],
                 ),
               ],
@@ -486,8 +484,8 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
       ['Absent', s.absent, _style('absent')],
       ['Leave', s.leave, _style('leave')],
       ['Half day', s.halfDay, _style('half_day')],
-      ['Late', s.late, const _StatusStyle(Color(0xFFEC4899), Icons.schedule_rounded, 'Late')],
-      ['Working days', s.workingDays, const _StatusStyle(Color(0xFF2563EB), Icons.calendar_month_rounded, 'Working days')],
+      ['Late', s.late, const _StatusStyle(AppStitchTheme.danger, Icons.schedule_rounded, 'Late')],
+      ['Workdays', s.workingDays, const _StatusStyle(Color(0xFF2563EB), Icons.calendar_month_rounded, 'Working days')],
     ];
     return LayoutBuilder(
       builder: (context, c) {
@@ -503,7 +501,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.82),
+                  color: Colors.white,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: AppStitchTheme.lightOutline.withValues(alpha: 0.7)),
                 ),
@@ -516,9 +514,9 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                       child: Icon(st.icon, size: 16, color: st.color),
                     ),
                     const SizedBox(height: 8),
-                    Text(_num(t[1] as num), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: _ink, height: 1)),
+                    Text(_num(t[1] as num), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _ink, height: 1)),
                     const SizedBox(height: 3),
-                    Text(t[0] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _muted)),
+                    Text(t[0] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
                   ],
                 ),
               ),
@@ -535,7 +533,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.7),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppStitchTheme.lightOutline.withValues(alpha: 0.7)),
       ),
@@ -637,7 +635,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       Container(width: 9, height: 9, decoration: BoxDecoration(color: _style(s).color, shape: BoxShape.circle)),
                       const SizedBox(width: 5),
-                      Text(_style(s).label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _muted)),
+                      Text(_style(s).label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
                     ]),
                 ],
               ),
@@ -698,7 +696,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
               '$day',
               style: TextStyle(
                 fontSize: 13.5,
-                fontWeight: today || filled ? FontWeight.w900 : FontWeight.w600,
+                fontWeight: today || filled ? FontWeight.w800 : FontWeight.w600,
                 color: numberColor,
               ),
             ),
@@ -747,51 +745,43 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
       ['late', 'Late'],
     ];
     return SizedBox(
-      height: 38,
+      height: 46,
       child: ListView.separated(
+        clipBehavior: Clip.none,
         scrollDirection: Axis.horizontal,
         itemCount: filters.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           final f = filters[i];
           final active = _filter == f[0];
-          return ChoiceChip(
-            label: Text(f[1]),
-            selected: active,
-            onSelected: (_) => setState(() => _filter = f[0]),
-            showCheckmark: false,
-            labelStyle: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: active ? Colors.white : _ink),
-            selectedColor: AppStitchTheme.primary,
-            backgroundColor: Colors.white.withValues(alpha: 0.8),
-            side: BorderSide(color: active ? AppStitchTheme.primary : AppStitchTheme.lightOutline.withValues(alpha: 0.7)),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-          );
+          return ChoiceChip(label: Text(f[1]), selected: active, showCheckmark: false, onSelected: (_) => setState(() => _filter = f[0]));
         },
       ),
     );
   }
 
   Widget _buildRecordsList() {
-    final all = [..._attendanceData!.monthlyData]..sort((a, b) => b.date.compareTo(a.date));
-    if (all.isEmpty) return _emptyMonthCard();
+    // Days still to come are in the calendar; the list starts with today.
+    final all = _attendanceData!.monthlyData.where((r) => !_isFuture(_parse(r.date))).toList()..sort((a, b) => b.date.compareTo(a.date));
+    if (all.isEmpty) return _emptyMonthCard(message: _attendanceData!.monthlyData.isEmpty ? 'No attendance for this month' : 'This month has not started yet');
     final shown = all.where(_matchesFilter).toList();
 
     final children = <Widget>[_buildFilterChips(), const SizedBox(height: 14)];
     if (shown.isEmpty) {
-      children.add(_emptyMonthCard(message: 'No records match this filter'));
+      children.add(_emptyMonthCard(message: 'No days like that this month'));
     } else {
       String? lastWeek;
       for (final r in shown) {
         final d = _parse(r.date);
-        final monday = DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
+        final monday = DateTime(d.year, d.month, d.day - d.weekday + 1);
         final wk = DateFormat('yyyy-MM-dd').format(monday);
         if (wk != lastWeek) {
           lastWeek = wk;
-          final sunday = monday.add(const Duration(days: 6));
+          final sunday = DateTime(monday.year, monday.month, monday.day + 6);
           children.add(Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
             child: Text(
-              '${DateFormat('d MMM').format(monday)} – ${DateFormat('d MMM').format(sunday)}',
+              '${DateFormat('d MMM').format(monday)} to ${DateFormat('d MMM').format(sunday)}',
               style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: _muted, letterSpacing: 0.3),
             ),
           ));
@@ -823,7 +813,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
     final off = _isOffDay(r);
     final holiday = _isHoliday(r);
     final st = _dayStyle(r);
-    final accent = future && !off ? const Color(0xFF94A3B8) : st.color;
+    final accent = future && !off ? const Color(0xFF64748B) : st.color;
     final hasTimes = r.checkIn != '-' || r.checkOut != '-';
 
     return Padding(
@@ -831,7 +821,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
       child: Opacity(
         opacity: future || (off && !hasTimes) ? 0.72 : 1,
         child: Material(
-          color: Colors.white.withValues(alpha: 0.86),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(22),
           child: InkWell(
             borderRadius: BorderRadius.circular(22),
@@ -851,9 +841,9 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                     decoration: BoxDecoration(color: accent.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(16)),
                     child: Column(
                       children: [
-                        Text(DateFormat('EEE').format(date).toUpperCase(), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent, letterSpacing: 0.6)),
+                        Text(DateFormat('EEE').format(date), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: accent, letterSpacing: 0.6)),
                         const SizedBox(height: 2),
-                        Text('${date.day}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: accent, height: 1.05)),
+                        Text('${date.day}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: accent, height: 1.05)),
                       ],
                     ),
                   ),
@@ -867,11 +857,11 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            _pill(holiday && (r.holidayName ?? '').isNotEmpty ? 'Holiday · ${r.holidayName}' : (future && !off ? 'Upcoming' : st.label), future && !off ? const Color(0xFF94A3B8) : st.color, icon: future && !off ? null : st.icon),
+                            _pill(holiday && (r.holidayName ?? '').isNotEmpty ? r.holidayName! : (future && !off ? 'Upcoming' : st.label), future && !off ? const Color(0xFF64748B) : st.color, icon: future && !off ? null : st.icon),
                             if (today) _pill('Today', AppStitchTheme.primary, solid: true),
-                            if (r.isLate && !future) _pill(r.lateDuration != null && r.lateDuration!.isNotEmpty ? 'Late ${r.lateDuration}' : 'Late', const Color(0xFFEC4899)),
+                            if (r.isLate && !future) _pill(r.lateDuration != null && r.lateDuration!.isNotEmpty ? 'Late ${r.lateDuration}' : 'Late', AppStitchTheme.danger),
                             if (off && !future && r.overtimeHours != '-' && r.overtimeHours.isNotEmpty && r.overtimeHours != '0')
-                              _pill('Overtime ${_hours(r.overtimeHours)}', const Color(0xFF8B5CF6), icon: Icons.bolt_rounded),
+                              _pill('Overtime ${_hours(r.overtimeHours)}', const Color(0xFF7C3AED), icon: Icons.bolt_rounded),
                           ],
                         ),
                         if (hasTimes) ...[
@@ -882,14 +872,14 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.login_rounded, size: 15, color: r.isLate ? const Color(0xFFEC4899) : const Color(0xFF10B981)),
+                                Icon(Icons.login_rounded, size: 15, color: r.isLate ? AppStitchTheme.danger : const Color(0xFF047857)),
                                 const SizedBox(width: 4),
                                 Text(_short(r.checkIn), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
                                 const Padding(
                                   padding: EdgeInsets.symmetric(horizontal: 6),
-                                  child: Icon(Icons.arrow_right_alt_rounded, size: 18, color: _muted),
+                                  child: Icon(Icons.remove_rounded, size: 14, color: _muted),
                                 ),
-                                const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFEF4444)),
+                                const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFDC2626)),
                                 const SizedBox(width: 4),
                                 Text('${_short(r.checkOut)}${r.checkOutNextDay ? ' next day' : ''}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
                               ],
@@ -909,7 +899,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                           ],
                         ] else if (!future && !off && r.status.toLowerCase() == 'absent') ...[
                           const SizedBox(height: 6),
-                          const Text('No punch recorded', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _muted)),
+                          const Text('No check in that day', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _muted)),
                         ],
                       ],
                     ),
@@ -936,7 +926,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 4)],
-          Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: solid ? Colors.white : color)),
+          Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: solid ? Colors.white : color)),
         ],
       ),
     );
@@ -981,7 +971,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(DateFormat('EEEE').format(date), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _ink)),
+                        Text(DateFormat('EEEE').format(date), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _ink)),
                         const SizedBox(height: 2),
                         Text(DateFormat('d MMMM yyyy').format(date), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: _muted)),
                       ],
@@ -993,35 +983,35 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
               const SizedBox(height: 18),
               Row(
                 children: [
-                  Expanded(child: _bigStat(r.checkInNextDay ? 'Check in, next day' : 'Check in', _clock(r.checkIn), Icons.login_rounded, r.isLate ? const Color(0xFFEC4899) : const Color(0xFF10B981))),
+                  Expanded(child: _bigStat(r.checkInNextDay ? 'Check in, next day' : 'Check in', _clock(r.checkIn), Icons.login_rounded, r.isLate ? AppStitchTheme.danger : const Color(0xFF047857))),
                   const SizedBox(width: 10),
-                  Expanded(child: _bigStat(r.checkOutNextDay ? 'Check out, next day' : 'Check out', _clock(r.checkOut), Icons.logout_rounded, const Color(0xFFEF4444))),
+                  Expanded(child: _bigStat(r.checkOutNextDay ? 'Check out, next day' : 'Check out', _clock(r.checkOut), Icons.logout_rounded, const Color(0xFFDC2626))),
                   const SizedBox(width: 10),
-                  Expanded(child: _bigStat('Worked', _clock(r.totalHours), Icons.timer_rounded, AppStitchTheme.primary)),
+                  Expanded(child: _bigStat('Worked', r.totalHours == '-' || r.totalHours.isEmpty ? 'None' : _hours(r.totalHours), Icons.timer_rounded, AppStitchTheme.primary)),
                 ],
               ),
               const SizedBox(height: 12),
               if (r.isLate && r.lateDuration != null && r.lateDuration!.isNotEmpty)
-                _noteBanner(Icons.warning_amber_rounded, 'You were late by ${r.lateDuration}', const Color(0xFFEC4899)),
-              if (overtime) _noteBanner(Icons.bolt_rounded, 'Overtime: ${r.overtimeHours}', const Color(0xFF8B5CF6)),
+                _noteBanner(Icons.warning_amber_rounded, 'You were late by ${r.lateDuration}', AppStitchTheme.danger),
+              if (overtime) _noteBanner(Icons.bolt_rounded, 'Overtime: ${_hours(r.overtimeHours)}', const Color(0xFF7C3AED)),
               const SizedBox(height: 4),
               _infoRow(Icons.schedule_rounded, 'Shift', _clock(r.shift)),
               if (_isHoliday(r) && (r.holidayName ?? '').isNotEmpty) _infoRow(Icons.celebration_rounded, 'Holiday', r.holidayName!),
               if (r.requiredFullHours != null && !off)
                 _infoRow(
                   Icons.rule_rounded,
-                  'Required that day',
-                  'Present ≥ ${_num(r.requiredFullHours!)}h · Half ≥ ${_num(r.requiredHalfHours ?? 0)}h',
+                  'Full day',
+                  '${_num(r.requiredFullHours!)} hours, or ${_num(r.requiredHalfHours ?? 0)} for a half day',
                 ),
               if (r.breakTime != '-' && r.breakTime.isNotEmpty) _infoRow(Icons.coffee_rounded, 'Break time', r.breakTime),
               _infoRow(
                 r.source == 'teams' ? Icons.groups_rounded : (r.source == 'admin' ? Icons.admin_panel_settings_rounded : Icons.touch_app_rounded),
-                'Recorded via',
+                'Recorded by',
                 r.source == 'teams'
                     ? 'Microsoft Teams status'
                     : r.source == 'admin'
-                        ? 'Edited by admin'
-                        : 'Manual punch',
+                        ? 'Changed by HR'
+                        : 'Your check in',
               ),
               if (!r.isWeekend && r.checkIn != '-')
                 FutureBuilder<PresenceSummary?>(
@@ -1059,10 +1049,10 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
           const SizedBox(height: 8),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: _ink)),
+            child: Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _ink)),
           ),
           const SizedBox(height: 3),
-          Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _muted)),
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
         ],
       ),
     );
@@ -1124,7 +1114,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
             children: [
               Icon(Icons.groups_rounded, size: 18, color: AppStitchTheme.primary),
               SizedBox(width: 8),
-              Text('Microsoft Teams activity', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: _ink)),
+              Text('Microsoft Teams activity', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink)),
             ],
           ),
           const SizedBox(height: 12),
@@ -1133,7 +1123,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
               for (final e in [
                 ['Working', p.workingLabel ?? '0h 00m'],
                 ['Overtime', p.overtimeLabel ?? '0h 00m'],
-                ['Punch', '${p.punchIn ?? '--:--'} / ${p.punchLive ? 'Live' : (p.punchOut ?? '--:--')}'],
+                ['In and out', '${p.punchIn ?? 'No check in'}${p.punchLive ? ', still in' : (p.punchOut == null ? '' : ' to ${p.punchOut}')}'],
               ])
                 Expanded(
                   child: Column(
@@ -1145,7 +1135,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
           ),
           if (p.statuses.isNotEmpty) ...[
             const SizedBox(height: 14),
-            const Text('Status totals', style: muted),
+            const Text('Time in each status', style: muted),
             for (final s in p.statuses)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -1160,7 +1150,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Row(children: [
                   Expanded(child: Text(x.status, style: bold)),
-                  Text('${x.start} – ${x.end} · ${x.label}', style: muted),
+                  Text('${x.start} to ${x.end}, ${x.label}', style: muted),
                 ]),
               ),
           ],
@@ -1168,7 +1158,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
             const SizedBox(height: 14),
             const Text('Sessions', style: muted),
             for (final x in p.sessions)
-              Padding(padding: const EdgeInsets.only(top: 6), child: Text('${x.start} – ${x.end}', style: bold)),
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text('${x.start} to ${x.end}', style: bold)),
           ],
         ],
       ),
@@ -1176,87 +1166,9 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> {
   }
 
   // ───────────────────── loading / error / empty ─────────────────────
-
-  Widget _buildSkeleton() {
-    Widget box(double h, {double? w, double r = 22}) => TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0.45, end: 0.9),
-          duration: const Duration(milliseconds: 900),
-          curve: Curves.easeInOut,
-          builder: (context, v, _) => Container(
-            height: h,
-            width: w,
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: v * 0.8), borderRadius: BorderRadius.circular(r)),
-          ),
-          onEnd: () {},
-        );
-    return ListView(
-      physics: const NeverScrollableScrollPhysics(),
-      children: [
-        box(64, r: 24),
-        const SizedBox(height: 14),
-        box(128, r: 28),
-        const SizedBox(height: 12),
-        Row(children: [Expanded(child: box(92)), const SizedBox(width: 10), Expanded(child: box(92)), const SizedBox(width: 10), Expanded(child: box(92))]),
-        const SizedBox(height: 12),
-        for (var i = 0; i < 4; i++) ...[box(84), const SizedBox(height: 10)],
-      ],
-    );
-  }
-
-  Widget _buildErrorState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFFEF4444).withValues(alpha: 0.10)),
-              child: const Icon(Icons.wifi_off_rounded, color: Color(0xFFEF4444), size: 28),
-            ),
-            const SizedBox(height: 14),
-            const Text('Couldn’t load attendance', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: _ink)),
-            const SizedBox(height: 6),
-            Text(_error ?? '', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: _muted)),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _fetchAttendanceHistory,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Try again'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: AppStitchTheme.primary.withValues(alpha: 0.10)),
-              child: const Icon(Icons.calendar_today_rounded, color: AppStitchTheme.primary, size: 28),
-            ),
-            const SizedBox(height: 14),
-            const Text('No attendance data', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: _ink)),
-            const SizedBox(height: 6),
-            const Text('Your records will appear here once available.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: _muted)),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildSkeleton() => const PageSkeleton();
+  Widget _buildErrorState() => EmptyState.error(title: 'Could not load your attendance', message: 'Check your connection and try again.', onAction: _fetchAttendanceHistory);
+  Widget _buildEmptyState() => const EmptyState(icon: Icons.calendar_month_rounded, title: 'No attendance yet', message: 'Your days show up here after your first check in.');
 }
 
 class _RingPainter extends CustomPainter {

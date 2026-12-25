@@ -9,6 +9,25 @@ import '../models/chat_user_model.dart';
 import '../services/chat_service.dart';
 import '../services/storage_service.dart';
 
+/// A text on its way to the server. [afterId] is the newest message known when it was sent, so the server's copy can be told apart from older ones.
+class OutgoingText {
+  OutgoingText(this.message, this.afterId);
+  final ChatMessage message;
+  final int afterId;
+  bool failed = false;
+}
+
+/// Drops every waiting text the server already has.
+List<OutgoingText> stillWaiting(List<OutgoingText> waiting, List<ChatMessage> server, int conversationId, String me) {
+  final used = <int>{};
+  return waiting.where((o) {
+    if (o.message.conversationId != conversationId) return true;
+    final match = server.where((m) => m.id > o.afterId && !used.contains(m.id) && m.sender.username == me && m.content.trim() == o.message.content.trim()).firstOrNull;
+    if (match != null) used.add(match.id);
+    return match == null;
+  }).toList();
+}
+
 class PendingAttachmentMessage {
   final int localId;
   final int conversationId;
@@ -66,7 +85,8 @@ class ChatProvider extends ChangeNotifier {
   int? get activeConversationId => _activeConversationId;
 
   List<ChatMessage> _messages = const [];
-  List<ChatMessage> get messages => _messages;
+  List<OutgoingText> _outgoing = [];
+  List<ChatMessage> get messages => [..._messages, for (final o in _outgoing) if (o.message.conversationId == _activeConversationId) o.message];
 
   bool _wsConnected = false;
   bool get wsConnected => _wsConnected;
@@ -77,8 +97,20 @@ class ChatProvider extends ChangeNotifier {
   bool _wsEverConnected = false;
   bool get wsEverConnected => _wsEverConnected;
 
-  final Set<int> _pendingMessageIds = <int>{};
-  bool isPendingMessage(int messageId) => _pendingMessageIds.contains(messageId);
+  OutgoingText? outgoing(int messageId) => _outgoing.where((o) => o.message.id == messageId).firstOrNull;
+
+  String _me = '';
+
+  /// The group's name, or the other person's in a one-to-one chat.
+  String titleOf(ChatConversation? c) {
+    if (c == null) return 'Chat';
+    if (c.isGroup) return c.name ?? 'Group';
+    return (c.members.where((m) => m.user.username != _me).firstOrNull ?? c.members.firstOrNull)?.user.displayName ?? 'Chat';
+  }
+
+  ChatConversationMember? myPlaceIn(ChatConversation? c) => c?.members.where((m) => m.user.username == _me).firstOrNull;
+
+  bool isMine(ChatMessage m) => _me.isNotEmpty && m.sender.username == _me;
 
   PendingAttachmentMessage? _pendingAttachment;
   PendingAttachmentMessage? get pendingAttachment => _pendingAttachment;
@@ -91,6 +123,7 @@ class ChatProvider extends ChangeNotifier {
   bool _foreground = true;
 
   Future<void> initialize() async {
+    await getMe();
     await refreshConversations(showLoading: true);
     await _ensureConnected();
     _startUnreadPolling();
@@ -132,7 +165,18 @@ class ChatProvider extends ChangeNotifier {
     }
   }
 
+  /// Stops reading (and marking as seen) a chat the person has left.
+  void closeConversation(int conversationId) {
+    if (_activeConversationId != conversationId) return;
+    _activeConversationId = null;
+    _messages = const [];
+    _threadSyncTimer?.cancel();
+    _threadSyncTimer = null;
+    if (_service.isConnected) _service.leaveConversation(conversationId);
+  }
+
   Future<void> openConversation(int conversationId) async {
+    await getMe();
     _activeConversationId = conversationId;
     // Prevent "flash of previous thread" while new messages load.
     _messages = const [];
@@ -140,8 +184,10 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
 
     await _ensureConnected();
+    if (_activeConversationId != conversationId) return;
     _service.joinConversation(conversationId);
     await refreshMessages(conversationId: conversationId, showLoading: true);
+    if (_activeConversationId != conversationId) return;
     _startThreadSync(conversationId);
     // Re-fetch conversations to get accurate unread_count from backend after last_seen update.
     await refreshConversations(showLoading: false);
@@ -158,12 +204,9 @@ class ChatProvider extends ChangeNotifier {
     try {
       _error = null;
       final msgs = await _service.fetchMessages(conversationId: conversationId);
-      _messages = msgs;
-      // Server sync clears optimistic pending states.
-      _pendingMessageIds.clear();
-      if (_pendingAttachment?.conversationId == conversationId) {
-        _pendingAttachment = null;
-      }
+      _outgoing = stillWaiting(_outgoing, msgs, conversationId, _me);
+      // The person may have opened another chat while this one was loading.
+      if (_activeConversationId == conversationId) _messages = msgs;
     } catch (e) {
       _error = e.toString();
     } finally {
@@ -204,56 +247,53 @@ class ChatProvider extends ChangeNotifier {
     await refreshConversations(showLoading: false);
   }
 
-  Future<void> sendText({
-    required int conversationId,
-    required String text,
-    required ChatUser me,
-  }) async {
+  /// Shows the text at once and delivers it in the background; a text that did not arrive stays, marked as not sent.
+  Future<void> sendText({required int conversationId, required String text}) async {
     final content = text.trim();
     if (content.isEmpty) return;
-
-    // Optimistic append
-    final optimisticId = DateTime.now().millisecondsSinceEpoch;
-    final optimistic = ChatMessage(
-      id: optimisticId,
-      conversationId: conversationId,
-      sender: me,
-      content: content,
-      attachmentUrl: null,
-      attachmentName: null,
-      attachmentMime: null,
-      createdAt: DateTime.now(),
+    final me = await getMe();
+    final newest = _messages.fold(0, (a, m) => m.id > a ? m.id : a);
+    final out = OutgoingText(
+      ChatMessage(id: -DateTime.now().microsecondsSinceEpoch, conversationId: conversationId, sender: me, content: content, attachmentUrl: null, attachmentName: null, attachmentMime: null, createdAt: DateTime.now()),
+      newest,
     );
-    _pendingMessageIds.add(optimisticId);
-    _messages = List.of(_messages)..add(optimistic);
+    _outgoing = [..._outgoing, out];
     notifyListeners();
-
-    // Make sending feel instant: run network + sync in background.
-    unawaited(_sendTextAndSync(
-      conversationId: conversationId,
-      content: content,
-    ));
+    unawaited(_deliver(out));
   }
 
-  Future<void> _sendTextAndSync({
-    required int conversationId,
-    required String content,
-  }) async {
+  void retry(OutgoingText out) {
+    out.failed = false;
+    notifyListeners();
+    unawaited(_deliver(out));
+  }
+
+  void discard(OutgoingText out) {
+    _outgoing = _outgoing.where((o) => o != out).toList();
+    notifyListeners();
+  }
+
+  Future<void> _deliver(OutgoingText out) async {
+    final id = out.message.conversationId;
     try {
       await _ensureConnected();
       if (_service.isConnected) {
-        _service.sendMessageWs(conversationId: conversationId, content: content);
+        _service.sendMessageWs(conversationId: id, content: out.message.content);
+        for (var i = 0; i < 4 && _outgoing.contains(out); i++) {
+          await Future.delayed(Duration(milliseconds: 500 * (i + 1)));
+          await refreshMessages(conversationId: id);
+        }
+        if (_outgoing.contains(out)) throw ChatServiceException('Not sent');
       } else {
-        await _service.sendMessageRest(conversationId: conversationId, content: content);
+        await _service.sendMessageRest(conversationId: id, content: out.message.content);
+        _outgoing = _outgoing.where((o) => o != out).toList();
+        await refreshMessages(conversationId: id);
       }
     } catch (_) {
-      // Fallback to REST if WS fails
-      await _service.sendMessageRest(conversationId: conversationId, content: content);
-    } finally {
-      // Sync from server to ensure ids/order are correct
-      await refreshMessages(conversationId: conversationId, showLoading: false);
-      await refreshConversations(showLoading: false);
+      out.failed = true;
+      notifyListeners();
     }
+    await refreshConversations();
   }
 
   Future<void> sendAttachment({
@@ -293,6 +333,7 @@ class ChatProvider extends ChangeNotifier {
     final email = (await StorageService.getUserEmail()) ?? '';
     final first = await StorageService.getFirstName();
     final last = await StorageService.getLastName();
+    _me = username;
     // Backend websocket messages use numeric IDs, but our storage service doesn't store it.
     // We'll rely on username matching in UI for ownership decisions.
     return ChatUser(
@@ -337,7 +378,8 @@ class ChatProvider extends ChangeNotifier {
 
       final msg = ChatMessage.fromJson(evt);
       if (_activeConversationId == convId) {
-        _messages = List.of(_messages)..add(msg);
+        if (_messages.every((m) => m.id != msg.id)) _messages = [..._messages, msg];
+        _outgoing = stillWaiting(_outgoing, _messages, convId, _me);
         notifyListeners();
       }
       // Refresh conversation list periodically for unread counts/preview ordering.

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
 import '../../../widgets/stitch_background.dart';
 import '../../../utils/performance_helper.dart';
 
@@ -15,7 +17,7 @@ import 'course_player_page.dart';
 import 'lms_widgets.dart';
 
 /// Employee Learning Management — mobile counterpart of the web
-/// `/employee/learning-management` dashboard, My Learning, Catalog and Requests pages.
+/// `/employee/learning-management` dashboard, My learning, Catalog and Requests pages.
 class LmsHomePage extends StatefulWidget {
   const LmsHomePage({super.key});
 
@@ -23,7 +25,7 @@ class LmsHomePage extends StatefulWidget {
   State<LmsHomePage> createState() => _LmsHomePageState();
 }
 
-class _LmsHomePageState extends State<LmsHomePage> {
+class _LmsHomePageState extends State<LmsHomePage> with SafeState {
   int _tab = 0;
   bool _loading = true;
   String? _error;
@@ -36,7 +38,7 @@ class _LmsHomePageState extends State<LmsHomePage> {
       _paths = [],
       _sessions = [];
 
-  static const _titles = ['My Learning', 'Explore', 'Achievements', 'Training Requests'];
+  static const _titles = ['My learning', 'Explore', 'Achievements', 'Training requests'];
 
   @override
   void initState() {
@@ -136,7 +138,7 @@ class _LmsHomePageState extends State<LmsHomePage> {
               ),
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: Lc.primary, strokeWidth: 2.5))
+                    ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
                     : _error != null && _enrollments.isEmpty
                     ? SingleChildScrollView(
                         child: ErrorRetry(message: _error!, onRetry: _load),
@@ -159,7 +161,7 @@ class _LmsHomePageState extends State<LmsHomePage> {
         currentIndex: _tab,
         onTap: goTo,
         items: [
-          GlassNavItem(Icons.school_outlined, 'My Learning', activeIcon: Icons.school_rounded, badge: pending),
+          GlassNavItem(Icons.school_outlined, 'My learning', activeIcon: Icons.school_rounded, badge: pending),
           const GlassNavItem(Icons.explore_outlined, 'Explore', activeIcon: Icons.explore_rounded),
           const GlassNavItem(
             Icons.workspace_premium_outlined,
@@ -174,7 +176,7 @@ class _LmsHomePageState extends State<LmsHomePage> {
 }
 
 // ============================================================================
-// My Learning
+// My learning
 // ============================================================================
 class _MyLearningTab extends StatefulWidget {
   const _MyLearningTab({required this.home});
@@ -184,7 +186,7 @@ class _MyLearningTab extends StatefulWidget {
   State<_MyLearningTab> createState() => _MyLearningTabState();
 }
 
-class _MyLearningTabState extends State<_MyLearningTab> {
+class _MyLearningTabState extends State<_MyLearningTab> with SafeState {
   String _filter = 'all';
 
   _LmsHomePageState get h => widget.home;
@@ -247,7 +249,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
               icon: Icons.menu_book_outlined,
               title: h._enrollments.isEmpty ? 'No courses yet' : 'No courses here',
               message: h._enrollments.isEmpty
-                  ? 'Browse the catalog and request enrollment to begin.'
+                  ? 'Find a course and ask to join it.'
                   : 'Courses matching this filter will show up here.',
               action: h._enrollments.isEmpty
                   ? SizedBox(
@@ -287,7 +289,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
                     Text(
                       greet,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
+                        color: Colors.white.withValues(alpha: 0.92),
                         fontSize: 12.5,
                         fontWeight: FontWeight.w500,
                       ),
@@ -302,7 +304,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
                       h._enrollments.isEmpty
                           ? 'Enroll in a course to start tracking'
                           : 'Average completion across ${h._enrollments.length} courses',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 12),
                     ),
                   ],
                 ),
@@ -340,7 +342,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
           style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 2),
-        Text(l, style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 11.5)),
+        Text(l, style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 12)),
       ],
     ),
   );
@@ -349,11 +351,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
 
   Widget _segmented() => Container(
     padding: const EdgeInsets.all(4),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.45),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: Lc.glassBorder),
-    ),
+    decoration: Lc.glass(radius: 16),
     child: Row(
       children: [
         for (final f in const [('all', 'All'), ('active', 'In progress'), ('done', 'Completed')])
@@ -362,19 +360,18 @@ class _MyLearningTabState extends State<_MyLearningTab> {
               onTap: () => setState(() => _filter = f.$1),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 9),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 decoration: BoxDecoration(
-                  color: _filter == f.$1 ? Lc.surface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(9),
-                  boxShadow: _filter == f.$1 ? Lc.shadow : null,
+                  color: _filter == f.$1 ? Lc.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   f.$2,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: _filter == f.$1 ? FontWeight.w700 : FontWeight.w500,
-                    color: _filter == f.$1 ? Lc.ink : Lc.muted,
+                    fontWeight: _filter == f.$1 ? FontWeight.w800 : FontWeight.w700,
+                    color: _filter == f.$1 ? Colors.white : Lc.muted,
                   ),
                 ),
               ),
@@ -457,7 +454,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
                 Text('${e['course_title']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: Lc.h3),
                 const SizedBox(height: 4),
                 Text(
-                  '${titleCase('${e['course_difficulty'] ?? 'beginner'}')}  ·  ${LmsService.n(e['course_estimated_hours'])} hrs',
+                  '${titleCase('${e['course_difficulty'] ?? 'beginner'}')}, ${LmsService.n(e['course_estimated_hours'])} hrs',
                   style: Lc.small,
                 ),
                 const SizedBox(height: 10),
@@ -515,7 +512,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
                       ? 'Overdue by ${-days} day${days == -1 ? '' : 's'}'
                       : days == 0
                       ? 'Due today'
-                      : 'Due in $days day${days == 1 ? '' : 's'} · ${fmtDate(c['due_date'])}',
+                      : 'Due in $days day${days == 1 ? '' : 's'}, ${fmtDate(c['due_date'])}',
                   style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -572,8 +569,8 @@ class _MyLearningTabState extends State<_MyLearningTab> {
               child: Column(
                 children: [
                   Text(
-                    start == null ? '--' : fmtDate(start.toIso8601String(), 'MMM').toUpperCase(),
-                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Lc.primary),
+                    start == null ? '--' : fmtDate(start.toIso8601String(), 'MMM'),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.primary),
                   ),
                   Text(
                     start == null ? '--' : '${start.day}',
@@ -596,7 +593,7 @@ class _MyLearningTabState extends State<_MyLearningTab> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${fmtDate(s['start_datetime'], 'hh:mm a')} · ${titleCase('${s['session_type'] ?? 'session'}')}',
+                    '${fmtDate(s['start_datetime'], 'hh:mm a')}, ${titleCase('${s['session_type'] ?? 'session'}')}',
                     style: Lc.small,
                   ),
                   if (link.isNotEmpty) ...[
@@ -636,7 +633,7 @@ class _ExploreTab extends StatefulWidget {
   State<_ExploreTab> createState() => _ExploreTabState();
 }
 
-class _ExploreTabState extends State<_ExploreTab> {
+class _ExploreTabState extends State<_ExploreTab> with SafeState {
   final _scroll = ScrollController();
   Timer? _debounce;
   List<Json> _courses = [], _cats = [];
@@ -700,7 +697,7 @@ class _ExploreTabState extends State<_ExploreTab> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => LmsSheet(
-        title: 'Request enrollment',
+        title: 'Ask to join',
         subtitle: 'Your request is sent to your manager and admin for approval.',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -712,7 +709,7 @@ class _ExploreTabState extends State<_ExploreTab> {
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
               style: lmsPrimaryButton(),
-              child: const Text('Submit request'),
+              child: const Text('Send request'),
             ),
           ],
         ),
@@ -728,7 +725,7 @@ class _ExploreTabState extends State<_ExploreTab> {
     setState(() => _busyId = null);
     lmsToast(
       context,
-      r.success ? 'Request submitted for approval' : r.message ?? 'Failed to submit request',
+      r.success ? 'Request sent' : r.message ?? 'That did not work. Try again.',
       error: !r.success,
     );
     if (r.success) h._load();
@@ -740,7 +737,7 @@ class _ExploreTabState extends State<_ExploreTab> {
         ? await LmsService.addWishlist(courseId)
         : await LmsService.removeWishlist(LmsService.n(w['id']).toInt());
     if (!mounted) return;
-    if (!r.success) return lmsToast(context, r.message ?? 'Something went wrong', error: true);
+    if (!r.success) return lmsToast(context, r.message ?? 'That did not work. Try again.', error: true);
     lmsToast(context, w == null ? 'Saved for later' : 'Removed from saved');
     await h._load();
     if (mounted) setState(() {});
@@ -753,7 +750,7 @@ class _ExploreTabState extends State<_ExploreTab> {
     if (r.success) await LmsService.removeWishlist(LmsService.n(w['id']).toInt());
     if (!mounted) return;
     setState(() => _busyId = null);
-    lmsToast(context, r.success ? 'Enrollment request sent for approval' : r.message ?? 'Request failed', error: !r.success);
+    lmsToast(context, r.success ? 'Request sent' : r.message ?? 'That did not work. Try again.', error: !r.success);
     if (r.success) {
       await h._load();
       h.goTo(0);
@@ -793,7 +790,7 @@ class _ExploreTabState extends State<_ExploreTab> {
                 CourseThumb(url: thumbOf(c), seed: LmsService.n(c['id']).toInt(), height: 168, radius: 14),
                 const SizedBox(height: 16),
                 Text(
-                  '${c['category_name'] ?? 'General'}'.toUpperCase(),
+                  '${c['category_name'] ?? 'General'}',
                   style: Lc.overline.copyWith(color: Lc.primary),
                 ),
                 const SizedBox(height: 6),
@@ -832,7 +829,7 @@ class _ExploreTabState extends State<_ExploreTab> {
                     children: [
                       const Text('Course content', style: Lc.h3),
                       const Spacer(),
-                      Text('${contents.length} lessons${mins > 0 ? ' · $mins min' : ''}', style: Lc.small),
+                      Text('${contents.length} lessons${mins > 0 ? ', $mins min' : ''}', style: Lc.small),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -882,7 +879,7 @@ class _ExploreTabState extends State<_ExploreTab> {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Lc.text),
         ),
-        Text(l, style: const TextStyle(fontSize: 10.5, color: Lc.faint)),
+        Text(l, style: const TextStyle(fontSize: 12, color: Lc.faint)),
       ],
     ),
   );
@@ -897,7 +894,7 @@ class _ExploreTabState extends State<_ExploreTab> {
         slivers: [
           SliverToBoxAdapter(
             child: Container(
-              color: Lc.bar,
+              color: Colors.transparent,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -933,12 +930,12 @@ class _ExploreTabState extends State<_ExploreTab> {
                   ),
                   const SizedBox(height: 12),
                   SizedBox(
-                    height: 34,
+                    height: 44,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       children: [
                         _chip(
-                          'Saved${h._wishlist.isNotEmpty ? ' · ${h._wishlist.length}' : ''}',
+                          'Saved${h._wishlist.isNotEmpty ? ' (${h._wishlist.length})' : ''}',
                           _saved,
                           () => setState(() => _saved = !_saved),
                           icon: _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
@@ -1044,23 +1041,23 @@ class _ExploreTabState extends State<_ExploreTab> {
                         Text('Saved ${fmtDate(w['added_at'])}', style: Lc.small),
                         const SizedBox(height: 8),
                         SizedBox(
-                          height: 34,
+                          height: 44,
                           child: enrolled != null
                               ? OutlinedButton(
                                   onPressed: () => h.openCourse(enrolled),
                                   style: lmsSecondaryButton(
-                                    height: 34,
-                                  ).copyWith(minimumSize: const WidgetStatePropertyAll(Size(0, 34))),
+                                    height: 44,
+                                  ).copyWith(minimumSize: const WidgetStatePropertyAll(Size(0, 44))),
                                   child: const Text('Open course', style: TextStyle(fontSize: 13)),
                                 )
                               : FilledButton(
                                   onPressed: _busyId == course ? null : () => _enrollFromSaved(w),
-                                  style: lmsPrimaryButton(height: 34).copyWith(
+                                  style: lmsPrimaryButton(height: 44).copyWith(
                                     padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16)),
-                                    minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+                                    minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
                                   ),
                                   child: Text(
-                                    _busyId == course ? 'Sending…' : 'Request enrollment',
+                                    _busyId == course ? 'Sending…' : 'Ask to join',
                                     style: const TextStyle(fontSize: 13),
                                   ),
                                 ),
@@ -1129,8 +1126,8 @@ class _ExploreTabState extends State<_ExploreTab> {
   Widget _chip(String label, bool sel, VoidCallback onTap, {IconData? icon}) => Padding(
     padding: const EdgeInsets.only(right: 8),
     child: Material(
-      color: sel ? Lc.ink : Lc.surface,
-      shape: StadiumBorder(side: BorderSide(color: sel ? Lc.ink : Lc.line)),
+      color: sel ? Lc.primary : Lc.surface,
+      shape: StadiumBorder(side: BorderSide(color: sel ? Lc.primary : Lc.line)),
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
@@ -1161,7 +1158,7 @@ class _ExploreTabState extends State<_ExploreTab> {
     final saved = h.wishFor(id) != null;
     final lessons = ((c['contents'] as List?) ?? const []).length;
     final (String status, Color color) = enr != null
-        ? ('Enrolled · ${LmsService.n(enr['progress_percentage']).round()}%', Lc.success)
+        ? ('Enrolled, ${LmsService.n(enr['progress_percentage']).round()}%', Lc.success)
         : switch ('${req?['final_status'] ?? ''}') {
             'pending' => ('Approval pending', Lc.warning),
             'rejected' => ('Request rejected', Lc.danger),
@@ -1184,10 +1181,10 @@ class _ExploreTabState extends State<_ExploreTab> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${c['category_name'] ?? 'General'}'.toUpperCase(),
+                        '${c['category_name'] ?? 'General'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Lc.overline.copyWith(color: Lc.primary, fontSize: 10.5),
+                        style: Lc.overline.copyWith(color: Lc.primary),
                       ),
                     ),
                     GestureDetector(
@@ -1216,7 +1213,7 @@ class _ExploreTabState extends State<_ExploreTab> {
                     const SizedBox(width: 5),
                     Flexible(
                       child: Text(
-                        '${titleCase('${c['difficulty_level'] ?? 'beginner'}')}  ·  ${LmsService.n(c['duration_hours'])} hrs${lessons > 0 ? '  ·  $lessons lessons' : ''}',
+                        '${titleCase('${c['difficulty_level'] ?? 'beginner'}')}, ${LmsService.n(c['duration_hours'])} hrs${lessons > 0 ? ', $lessons lessons' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Lc.small,
@@ -1257,7 +1254,7 @@ class _ExploreTabState extends State<_ExploreTab> {
           h.openCourse(enr);
         },
         icon: const Icon(Icons.play_arrow_rounded),
-        label: Text('Continue course · ${LmsService.n(enr['progress_percentage']).round()}%'),
+        label: Text('Continue course (${LmsService.n(enr['progress_percentage']).round()}%)'),
       );
     }
     if (req?['final_status'] == 'pending') {
@@ -1326,7 +1323,7 @@ class _ExploreTabState extends State<_ExploreTab> {
                         close();
                         _requestEnrollment(c);
                       },
-                child: Text(rejected ? 'Request again' : 'Request enrollment'),
+                child: Text(rejected ? 'Request again' : 'Ask to join'),
               ),
             ),
           ],
@@ -1369,7 +1366,7 @@ class _AchievementsTab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Row(
               children: [
-                _metric('${list.length}', 'Certificates', Icons.workspace_premium_outlined, const Color(0xFFD97706)),
+                _metric('${list.length}', 'Certificates', Icons.workspace_premium_outlined, const Color(0xFFB45309)),
                 Container(width: 1, height: 40, color: Lc.line),
                 _metric('$valid', 'Valid', Icons.verified_outlined, Lc.success),
                 Container(width: 1, height: 40, color: Lc.line),
@@ -1412,13 +1409,6 @@ class _AchievementsTab extends StatelessWidget {
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          Container(
-            height: 4,
-            decoration: const BoxDecoration(
-              color: Color(0xFFD97706),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(Lc.r)),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
             child: Column(
@@ -1435,7 +1425,7 @@ class _AchievementsTab extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: const Color(0xFFFDE68A)),
                       ),
-                      child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFD97706)),
+                      child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFB45309)),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1482,7 +1472,7 @@ class _AchievementsTab extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(k, style: const TextStyle(fontSize: 11, color: Lc.faint)),
+        Text(k, style: const TextStyle(fontSize: 12, color: Lc.faint)),
         const SizedBox(height: 2),
         Text(
           v,
@@ -1519,7 +1509,7 @@ class _RequestsTab extends StatelessWidget {
     if (!context.mounted) return;
     lmsToast(
       context,
-      r.success ? 'Training request submitted' : r.message ?? 'Failed to submit request',
+      r.success ? 'Training request submitted' : r.message ?? 'That did not work. Try again.',
       error: !r.success,
     );
     if (r.success) home._load();
@@ -1548,7 +1538,7 @@ class _RequestsTab extends StatelessWidget {
           children: [
             if (list.isNotEmpty) ...[
               Text(
-                '${list.length} request${list.length == 1 ? '' : 's'}${pending > 0 ? ' · $pending awaiting approval' : ''}',
+                '${list.length} request${list.length == 1 ? '' : 's'}${pending > 0 ? ', $pending awaiting approval' : ''}',
                 style: Lc.small,
               ),
               const SizedBox(height: 10),
@@ -1572,7 +1562,7 @@ class _RequestsTab extends StatelessWidget {
         ? '${r['course_title']}'
         : '${r['custom_course_title'] ?? 'Custom training'}';
     final fin = '${r['final_status'] ?? 'pending'}';
-    final remarks = [r['manager_remarks'], r['admin_remarks']].where((x) => '${x ?? ''}'.trim().isNotEmpty).join(' · ');
+    final remarks = [r['manager_remarks'], r['admin_remarks']].where((x) => '${x ?? ''}'.trim().isNotEmpty).join(', ');
     Widget step(String label, String status) => Expanded(
       child: Row(
         children: [
@@ -1587,7 +1577,7 @@ class _RequestsTab extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(fontSize: 11, color: Lc.faint)),
+              Text(label, style: const TextStyle(fontSize: 12, color: Lc.faint)),
               Text(
                 titleCase(status),
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: statusColor(status)),
@@ -1611,7 +1601,7 @@ class _RequestsTab extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '${fmtDate(r['created_at'])}${r['course'] == null ? '  ·  External' : ''}${r['budget_required'] == true ? '  ·  Budget required' : ''}',
+            '${fmtDate(r['created_at'])}${r['course'] == null ? ', External' : ''}${r['budget_required'] == true ? ', Budget required' : ''}',
             style: Lc.small,
           ),
           if ('${r['reason'] ?? ''}'.isNotEmpty) ...[
@@ -1655,7 +1645,7 @@ class _NewRequestSheet extends StatefulWidget {
   State<_NewRequestSheet> createState() => _NewRequestSheetState();
 }
 
-class _NewRequestSheetState extends State<_NewRequestSheet> {
+class _NewRequestSheetState extends State<_NewRequestSheet> with SafeState {
   final _custom = TextEditingController();
   final _reason = TextEditingController();
   int? _course;
@@ -1672,7 +1662,7 @@ class _NewRequestSheetState extends State<_NewRequestSheet> {
   Widget build(BuildContext context) {
     return LmsSheet(
       title: 'New training request',
-      subtitle: 'Choose a catalog course or describe an external training.',
+      subtitle: 'Choose a course, or describe one from outside.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1735,7 +1725,7 @@ class _NewRequestSheetState extends State<_NewRequestSheet> {
               onChanged: (v) => setState(() => _course = v),
             ),
           const SizedBox(height: 12),
-          TextField(controller: _reason, maxLines: 3, decoration: lmsInput('Business justification')),
+          TextField(controller: _reason, maxLines: 3, decoration: lmsInput('Why do you need it?')),
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -1763,7 +1753,7 @@ class _NewRequestSheetState extends State<_NewRequestSheet> {
                 'budget': _budget,
               });
             },
-            child: const Text('Submit request'),
+            child: const Text('Send request'),
           ),
         ],
       ),

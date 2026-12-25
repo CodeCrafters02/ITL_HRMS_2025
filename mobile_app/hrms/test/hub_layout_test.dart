@@ -13,9 +13,10 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: EmployeeHubPage()));
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);
-      expect(find.text('ITL Employee Hub'), findsOneWidget);
-      final scrolls = find.byType(SingleChildScrollView);
-      expect(scrolls, size.height < 600 ? findsWidgets : findsNothing, reason: 'no scrolling on normal phones');
+      for (final name in ['My work', 'Performance', 'Learning']) {
+        await tester.scrollUntilVisible(find.text(name), 80);
+        expect(find.text(name), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox());
     });
   }

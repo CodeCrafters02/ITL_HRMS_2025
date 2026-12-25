@@ -1,49 +1,29 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_stitch_theme.dart';
-import 'glass_card.dart';
+import 'app_header.dart';
 import 'session_dialogs.dart';
 
-/// Frosted circular icon button — same as the Employee Dashboard header buttons.
+/// Round header button.
 class GlassIconButton extends StatelessWidget {
-  const GlassIconButton({super.key, required this.icon, required this.onTap, this.tooltip, this.color, this.badge});
+  const GlassIconButton({super.key, required this.icon, required this.onTap, required this.tooltip, this.color, this.badge});
   final IconData icon;
   final VoidCallback? onTap;
-  final String? tooltip;
+  final String tooltip;
   final Color? color;
   final int? badge;
 
   @override
-  Widget build(BuildContext context) {
-    final btn = GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.1),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        child: Badge(
-          isLabelVisible: (badge ?? 0) > 0,
-          label: Text('${badge ?? ''}'),
-          child: Icon(icon, color: color ?? AppStitchTheme.lightOnSurface, size: 21),
-        ),
-      ),
-    );
-    return tooltip == null ? btn : Tooltip(message: tooltip!, child: btn);
-  }
+  Widget build(BuildContext context) => RoundIconButton(icon: icon, onTap: onTap, tooltip: tooltip, color: color, badge: badge ?? 0);
 }
 
-/// Header bar matching the Employee Dashboard: glass pill with
-/// back/home on the left, a branded title in the middle and actions on the right.
+/// [AppHeader] with its own margins, for the workspaces that have a bottom bar.
 class GlassHeader extends StatelessWidget {
   const GlassHeader({
     super.key,
     required this.title,
     this.subtitle,
-    this.icon = Icons.people_alt_rounded,
+    this.icon,
     this.actions = const [],
     this.showBack = true,
     this.showHome = true,
@@ -53,7 +33,7 @@ class GlassHeader extends StatelessWidget {
 
   final String title;
   final String? subtitle;
-  final IconData icon;
+  final IconData? icon;
   final List<Widget> actions;
   final bool showBack, showHome;
   final VoidCallback? onBack;
@@ -63,101 +43,22 @@ class GlassHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canPop = Navigator.of(context).canPop();
+    final back = showBack && (Navigator.of(context).canPop() || onBack != null);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 1),
-          boxShadow: [
-            BoxShadow(
-              color: AppStitchTheme.primary.withValues(alpha: 0.06),
-              blurRadius: 20,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                if (showBack && (canPop || onBack != null))
-                  GlassIconButton(
-                    icon: Icons.arrow_back_rounded,
-                    tooltip: 'Back',
-                    onTap: onBack ?? () => Navigator.of(context).maybePop(),
-                  ),
-                if (showHome) ...[
-                  const SizedBox(width: 8),
-                  GlassIconButton(icon: Icons.home_rounded, tooltip: 'Home', onTap: () => goHome(context)),
-                ],
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            AppStitchTheme.primary.withValues(alpha: 0.12),
-                            AppStitchTheme.primary.withValues(alpha: 0.04),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppStitchTheme.primary.withValues(alpha: 0.15)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(icon, size: 18, color: AppStitchTheme.primary.withValues(alpha: 0.85)),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  title.toUpperCase(),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 1.2,
-                                    color: AppStitchTheme.lightOnSurface.withValues(alpha: 0.85),
-                                  ),
-                                ),
-                                if (subtitle != null)
-                                  Text(
-                                    subtitle!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppStitchTheme.lightOnSurfaceMuted,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                for (final a in actions) ...[const SizedBox(width: 8), a],
-              ],
-            ),
-            if (bottom != null) ...[
-              const SizedBox(height: 6),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: bottom!),
-            ],
-          ],
-        ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AppHeader(
+            title: title,
+            subtitle: subtitle,
+            showBackButton: back,
+            onBack: onBack,
+            leading: !back && showHome ? GlassIconButton(icon: Icons.grid_view_rounded, tooltip: 'All workspaces', onTap: () => goHome(context)) : null,
+            actions: actions,
+          ),
+          if (bottom != null) Padding(padding: const EdgeInsets.only(top: 8), child: bottom!),
+        ],
       ),
     );
   }
@@ -171,7 +72,7 @@ class GlassNavItem {
   final int badge;
 }
 
-/// Floating glass bottom navigation — same as the Employee Dashboard `EmployeeBottomNav`.
+/// The bottom bar of every workspace.
 class GlassBottomNav extends StatelessWidget {
   const GlassBottomNav({super.key, required this.items, required this.currentIndex, required this.onTap});
   final List<GlassNavItem> items;
@@ -180,54 +81,62 @@ class GlassBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: GlassCard(
-          borderRadius: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: Row(
-            children: List.generate(items.length, (i) {
-              final item = items[i];
-              final isActive = i == currentIndex;
-              final color = isActive ? AppStitchTheme.primary : AppStitchTheme.lightOnSurfaceMuted;
-              return Expanded(
-                child: InkWell(
-                  onTap: () => onTap(i),
-                  borderRadius: BorderRadius.circular(22),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      color: isActive ? AppStitchTheme.primary.withValues(alpha: 0.10) : Colors.transparent,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Badge(
-                          isLabelVisible: item.badge > 0,
-                          label: Text('${item.badge}'),
-                          child: Icon(isActive ? (item.activeIcon ?? item.icon) : item.icon, color: color),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: color,
-                            fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+    final still = MediaQuery.disableAnimationsOf(context);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        boxShadow: [BoxShadow(color: Color(0x1F0B3B7A), blurRadius: 24, offset: Offset(0, -4))],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.25,
+            child: Row(
+              children: List.generate(items.length, (i) {
+                final item = items[i];
+                final on = i == currentIndex;
+                return Expanded(
+                  child: Semantics(
+                    selected: on,
+                    button: true,
+                    child: InkResponse(
+                      onTap: () => onTap(i),
+                      radius: 44,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedContainer(
+                            duration: Duration(milliseconds: still ? 0 : 240),
+                            curve: Curves.easeOutCubic,
+                            width: on ? 60 : 44,
+                            height: 32,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(color: on ? AppStitchTheme.primary : AppStitchTheme.primary.withValues(alpha: 0), borderRadius: BorderRadius.circular(16)),
+                            child: Badge(
+                              isLabelVisible: item.badge > 0,
+                              label: Text('${item.badge}'),
+                              child: Icon(on ? (item.activeIcon ?? item.icon) : item.icon, size: 22, color: on ? Colors.white : AppStitchTheme.lightOnSurfaceVariant),
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w800 : FontWeight.w600, color: on ? AppStitchTheme.primary : AppStitchTheme.lightOnSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            }),
+                );
+              }),
+            ),
           ),
         ),
       ),

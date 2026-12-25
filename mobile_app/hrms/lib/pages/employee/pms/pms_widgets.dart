@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../theme/app_stitch_theme.dart';
+import '../../../utils/safe_state.dart';
 
 import '../../../services/lms_service.dart' show Json;
 import '../lms/lms_widgets.dart';
@@ -9,13 +11,13 @@ export '../lms/lms_widgets.dart';
 
 /// Performance module accent — deep teal on the shared slate neutrals (see [Lc]).
 class Pc {
-  static const primary = Color(0xFF0F766E);
-  static const primarySoft = Color(0xFFF0FDFA);
-  static const primaryLine = Color(0xFF99F6E4);
-  static const hero = [Color(0xFF0B3B3C), Color(0xFF115E59)];
-  static const gold = Color(0xFFF59E0B);
+  static const primary = AppStitchTheme.primary;
+  static const primarySoft = Color(0xFFEBF2FD);
+  static const primaryLine = Color(0xFFDCEBFF);
+  static const hero = [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)];
+  static const gold = Color(0xFFB45309);
 
-  static const roleSelf = Color(0xFF4338CA);
+  static const roleSelf = Color(0xFF1D4ED8);
   static const roleManager = Color(0xFF0F766E);
   static const rolePeer = Color(0xFF0369A1);
   static const roleHr = Color(0xFFBE123C);
@@ -121,11 +123,7 @@ class Segmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(4),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.45),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: Lc.glassBorder),
-    ),
+    decoration: Lc.glass(radius: 16),
     child: Row(
       children: [
         for (final it in items)
@@ -134,11 +132,10 @@ class Segmented<T> extends StatelessWidget {
               onTap: () => onChanged(it.$1),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 9),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 decoration: BoxDecoration(
-                  color: value == it.$1 ? Lc.surface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(9),
-                  boxShadow: value == it.$1 ? Lc.shadow : null,
+                  color: value == it.$1 ? Lc.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   it.$2,
@@ -147,8 +144,8 @@ class Segmented<T> extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: value == it.$1 ? FontWeight.w700 : FontWeight.w500,
-                    color: value == it.$1 ? Lc.ink : Lc.muted,
+                    fontWeight: value == it.$1 ? FontWeight.w800 : FontWeight.w700,
+                    color: value == it.$1 ? Colors.white : Lc.muted,
                   ),
                 ),
               ),
@@ -170,7 +167,7 @@ class ScoreRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = ((score ?? 0) / 5).clamp(0.0, 1.0).toDouble();
-    final c = light ? const Color(0xFF5EEAD4) : Pc.score(score);
+    final c = light ? Colors.white : Pc.score(score);
     return SizedBox(
       width: size,
       height: size,
@@ -219,7 +216,7 @@ class ScoreRing extends StatelessWidget {
   }
 }
 
-/// Live countdown to a deadline (ticks every second under a day).
+/// Time left until a deadline.
 class Countdown extends StatefulWidget {
   const Countdown(this.deadline, {super.key, this.style});
   final DateTime? deadline;
@@ -229,13 +226,13 @@ class Countdown extends StatefulWidget {
   State<Countdown> createState() => _CountdownState();
 }
 
-class _CountdownState extends State<Countdown> {
+class _CountdownState extends State<Countdown> with SafeState {
   Timer? _t;
 
   @override
   void initState() {
     super.initState();
-    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+    _t = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -254,8 +251,8 @@ class _CountdownState extends State<Countdown> {
     final (String text, Color color) = diff.isNegative
         ? ('Deadline passed', Lc.danger)
         : diff.inDays > 0
-        ? ('${diff.inDays}d ${diff.inHours % 24}h left', diff.inDays <= 2 ? Lc.warning : Pc.primary)
-        : ('${diff.inHours}h ${diff.inMinutes % 60}m ${diff.inSeconds % 60}s left', Lc.danger);
+        ? ('${diff.inDays} ${diff.inDays == 1 ? 'day' : 'days'} left', diff.inDays <= 2 ? Lc.warning : Pc.primary)
+        : (diff.inHours > 0 ? '${diff.inHours}h ${diff.inMinutes % 60}m left' : '${diff.inMinutes} min left', Lc.danger);
     return Text(
       text,
       style: (widget.style ?? const TextStyle(fontSize: 12)).copyWith(color: color, fontWeight: FontWeight.w700),
@@ -280,7 +277,7 @@ double? avg(Iterable<num?> xs) {
 
 DateTime? parseDt(dynamic s) => DateTime.tryParse('${s ?? ''}')?.toLocal();
 
-String fmtDateTime(dynamic raw) => fmtDate(raw, 'dd MMM yyyy, hh:mm a');
+String fmtDateTime(dynamic raw) => fmtDate(raw, 'd MMM yyyy, h:mm a');
 
 /// Icon tile used for list leading slots.
 class IconTile extends StatelessWidget {

@@ -1,336 +1,251 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
-/// Stitch-inspired design tokens: dark UI, accent [#4b2bee], Plus Jakarta Sans.
+/// The app's look: the same brand blue, sky tones and Nunito type as the People Suite website.
 class AppStitchTheme {
   AppStitchTheme._();
-  static const Color primary = Color(0xFF4B2BEE);
-  static const Color primaryDim = Color(0xFF3D24C4);
-  static const Color accentBlue = Color(0xFF4285F4);
 
-  /// Dashboard KPI semantic accents — see `docs/DESIGN_SYSTEM.md`.
+  static const String font = 'Nunito';
+
+  static const Color primary = Color(0xFF0062E0);
+  static const Color primaryDim = Color(0xFF0053BE);
+  static const Color accentBlue = Color(0xFF38BDF8);
+  static const Color brandTint = Color(0xFFEBF2FD);
+
+  /// Meaning colours. Each is readable as text on white and behind white text.
+  static const Color success = Color(0xFF047857);
+  static const Color warning = Color(0xFFB45309);
+  static const Color danger = Color(0xFFDC2626);
+  static const Color violet = Color(0xFF7C3AED);
+
   static const Color kpiLeaves = Color(0xFF0F766E);
   static const Color kpiHolidays = Color(0xFFB45309);
-  static const Color kpiTasks = Color(0xFF4338CA);
+  static const Color kpiTasks = Color(0xFF7C3AED);
   static const Color kpiCalendar = Color(0xFF0369A1);
 
-  // Light tokens (aligned with login page)
-  static const Color lightScaffold = Color(0xFFE8ECF3);
-  static const Color lightSurface = Color(0xFFF8FAFC);
+  static const Color lightScaffold = Color(0xFFF3F8FF);
+  static const Color lightSurface = Color(0xFFF5F9FF);
   static const Color lightSurfaceElevated = Colors.white;
-  static const Color lightOutline = Color(0xFFCBD5E1); // slate-300
-  static const Color lightOnSurface = Color(0xFF1A2233);
-  static const Color lightOnSurfaceVariant = Color(0xFF5C6578);
-  // Slightly darker for better contrast on frosted glass.
-  static const Color lightOnSurfaceMuted = Color(0xFF4A5568);
-  static const Color scaffoldBackground = Color(0xFF0A0A0F);
-  static const Color surface = Color(0xFF13131A);
-  static const Color surfaceElevated = Color(0xFF1A1A24);
-  static const Color surfaceHighlight = Color(0xFF22222E);
-  static const Color outline = Color(0xFF2E2E3D);
-  static const Color onSurface = Color(0xFFF4F4F5);
-  static const Color onSurfaceVariant = Color(0xFFA1A1AA);
-  static const Color onSurfaceMuted = Color(0xFF71717A);
+  static const Color lightOutline = Color(0xFFCBD9EA);
+  static const Color lightOnSurface = Color(0xFF0F1D33);
+  static const Color lightOnSurfaceVariant = Color(0xFF475569);
+  static const Color lightOnSurfaceMuted = Color(0xFF475569);
 
-  static const double radiusCard = 20;
+  // Names the older sign-up screens use.
+  static const Color scaffoldBackground = lightScaffold;
+  static const Color onSurface = lightOnSurface;
+  static const Color onSurfaceVariant = lightOnSurfaceVariant;
+  static const Color onSurfaceMuted = lightOnSurfaceMuted;
+
+  static const double radiusCard = 22;
+  static const double radiusControl = 14;
   static const double radiusPill = 999;
 
-  static ThemeData darkTheme() {
-    final base = ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: scaffoldBackground,
-    );
-    final textTheme = GoogleFonts.plusJakartaSansTextTheme(base.textTheme).apply(
-      bodyColor: onSurface,
-      displayColor: onSurface,
-    );
+  static const LinearGradient brandGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)],
+  );
 
-    final colorScheme = ColorScheme.dark(
-      primary: primary,
-      onPrimary: Colors.white,
-      secondary: primaryDim,
-      onSecondary: Colors.white,
-      surface: surface,
-      onSurface: onSurface,
-      error: const Color(0xFFEF4444),
-      outline: outline,
-    );
-
-    return base.copyWith(
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: scaffoldBackground,
-      textTheme: textTheme,
-      primaryColor: primary,
-      appBarTheme: AppBarTheme(
-        backgroundColor: primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: false,
-        titleTextStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: surface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radiusCard),
-          side: const BorderSide(color: outline),
-        ),
-      ),
-      dividerTheme: const DividerThemeData(color: outline),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: surfaceElevated,
-        contentTextStyle: GoogleFonts.plusJakartaSans(color: onSurface),
-      ),
-      checkboxTheme: CheckboxThemeData(
-        fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return primary;
-          return surfaceHighlight;
-        }),
-        checkColor: WidgetStateProperty.all(Colors.white),
-        side: const BorderSide(color: outline),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: surfaceElevated,
-        hintStyle: GoogleFonts.plusJakartaSans(color: onSurfaceMuted),
-        labelStyle: GoogleFonts.plusJakartaSans(color: onSurfaceVariant),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: outline),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: outline),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: primary, width: 2),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: primary,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: outline,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-          ),
-          textStyle: GoogleFonts.plusJakartaSans(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: primary,
-          textStyle: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600),
-        ),
-      ),
-      bottomNavigationBarTheme: BottomNavigationBarThemeData(
-        backgroundColor: surface,
-        selectedItemColor: primary,
-        unselectedItemColor: onSurfaceMuted,
-        type: BottomNavigationBarType.fixed,
-        elevation: 8,
-        selectedLabelStyle: GoogleFonts.plusJakartaSans(fontSize: 12),
-        unselectedLabelStyle: GoogleFonts.plusJakartaSans(fontSize: 12),
-      ),
-    );
-  }
+  static const List<BoxShadow> cardShadow = [
+    BoxShadow(color: Color(0x140B3B7A), blurRadius: 22, offset: Offset(0, 8)),
+    BoxShadow(color: Color(0x0A0B3B7A), blurRadius: 3, offset: Offset(0, 1)),
+  ];
 
   static ThemeData lightTheme() {
     final base = ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
+      fontFamily: font,
       scaffoldBackgroundColor: lightScaffold,
-    );
-    final textTheme =
-        GoogleFonts.plusJakartaSansTextTheme(base.textTheme).apply(
-      bodyColor: lightOnSurface,
-      displayColor: lightOnSurface,
+      colorScheme: ColorScheme.fromSeed(seedColor: primary).copyWith(
+        primary: primary,
+        onPrimary: Colors.white,
+        primaryContainer: brandTint,
+        onPrimaryContainer: primaryDim,
+        secondary: const Color(0xFF0369A1),
+        onSecondary: Colors.white,
+        secondaryContainer: brandTint,
+        onSecondaryContainer: primaryDim,
+        surface: lightSurfaceElevated,
+        onSurface: lightOnSurface,
+        onSurfaceVariant: lightOnSurfaceVariant,
+        error: danger,
+        outline: const Color(0xFF7C8CA3),
+        outlineVariant: lightOutline,
+        surfaceTint: Colors.transparent,
+      ),
     );
 
-    final colorScheme = ColorScheme.light(
-      primary: primary,
-      onPrimary: Colors.white,
-      secondary: accentBlue,
-      onSecondary: Colors.white,
-      surface: lightSurfaceElevated,
-      onSurface: lightOnSurface,
-      error: const Color(0xFFEF4444),
-      outline: lightOutline,
+    TextStyle? w(TextStyle? s, FontWeight weight, [double? size]) => s?.copyWith(fontWeight: weight, fontSize: size, letterSpacing: 0);
+    final t = base.textTheme.apply(bodyColor: lightOnSurface, displayColor: lightOnSurface);
+    final textTheme = t.copyWith(
+      headlineMedium: w(t.headlineMedium, FontWeight.w800)?.copyWith(letterSpacing: -0.5),
+      headlineSmall: w(t.headlineSmall, FontWeight.w800)?.copyWith(letterSpacing: -0.4),
+      titleLarge: w(t.titleLarge, FontWeight.w800, 20)?.copyWith(letterSpacing: -0.2),
+      titleMedium: w(t.titleMedium, FontWeight.w700, 16.5),
+      titleSmall: w(t.titleSmall, FontWeight.w700, 15),
+      bodyLarge: w(t.bodyLarge, FontWeight.w400, 16),
+      bodyMedium: w(t.bodyMedium, FontWeight.w400, 14.5),
+      bodySmall: w(t.bodySmall, FontWeight.w400, 13),
+      labelLarge: w(t.labelLarge, FontWeight.w700, 14.5),
+      labelMedium: w(t.labelMedium, FontWeight.w600, 13),
+      labelSmall: w(t.labelSmall, FontWeight.w600, 12),
     );
+
+    RoundedRectangleBorder round(double r, [BorderSide side = BorderSide.none]) =>
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(r), side: side);
+    OutlineInputBorder field(Color c, [double width = 1]) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(radiusControl), borderSide: BorderSide(color: c, width: width));
+    const buttonText = TextStyle(fontFamily: font, fontSize: 15.5, fontWeight: FontWeight.w800);
+    const fieldLine = Color(0xFFB4C4D9);
 
     return base.copyWith(
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: lightScaffold,
-      canvasColor: lightSurfaceElevated,
       textTheme: textTheme,
       primaryColor: primary,
+      canvasColor: Colors.white,
+      splashFactory: InkSparkle.splashFactory,
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         foregroundColor: lightOnSurface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          color: lightOnSurface,
-        ),
+        titleTextStyle: textTheme.titleLarge,
       ),
-      cardTheme: CardThemeData(
-        color: lightSurfaceElevated,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
-          side: BorderSide(color: lightOutline.withValues(alpha: 0.55)),
-        ),
-      ),
-      dividerTheme: DividerThemeData(
-        color: lightOutline.withValues(alpha: 0.55),
-      ),
+      cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero, shape: round(radiusCard)),
+      dividerTheme: const DividerThemeData(color: Color(0xFFE2EAF4), space: 1, thickness: 1),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(color: primary, linearTrackColor: Color(0xFFDCE7F5)),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: lightSurfaceElevated,
-        contentTextStyle: GoogleFonts.plusJakartaSans(color: lightOnSurface),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: lightOutline.withValues(alpha: 0.6)),
-        ),
+        backgroundColor: const Color(0xFF10233F),
+        actionTextColor: const Color(0xFF7DD3FC),
+        contentTextStyle: const TextStyle(fontFamily: font, fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+        shape: round(radiusControl),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: lightSurfaceElevated,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        titleTextStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-          color: lightOnSurface,
-        ),
-        contentTextStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 14,
-          color: lightOnSurfaceVariant,
-        ),
-      ),
-      bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: lightSurfaceElevated,
+        backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
+        shape: round(24),
+        titleTextStyle: textTheme.titleLarge,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(color: lightOnSurfaceVariant, height: 1.45),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: Color(0xFFCBD9EA),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       ),
       datePickerTheme: DatePickerThemeData(
-        backgroundColor: lightSurfaceElevated,
+        backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         headerBackgroundColor: primary,
         headerForegroundColor: Colors.white,
-        weekdayStyle: GoogleFonts.plusJakartaSans(color: lightOnSurfaceVariant),
-        dayStyle: GoogleFonts.plusJakartaSans(color: lightOnSurface),
-        yearStyle: GoogleFonts.plusJakartaSans(color: lightOnSurface),
-        todayBorder: BorderSide(color: primary.withValues(alpha: 0.65)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: round(24),
       ),
-      timePickerTheme: TimePickerThemeData(
-        backgroundColor: lightSurfaceElevated,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        hourMinuteTextColor: lightOnSurface,
-        hourMinuteColor: lightSurface,
-        dayPeriodTextColor: lightOnSurface,
-        dayPeriodColor: lightSurface,
-        dialBackgroundColor: lightSurface,
-        dialHandColor: primary,
-        dialTextColor: lightOnSurface,
-        entryModeIconColor: primary,
-        helpTextStyle: GoogleFonts.plusJakartaSans(
-          color: lightOnSurfaceVariant,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      popupMenuTheme: PopupMenuThemeData(
-        color: lightSurfaceElevated,
-        surfaceTintColor: Colors.transparent,
-        textStyle: GoogleFonts.plusJakartaSans(color: lightOnSurface),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
+      timePickerTheme: TimePickerThemeData(backgroundColor: Colors.white, dialBackgroundColor: brandTint, hourMinuteColor: brandTint, shape: round(24)),
+      popupMenuTheme: PopupMenuThemeData(color: Colors.white, surfaceTintColor: Colors.transparent, elevation: 6, shape: round(16)),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(lightSurfaceElevated),
+          backgroundColor: const WidgetStatePropertyAll(Colors.white),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-        ),
-      ),
-      dropdownMenuTheme: DropdownMenuThemeData(
-        textStyle: GoogleFonts.plusJakartaSans(color: lightOnSurface),
-        menuStyle: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(lightSurfaceElevated),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
+          shape: WidgetStatePropertyAll(round(16)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.72),
-        hintStyle: GoogleFonts.plusJakartaSans(color: lightOnSurfaceMuted),
-        labelStyle: GoogleFonts.plusJakartaSans(color: lightOnSurfaceVariant),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: BorderSide(color: lightOutline.withValues(alpha: 0.55)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: BorderSide(color: lightOutline.withValues(alpha: 0.55)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: primary, width: 2),
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        fillColor: Colors.white,
+        hintStyle: textTheme.bodyMedium?.copyWith(color: const Color(0xFF64748B)),
+        labelStyle: textTheme.bodyMedium?.copyWith(color: lightOnSurfaceVariant),
+        floatingLabelStyle: textTheme.bodyMedium?.copyWith(color: primary, fontWeight: FontWeight.w700),
+        prefixIconColor: const Color(0xFF64748B),
+        suffixIconColor: const Color(0xFF64748B),
+        border: field(fieldLine),
+        enabledBorder: field(fieldLine),
+        focusedBorder: field(primary, 2),
+        errorBorder: field(danger),
+        focusedErrorBorder: field(danger, 2),
+        errorMaxLines: 3,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: primary,
           foregroundColor: Colors.white,
-          disabledBackgroundColor: lightOutline,
+          disabledBackgroundColor: const Color(0xFFD5DFEC),
+          disabledForegroundColor: const Color(0xFF52627A),
           elevation: 0,
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-          ),
-          textStyle: GoogleFonts.plusJakartaSans(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
+          minimumSize: const Size(64, 48),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
+          shape: round(radiusControl),
+          textStyle: buttonText,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(64, 48), padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20), shape: round(radiusControl), textStyle: buttonText),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: primary,
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: fieldLine),
+          minimumSize: const Size(64, 48),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
+          shape: round(radiusControl),
+          textStyle: buttonText,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: primary,
-          textStyle: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600),
+        style: TextButton.styleFrom(foregroundColor: primary, minimumSize: const Size(48, 44), shape: round(12), textStyle: buttonText.copyWith(fontSize: 14.5)),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: primary,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        highlightElevation: 6,
+        extendedTextStyle: buttonText,
+        shape: round(18),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: Colors.white,
+        selectedColor: primary,
+        checkmarkColor: Colors.white,
+        showCheckmark: false,
+        side: const BorderSide(color: lightOutline),
+        shape: const StadiumBorder(),
+        labelStyle: const TextStyle(fontFamily: font, fontSize: 14, fontWeight: FontWeight.w700, color: lightOnSurface),
+        secondaryLabelStyle: const TextStyle(fontFamily: font, fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: Colors.white,
+        unselectedLabelColor: lightOnSurfaceVariant,
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.tab,
+        indicator: BoxDecoration(color: primary, borderRadius: BorderRadius.circular(12)),
+        splashBorderRadius: BorderRadius.circular(12),
+        labelStyle: const TextStyle(fontFamily: font, fontSize: 14.5, fontWeight: FontWeight.w800),
+        unselectedLabelStyle: const TextStyle(fontFamily: font, fontSize: 14.5, fontWeight: FontWeight.w700),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? primary : Colors.white),
+          foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : lightOnSurfaceVariant),
+          iconColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : lightOnSurfaceVariant),
+          side: const WidgetStatePropertyAll(BorderSide(color: Color(0xFFD5E0EF))),
+          shape: WidgetStatePropertyAll(round(radiusControl)),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: font, fontSize: 14.5, fontWeight: FontWeight.w800)),
         ),
       ),
-      bottomNavigationBarTheme: BottomNavigationBarThemeData(
-        backgroundColor: Colors.white.withValues(alpha: 0.78),
-        selectedItemColor: primary,
-        unselectedItemColor: lightOnSurfaceMuted,
-        type: BottomNavigationBarType.fixed,
-        elevation: 0,
-        selectedLabelStyle: GoogleFonts.plusJakartaSans(fontSize: 12),
-        unselectedLabelStyle: GoogleFonts.plusJakartaSans(fontSize: 12),
+      checkboxTheme: CheckboxThemeData(shape: round(5), side: const BorderSide(color: Color(0xFF7C8CA3), width: 1.6)),
+      listTileTheme: const ListTileThemeData(iconColor: lightOnSurfaceVariant),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(backgroundColor: lightScaffold),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        },
       ),
     );
   }

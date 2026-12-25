@@ -2,6 +2,9 @@ import 'package:hrms/config/api_config.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
+import '../../../widgets/status_pill.dart' show isTight;
 import 'package:intl/intl.dart';
 
 import '../../../services/lms_service.dart' show Json, LmsService;
@@ -17,7 +20,7 @@ class PmsOverviewTab extends StatefulWidget {
   State<PmsOverviewTab> createState() => _PmsOverviewTabState();
 }
 
-class _PmsOverviewTabState extends State<PmsOverviewTab> {
+class _PmsOverviewTabState extends State<PmsOverviewTab> with SafeState {
   bool _loading = true;
   String? _error;
   Json _d = const {};
@@ -95,7 +98,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: Pc.primary, strokeWidth: 2.5));
+    if (_loading) return const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16));
     if (_error != null && _d.isEmpty) {
       return SingleChildScrollView(
         child: ErrorRetry(message: _error!, onRetry: _load),
@@ -116,8 +119,9 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
           const SizedBox(height: 12),
           _rangeBar(),
           if (_pendingForms + _pendingReviews + _unreadFeedback > 0) ...[
-            const SectionHeader('Action items'),
+            const SectionHeader('Waiting for you'),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (_pendingForms > 0)
                   _action('$_pendingForms', 'Appraisal forms', Icons.fact_check_outlined, Lc.warning, 3),
@@ -153,7 +157,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                   'Ratings appear once a review cycle is completed.',
                 )
               : Column(children: evals.map(_evalCard).toList()),
-          SectionHeader('Skills & certifications', count: skills.length),
+          SectionHeader('Skills and certificates', count: skills.length),
           skills.isEmpty && certs.isEmpty
               ? _emptyCard(
                   Icons.workspace_premium_outlined,
@@ -183,7 +187,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
   Widget _hero() {
     final photo = LmsService.mediaUrl(_emp['photo']);
     final name = '${_emp['full_name'] ?? 'Employee'}';
-    final sub = [_emp['designation_name'], _emp['department_name']].where((x) => '${x ?? ''}'.isNotEmpty).join(' · ');
+    final sub = [_emp['designation_name'], _emp['department_name']].where((x) => '${x ?? ''}'.isNotEmpty).join(', ');
     final perf = _box['performance_score'] as num?;
     final pot = _box['potential_score'] as num?;
     return Container(
@@ -231,13 +235,13 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                     ),
                     if (sub.isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(sub, style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12.5)),
+                      Text(sub, style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 12.5)),
                     ],
                     if ('${_emp['reporting_manager_name'] ?? ''}'.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         'Reports to ${_emp['reporting_manager_name']}',
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11.5),
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13),
                       ),
                     ],
                   ],
@@ -252,21 +256,21 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
               color: Colors.white.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Row(
-              children: [
-                ScoreRing(perf, size: 62, light: true),
-                const SizedBox(width: 10),
-                Expanded(child: _heroMetric('Performance', '${_box['performance_label'] ?? '—'}')),
-                Container(
-                  width: 1,
-                  height: 44,
-                  color: Colors.white.withValues(alpha: 0.14),
-                  margin: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                ScoreRing(pot, size: 62, light: true),
-                const SizedBox(width: 10),
-                Expanded(child: _heroMetric('Potential', '${_box['potential_label'] ?? '—'}')),
-              ],
+            child: Builder(
+              builder: (context) {
+                Widget score(num? v, String label, Object? word) => Row(
+                  children: [
+                    ScoreRing(v, size: 52, light: true),
+                    const SizedBox(width: 10),
+                    Expanded(child: _heroMetric(label, '${word ?? 'Not rated'}')),
+                  ],
+                );
+                final a = score(perf, 'Performance', _box['performance_label']);
+                final b = score(pot, 'Potential', _box['potential_label']);
+                return isTight(context)
+                    ? Column(children: [a, const SizedBox(height: 12), b])
+                    : Row(children: [Expanded(child: a), const SizedBox(width: 12), Expanded(child: b)]);
+              },
             ),
           ),
           if (_box['box_title'] != null) ...[
@@ -298,7 +302,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
   Widget _heroMetric(String l, String v) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(l, style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 11.5)),
+      FittedBox(fit: BoxFit.scaleDown, child: Text(l, style: const TextStyle(color: Colors.white, fontSize: 13))),
       const SizedBox(height: 2),
       Text(
         v,
@@ -324,7 +328,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                   child: Text(
                     _range == null
                         ? 'All time'
-                        : '${fmtDate(_range!.start.toIso8601String())} – ${fmtDate(_range!.end.toIso8601String())}',
+                        : '${fmtDate(_range!.start.toIso8601String())} to ${fmtDate(_range!.end.toIso8601String())}',
                     style: const TextStyle(fontWeight: FontWeight.w600, color: Lc.text, fontSize: 13),
                   ),
                 ),
@@ -363,7 +367,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
               v,
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Lc.ink),
             ),
-            Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: Lc.small),
+            Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: Lc.small),
           ],
         ),
       ),
@@ -391,8 +395,8 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                 child: Padding(
                   padding: EdgeInsets.only(bottom: 6),
                   child: Text(
-                    'POTENTIAL  →',
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Lc.faint, letterSpacing: 1),
+                    'More potential',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.faint),
                   ),
                 ),
               ),
@@ -424,23 +428,26 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                                           ]
                                         : null,
                                   ),
-                                  child: Column(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
                                       if (cell == current)
                                         const Icon(Icons.person_pin_circle_rounded, color: Colors.white, size: 18),
                                       Text(
-                                        cell,
+                                        cell.replaceAll(' ', '\n'),
                                         textAlign: TextAlign.center,
                                         maxLines: 2,
                                         style: TextStyle(
-                                          fontSize: 10,
+                                          fontSize: 12,
                                           height: 1.15,
                                           fontWeight: cell == current ? FontWeight.w800 : FontWeight.w600,
                                           color: cell == current ? Colors.white : Lc.muted,
                                         ),
                                       ),
                                     ],
+                                  ),
                                   ),
                                 ),
                               ),
@@ -455,8 +462,8 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
           const Padding(
             padding: EdgeInsets.only(top: 6, left: 18),
             child: Text(
-              'PERFORMANCE  →',
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Lc.faint, letterSpacing: 1),
+              'Better performance',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.faint),
             ),
           ),
         ],
@@ -471,7 +478,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
     Widget group(String title, Map<String, dynamic> m) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title.toUpperCase(), style: Lc.overline),
+        Text(title, style: Lc.overline),
         const SizedBox(height: 8),
         for (final e in m.entries)
           Padding(
@@ -486,7 +493,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                       children: [
                         Expanded(
                           child: Text(
-                            titleCase(e.key),
+                            titleCase(e.key).replaceAll(RegExp(r'\bkra\b', caseSensitive: false), 'KRA'),
                             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Lc.text),
                           ),
                         ),
@@ -626,7 +633,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('${e['cycle_name']}', style: Lc.h3),
-                      Text('${fmtDate(e['cycle_start'])} – ${fmtDate(e['cycle_end'])}', style: Lc.small),
+                      Text('${fmtDate(e['cycle_start'])} to ${fmtDate(e['cycle_end'])}', style: Lc.small),
                     ],
                   ),
                 ),
@@ -678,7 +685,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                     Text(
                       titleCase('${s['proficiency_level'] ?? ''}'),
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: _profColor('${s['proficiency_level']}'),
                       ),
@@ -722,7 +729,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> {
                   ],
                 ),
                 const SizedBox(height: 2),
-                Text('${f['feedback_type'] ?? ''} · ${f['created_at'] ?? ''}', style: Lc.small),
+                Text('${f['feedback_type'] ?? ''}, ${f['created_at'] ?? ''}', style: Lc.small),
                 const SizedBox(height: 6),
                 Text('${f['feedback_text'] ?? ''}', style: Lc.body.copyWith(color: Lc.text)),
               ],

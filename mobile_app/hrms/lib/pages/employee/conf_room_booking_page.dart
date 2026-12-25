@@ -1,19 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'dart:async';
-import '../../theme/app_stitch_theme.dart';
-import '../../services/employee_service.dart';
+
 import '../../models/conference_room_model.dart';
-import '../../models/seat_booking_models.dart';
-import '../../services/seat_booking_service.dart';
-import '../../widgets/stitch_background.dart';
+import '../../services/employee_service.dart';
+import '../../theme/app_stitch_theme.dart';
+import '../../utils/safe_state.dart';
+import '../../utils/text.dart';
+import '../../widgets/app_header.dart';
 import '../../widgets/glass_card.dart';
-import 'dart:math' as math;
-
-enum LoadingState { idle, loading, error }
-
-enum RoomSize { small, medium, large, boardroom }
+import '../../widgets/office_map.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/stitch_background.dart';
 
 class ConfRoomBookingPage extends StatefulWidget {
   const ConfRoomBookingPage({super.key});
@@ -22,1252 +21,326 @@ class ConfRoomBookingPage extends StatefulWidget {
   State<ConfRoomBookingPage> createState() => _ConfRoomBookingPageState();
 }
 
-class _ConfRoomBookingPageState extends State<ConfRoomBookingPage> {
-  // Unified loading state
-  LoadingState _loadingState = LoadingState.loading;
-  String? _errorMessage;
-  DateTime _lastUpdated = DateTime.now();
-
-  // Data cache
-  final Map<int, List<OfficeFloor>> _floorsCache = {};
-  List<OfficeLocation>? _locationsCache;
-  DateTime? _locationsCacheTime;
-  static const Duration _cacheExpiry = Duration(minutes: 5);
-
-  // Debounce timers
-  Timer? _floorDebounceTimer;
-  Timer? _locationDebounceTimer;
-
-  // Legacy loading flags (for granular control during transition)
-  bool _loadingLocations = true;
-  bool _loadingFloors = false;
-  bool _loadingRooms = false;
-  bool _loadingBookings = false;
-
-  List<OfficeLocation> _locations = [];
-  OfficeLocation? _selectedLocation;
-
-  List<OfficeFloor> _floors = [];
-  OfficeFloor? _selectedFloor;
-
+class _ConfRoomBookingPageState extends State<ConfRoomBookingPage> with SafeState, OfficeFloorChoice {
+  bool _loading = false;
+  bool _failed = false;
+  bool _map = false;
+  int _asked = 0;
   List<ConferenceRoom> _rooms = [];
   List<ConferenceBooking> _bookings = [];
-  ConferenceConfig? _config;
-
-  DateTime _selectedDate = DateTime.now();
-  String? _selectedRoomId;
-
-  // Search and filter
-  String _searchQuery = '';
-  RoomSize? _selectedSizeFilter;
-  bool _showAvailableOnly = false;
-
-  final TransformationController _mapTransform = TransformationController();
-  final TextEditingController _searchController = TextEditingController();
+  int? _limit;
+  DateTime _date = DateUtils.dateOnly(DateTime.now());
+  int _people = 0;
 
   @override
   void initState() {
     super.initState();
-    _fetchLocations();
-    _fetchConfig();
+    loadOffices();
+    EmployeeService.getConferenceRoomConfig().then((r) => setState(() => _limit = r.data?.approvalLimitMinutes));
   }
 
   @override
-  void dispose() {
-    _floorDebounceTimer?.cancel();
-    _locationDebounceTimer?.cancel();
-    _mapTransform.dispose();
-    _searchController.dispose();
-    super.dispose();
-  }
+  void onFloor() => _load(newFloor: true);
 
-  // Safe setState that checks mounted status
-  void _safeSetState(VoidCallback fn) {
-    if (mounted) {
-      setState(fn);
-    }
-  }
-
-  Future<void> _fetchConfig() async {
-    final res = await EmployeeService.getConferenceRoomConfig();
-    if (res.success) {
-      if (mounted) setState(() => _config = res.data);
-    }
-  }
-
-  Future<void> _fetchLocations() async {
-    // Check cache first
-    if (_locationsCache != null && _locationsCacheTime != null) {
-      if (DateTime.now().difference(_locationsCacheTime!) < _cacheExpiry) {
-        _safeSetState(() {
-          _loadingLocations = false;
-          _loadingState = LoadingState.idle;
-          _locations = _locationsCache!;
-          if (_locations.isNotEmpty && _selectedLocation == null) {
-            _selectedLocation = _locations.first;
-            _fetchFloors(_selectedLocation!.id);
-          }
-        });
-        return;
-      }
-    }
-
-    _safeSetState(() {
-      _loadingLocations = true;
-      _loadingState = LoadingState.loading;
+  Future<void> _load({bool newFloor = false}) async {
+    final f = floor;
+    if (f == null) return;
+    final asked = ++_asked;
+    setState(() {
+      _loading = true;
+      if (newFloor) _rooms = [];
     });
-
-    try {
-      final locs = await SeatBookingService.fetchLocations();
-      _locationsCache = locs;
-      _locationsCacheTime = DateTime.now();
-
-      _safeSetState(() {
-        _loadingLocations = false;
-        _loadingState = LoadingState.idle;
-        _lastUpdated = DateTime.now();
-        _locations = locs;
-        if (_locations.isNotEmpty) {
-          _selectedLocation = _locations.first;
-          _fetchFloors(_selectedLocation!.id);
-        }
-      });
-    } catch (e) {
-      _safeSetState(() {
-        _loadingLocations = false;
-        _loadingState = LoadingState.error;
-        _errorMessage = 'Failed to load locations. Please try again.';
-      });
-      _showErrorSnackBar('Failed to load locations');
-    }
-  }
-
-  void _showErrorSnackBar(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.red[700],
-          behavior: SnackBarBehavior.floating,
-          action: SnackBarAction(
-            label: 'Retry',
-            textColor: Colors.white,
-            onPressed: () {
-              _fetchLocations();
-            },
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _fetchFloors(int locationId) async {
-    // Cancel any pending debounce timer
-    _floorDebounceTimer?.cancel();
-
-    // Check cache first
-    if (_floorsCache.containsKey(locationId)) {
-      final cached = _floorsCache[locationId]!;
-      _safeSetState(() {
-        _loadingFloors = false;
-        _floors = cached;
-        if (_floors.isNotEmpty) {
-          _selectedFloor = _floors.first;
-          _fetchRoomData();
-        } else {
-          _selectedFloor = null;
-          _rooms = [];
-          _bookings = [];
-        }
-      });
-      return;
-    }
-
-    _safeSetState(() => _loadingFloors = true);
-
-    try {
-      final flrs = await SeatBookingService.fetchFloors(locationId: locationId);
-      _floorsCache[locationId] = flrs;
-
-      _safeSetState(() {
-        _loadingFloors = false;
-        _floors = flrs;
-        if (_floors.isNotEmpty) {
-          _selectedFloor = _floors.first;
-          _fetchRoomData();
-        } else {
-          _selectedFloor = null;
-          _rooms = [];
-          _bookings = [];
-        }
-      });
-    } catch (e) {
-      _safeSetState(() => _loadingFloors = false);
-      _showErrorSnackBar('Failed to load floors');
-    }
-  }
-
-  Future<void> _fetchRoomData() async {
-    if (_selectedFloor == null) return;
-    _safeSetState(() => _loadingRooms = true);
-
-    try {
-      final resRooms = await EmployeeService.getConferenceRooms(floorId: _selectedFloor!.id);
-      _safeSetState(() {
-        if (resRooms.success && resRooms.data != null) {
-          _rooms = resRooms.data!;
-        } else {
-          _rooms = [];
-        }
-        _loadingRooms = false;
-      });
-      await _fetchBookings();
-    } catch (e) {
-      _safeSetState(() => _loadingRooms = false);
-      _showErrorSnackBar('Failed to load rooms');
-    }
-  }
-
-  Future<void> _fetchBookings() async {
-    if (_selectedFloor == null) return;
-    _safeSetState(() => _loadingBookings = true);
-
-    try {
-      final fmtDate = DateFormat('yyyy-MM-dd').format(_selectedDate);
-      final res = await EmployeeService.getConferenceRoomBookings(
-        floorId: _selectedFloor!.id,
-        date: fmtDate,
-      );
-      _safeSetState(() {
-        _loadingBookings = false;
-        _lastUpdated = DateTime.now();
-        if (res.success && res.data != null) {
-          _bookings = res.data!;
-        } else {
-          _bookings = [];
-        }
-      });
-    } catch (e) {
-      _safeSetState(() => _loadingBookings = false);
-      _showErrorSnackBar('Failed to load bookings');
-    }
-  }
-
-  ConferenceRoom? _getRoomByLayoutId(String layoutId) {
-    try {
-      return _rooms.firstWhere((r) => r.layoutElementId == layoutId);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  RoomSize _getRoomSize(int? capacity) {
-    if (capacity == null) return RoomSize.small;
-    if (capacity <= 4) return RoomSize.small;
-    if (capacity <= 8) return RoomSize.medium;
-    if (capacity <= 16) return RoomSize.large;
-    return RoomSize.boardroom;
-  }
-
-  String _getRoomSizeLabel(RoomSize size) {
-    switch (size) {
-      case RoomSize.small:
-        return 'Small';
-      case RoomSize.medium:
-        return 'Medium';
-      case RoomSize.large:
-        return 'Large';
-      case RoomSize.boardroom:
-        return 'Boardroom';
-    }
-  }
-
-  Color _getRoomSizeColor(RoomSize size) {
-    switch (size) {
-      case RoomSize.small:
-        return AppStitchTheme.kpiCalendar;
-      case RoomSize.medium:
-        return AppStitchTheme.kpiTasks;
-      case RoomSize.large:
-        return AppStitchTheme.kpiLeaves;
-      case RoomSize.boardroom:
-        return AppStitchTheme.kpiHolidays;
-    }
-  }
-
-  // Debounced location change handler
-  void _onLocationChanged(int? locationId) {
-    _locationDebounceTimer?.cancel();
-    _locationDebounceTimer = Timer(const Duration(milliseconds: 300), () {
-      if (locationId != null) {
-        final loc = _locations.firstWhere((x) => x.id == locationId);
-        _safeSetState(() => _selectedLocation = loc);
-        _fetchFloors(loc.id);
-      }
+    final (rooms, bookings) = await (EmployeeService.getConferenceRooms(floorId: f.id), EmployeeService.getConferenceRoomBookings(floorId: f.id, date: DateFormat('yyyy-MM-dd').format(_date))).wait;
+    if (asked != _asked) return; // another floor or day was chosen meanwhile
+    setState(() {
+      _loading = false;
+      _failed = !rooms.success || !bookings.success; // never show taken rooms as free
+      _rooms = rooms.data ?? [];
+      _bookings = (bookings.data ?? []).where((b) => b.status == 'approved' || b.status == 'pending').toList()..sort((a, b) => a.startTime.compareTo(b.startTime));
     });
   }
 
-  // Debounced floor change handler
-  void _onFloorChanged(int? floorId) {
-    _floorDebounceTimer?.cancel();
-    _floorDebounceTimer = Timer(const Duration(milliseconds: 300), () {
-      if (floorId != null) {
-        final floor = _floors.firstWhere((x) => x.id == floorId);
-        _safeSetState(() => _selectedFloor = floor);
-        _fetchRoomData();
-      }
-    });
+  List<ConferenceBooking> _of(ConferenceRoom r) => _bookings.where((b) => b.roomDetails.layoutElementId == r.layoutElementId).toList();
+
+  bool _busyNow(ConferenceRoom r) {
+    if (!DateUtils.isSameDay(_date, DateTime.now())) return false;
+    final now = minutesOf(TimeOfDay.now());
+    return _of(r).any((b) => (minutesIn(b.startTime) ?? 0) <= now && now < (minutesIn(b.endTime) ?? 0));
   }
 
-  // Filter rooms based on search query and filters
-  List<LayoutElement> _getFilteredRooms(List<LayoutElement> elements) {
-    return elements.where((el) {
-      if (el.type != 'room') return true; // Keep non-room elements
+  (Color, String) _state(ConferenceRoom r) => _busyNow(r) ? (AppStitchTheme.danger, 'In use now') : (_of(r).isEmpty ? (AppStitchTheme.success, 'Free all day') : (AppStitchTheme.warning, 'Partly booked'));
 
-      final confRoom = _getRoomByLayoutId(el.id);
-      if (confRoom == null) return !_showAvailableOnly; // Show unlinked rooms only if not filtering
-
-      // Search filter
-      if (_searchQuery.isNotEmpty) {
-        if (!confRoom.name.toLowerCase().contains(_searchQuery.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // Size filter
-      if (_selectedSizeFilter != null) {
-        final roomSize = _getRoomSize(confRoom.capacity);
-        if (roomSize != _selectedSizeFilter) return false;
-      }
-
-      // Availability filter
-      if (_showAvailableOnly) {
-        final todayBookings = _bookings.where(
-          (b) => b.roomDetails.layoutElementId == el.id && b.status != 'rejected',
-        );
-        if (todayBookings.isNotEmpty) return false;
-      }
-
-      return true;
-    }).toList();
+  Future<void> _pickDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final d = await showDatePicker(context: context, initialDate: _date, firstDate: today, lastDate: DateTime(today.year + 1, today.month, today.day));
+    if (d == null) return;
+    setState(() => _date = d);
+    _load();
   }
 
-  int _getAvailableRoomCount() {
-    return _rooms.where((room) {
-      final todayBookings = _bookings.where(
-        (b) => b.roomDetails.layoutElementId == room.layoutElementId && b.status != 'rejected',
-      );
-      return todayBookings.isEmpty;
-    }).length;
-  }
-
-  Color _getRoomColor(LayoutElement el) {
-    if (el.color != null && el.color!.isNotEmpty) return Color(int.parse(el.color!.replaceFirst('#', '0xFF')));
-    final todayBookings = _bookings.where((b) => b.roomDetails.layoutElementId == el.id && b.status != 'rejected');
-    if (todayBookings.isEmpty) return const Color(0xFF10B981); // Green
-    return const Color(0xFFFB923C); // Orange
-  }
-
-  void _onRoomTap(LayoutElement el) {
-    final confRoom = _getRoomByLayoutId(el.id);
-    if (confRoom == null) return;
-    _showBookingSheet(confRoom);
-  }
-
-  String _fmtDate(DateTime d) => DateFormat('MMM dd, yyyy').format(d);
-
-  Widget _zoneWidget(LayoutElement el) {
-    if (el.type == 'room') {
-      final confRoom = _getRoomByLayoutId(el.id);
-      final isRealRoom = confRoom != null;
-      final isSelected = _selectedRoomId == el.id;
-
-      // Determine room color and status
-      final Color roomColor;
-      final bool isAvailable;
-      if (isRealRoom) {
-        final todayBookings = _bookings.where(
-          (b) => b.roomDetails.layoutElementId == el.id && b.status != 'rejected',
-        );
-        isAvailable = todayBookings.isEmpty;
-        roomColor = isAvailable ? const Color(0xFF10B981) : const Color(0xFFFB923C);
-      } else {
-        roomColor = const Color(0xFF94A3B8);
-        isAvailable = false;
-      }
-
-      // Get room size for styling
-      final roomSize = isRealRoom ? _getRoomSize(confRoom.capacity) : RoomSize.small;
-      final sizeColor = _getRoomSizeColor(roomSize);
-
-      return Positioned(
-        left: el.x,
-        top: el.y,
-        width: el.width,
-        height: el.height,
-        child: AnimatedScale(
-          scale: isSelected ? 1.05 : 1.0,
-          duration: const Duration(milliseconds: 150),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: isRealRoom
-                ? () {
-                    HapticFeedback.lightImpact();
-                    _safeSetState(() => _selectedRoomId = el.id);
-                    Future.delayed(const Duration(milliseconds: 150), () {
-                      _onRoomTap(el);
-                      _safeSetState(() => _selectedRoomId = null);
-                    });
-                  }
-                : () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Room "${el.name}" is not linked to an active conference room.')),
-                    );
-                  },
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: roomColor,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: isSelected ? AppStitchTheme.primary : Colors.white.withValues(alpha: 0.2),
-                    width: isSelected ? 2 : 1,
-                  ),
-                ),
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        el.name,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                        ),
-                      ),
-                      if (isRealRoom && confRoom.capacity != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          '${confRoom.capacity} PPL',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white.withValues(alpha: 0.8),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (el.type == 'zone') {
-      return Positioned(
-        left: el.x,
-        top: el.y,
-        width: el.width,
-        height: el.height,
-        child: CustomPaint(
-          painter: _DashedBorderPainter(
-            color: const Color(0xFF6366F1).withValues(alpha: 0.6),
-            strokeWidth: 2,
-            dashWidth: 6,
-            dashSpace: 4,
-          ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF6366F1).withValues(alpha: 0.04),
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Positioned(
-      left: el.x,
-      top: el.y,
-      width: el.width,
-      height: el.height,
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          border: Border.all(
-            color: AppStitchTheme.lightOutline.withValues(alpha: 0.1),
-            width: 1,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _labelWidget(LayoutElement el) {
-    return Positioned(
-      left: el.x,
-      top: el.y,
-      width: el.width,
-      height: el.height,
-      child: Center(
-        child: Transform.rotate(
-          angle: el.rotation * math.pi / 180,
-          alignment: Alignment.topLeft,
-          child: Text(
-            el.name,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: AppStitchTheme.lightOnSurfaceMuted,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _seatWidget(LayoutElement el) {
-    return Positioned(
-      left: el.x,
-      top: el.y,
-      width: el.width,
-      height: el.height,
-      child: Transform.rotate(
-        angle: el.rotation * math.pi / 180,
-        alignment: Alignment.topLeft,
-        child: Opacity(
-          opacity: 0.2, // Even more subtle background seats
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F2F3),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: const Color(0xFFE5E7EB), width: 1),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _doorWidget(LayoutElement el) {
-    return Positioned(
-      left: el.x,
-      top: el.y,
-      width: el.width,
-      height: el.height,
-      child: Transform.rotate(
-        angle: el.rotation * math.pi / 180,
-        alignment: Alignment.topLeft,
-        child: CustomPaint(
-          painter: _DoorPainter(),
-        ),
-      ),
-    );
-  }
-
-  void _showBookingSheet(ConferenceRoom room) {
-    TimeOfDay startTime = const TimeOfDay(hour: 9, minute: 0);
-    TimeOfDay endTime = const TimeOfDay(hour: 10, minute: 0);
-    final purposeCtrl = TextEditingController();
-    bool isSubmitting = false;
-
-    showModalBottomSheet(
+  Future<void> _open(ConferenceRoom r) async {
+    final said = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        return StatefulBuilder(builder: (context, sheetSetState) {
-          
-          int durationMins = (endTime.hour * 60 + endTime.minute) - (startTime.hour * 60 + startTime.minute);
-          if (durationMins < 0) durationMins += 24 * 60;
-          bool needsApproval = _config != null && durationMins > _config!.approvalLimitMinutes;
-
-          return Container(
-            decoration: const BoxDecoration(
-              color: AppStitchTheme.lightSurface,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 20),
-                    decoration: BoxDecoration(
-                      color: AppStitchTheme.lightOutline,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Text(
-                  room.name,
-                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 4),
-                Text('Capacity: ${room.capacity ?? "Unknown"} people', style: const TextStyle(color: AppStitchTheme.lightOnSurfaceMuted)),
-                const SizedBox(height: 20),
-                
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: () async {
-                          final time = await showTimePicker(context: ctx, initialTime: startTime);
-                          if (time != null) sheetSetState(() => startTime = time);
-                        },
-                        child: InputDecorator(
-                          decoration: const InputDecoration(labelText: 'Start Time', border: OutlineInputBorder()),
-                          child: Text(startTime.format(ctx)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: InkWell(
-                        onTap: () async {
-                          final time = await showTimePicker(context: ctx, initialTime: endTime);
-                          if (time != null) sheetSetState(() => endTime = time);
-                        },
-                        child: InputDecorator(
-                          decoration: const InputDecoration(labelText: 'End Time', border: OutlineInputBorder()),
-                          child: Text(endTime.format(ctx)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                
-                TextField(
-                  controller: purposeCtrl,
-                  decoration: const InputDecoration(labelText: 'Meeting Purpose', border: OutlineInputBorder()),
-                ),
-                
-                if (needsApproval)
-                  Container(
-                    margin: const EdgeInsets.only(top: 16),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF3C7),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFF59E0B)),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.access_time_filled, color: Color(0xFFF59E0B)),
-                        SizedBox(width: 8),
-                        Expanded(child: Text('Duration exceeds auto-approval limit. This booking will require admin approval.', style: TextStyle(color: Color(0xFF92400E)))),
-                      ],
-                    ),
-                  ),
-                  
-                const SizedBox(height: 24),
-                
-                ElevatedButton(
-                  onPressed: isSubmitting ? null : () async {
-                    sheetSetState(() => isSubmitting = true);
-                    final startStr = '${startTime.hour.toString().padLeft(2, '0')}:${startTime.minute.toString().padLeft(2, '0')}';
-                    final endStr = '${endTime.hour.toString().padLeft(2, '0')}:${endTime.minute.toString().padLeft(2, '0')}';
-                    
-                    final response = await EmployeeService.bookConferenceRoom(
-                      roomId: room.id,
-                      date: DateFormat('yyyy-MM-dd').format(_selectedDate),
-                      startTime: startStr,
-                      endTime: endStr,
-                      purpose: purposeCtrl.text,
-                    );
-                    
-                    sheetSetState(() => isSubmitting = false);
-                    
-                    if (response.success && mounted) {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(content: Text('Room booked successfully.')),
-                      );
-                      _fetchBookings();
-                    } else if (mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text(response.message ?? 'Booking failed')),
-                      );
-                    }
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppStitchTheme.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: isSubmitting ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white)) : const Text('Book Room'),
-                ),
-                
-                const SizedBox(height: 24),
-                const Text('Today\'s Schedule', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                ..._bookings.where((b) => b.roomDetails.layoutElementId == room.layoutElementId).map((b) => ListTile(
-                  title: Text(b.purpose),
-                  subtitle: Text('${b.startTime} - ${b.endTime} • ${b.status}'),
-                  dense: true,
-                )),
-              ],
-            ),
-          );
-        });
-      },
+      backgroundColor: Colors.transparent,
+      builder: (_) => _RoomSheet(room: r, date: _date, bookings: _of(r), limit: _limit),
     );
+    if (said != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
+    if (said != null) _load();
   }
 
-  Widget _buildEmptyState(String message, IconData icon) {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(40),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 64,
-              color: AppStitchTheme.lightOnSurfaceMuted,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppStitchTheme.lightOnSurfaceVariant,
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: StitchBackground(
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                children: [
+                  AppHeader(title: 'Book a room', showBackButton: true, actions: [IconButton(onPressed: _loading || floor == null ? null : _load, tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded))]),
+                  const SizedBox(height: 10),
+                  Expanded(child: _body(context)),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchFilterBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        children: [
-          // Search Field
-          TextField(
-            controller: _searchController,
-            onChanged: (value) {
-              _safeSetState(() => _searchQuery = value);
-            },
-            decoration: InputDecoration(
-              hintText: 'Search rooms...',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _searchQuery.isNotEmpty
-                ? IconButton(
-                    icon: const Icon(Icons.clear, size: 18),
-                    onPressed: () {
-                      _searchController.clear();
-                      _safeSetState(() => _searchQuery = '');
-                    },
-                  )
-                : null,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
           ),
-          const SizedBox(height: 8),
-          // Filter Chips Row
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                // Availability Toggle
-                FilterChip(
-                  label: const Text('Available Only'),
-                  selected: _showAvailableOnly,
-                  onSelected: (selected) {
-                    _safeSetState(() => _showAvailableOnly = selected);
-                  },
-                  checkmarkColor: Colors.white,
-                  selectedColor: AppStitchTheme.primary,
-                  labelStyle: TextStyle(
-                    color: _showAvailableOnly ? Colors.white : AppStitchTheme.lightOnSurface,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // Size Filters
-                ...RoomSize.values.map((size) {
-                  final isSelected = _selectedSizeFilter == size;
-                  final color = _getRoomSizeColor(size);
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(_getRoomSizeLabel(size)),
-                      selected: isSelected,
-                      onSelected: (selected) {
-                        _safeSetState(() => _selectedSizeFilter = selected ? size : null);
-                      },
-                      selectedColor: color.withValues(alpha: 0.2),
-                      backgroundColor: Colors.white.withValues(alpha: 0.5),
-                      side: BorderSide(
-                        color: isSelected ? color : AppStitchTheme.lightOutline.withValues(alpha: 0.5),
-                      ),
-                      labelStyle: TextStyle(
-                        color: isSelected ? color : AppStitchTheme.lightOnSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                      ),
-                    ),
-                  );
-                }),
-                // Clear Filters
-                if (_searchQuery.isNotEmpty || _selectedSizeFilter != null || _showAvailableOnly)
-                  TextButton.icon(
-                    onPressed: () {
-                      _searchController.clear();
-                      _safeSetState(() {
-                        _searchQuery = '';
-                        _selectedSizeFilter = null;
-                        _showAvailableOnly = false;
-                      });
-                    },
-                    icon: const Icon(Icons.clear_all, size: 16),
-                    label: const Text('Clear', style: TextStyle(fontSize: 12)),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLegendPanel() {
-    final availableCount = _getAvailableRoomCount();
-    final totalCount = _rooms.length;
-
-    return Positioned(
-      left: 12,
-      bottom: 12,
-      child: GlassCard(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        borderRadius: 12,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Quick Stats
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.meeting_room, size: 14, color: AppStitchTheme.primary),
-                const SizedBox(width: 6),
-                Text(
-                  '$availableCount of $totalCount available',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurface,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            const Divider(height: 1),
-            const SizedBox(height: 6),
-            // Legend Items
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildLegendItem('Available', const Color(0xFF10B981)),
-                const SizedBox(width: 12),
-                _buildLegendItem('Booked', const Color(0xFFFB923C)),
-                const SizedBox(width: 12),
-                _buildLegendItem('Unlinked', const Color(0xFF94A3B8)),
-              ],
-            ),
-          ],
         ),
-      ),
-    );
-  }
+      );
 
-  Widget _buildLegendItem(String label, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+  Widget _body(BuildContext context) {
+    if (officeLoading) return const PageSkeleton();
+    if (officeFailed) return EmptyState.error(title: 'Could not load the office', message: 'Check your connection and try again.', onAction: loadOffices);
+    if (floor == null) return const EmptyState(icon: Icons.meeting_room_rounded, title: 'No rooms to book yet', message: 'Rooms show up here when your company adds its floor plan.');
+    return Column(
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(avatar: const Icon(Icons.layers_rounded, size: 18), label: Text(floorLabel), onPressed: chooseFloor),
+              ActionChip(avatar: const Icon(Icons.calendar_month_rounded, size: 18), label: Text(sayDate(_date)), onPressed: _pickDate),
+            ],
           ),
         ),
-        const SizedBox(width: 4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 10,
-            color: AppStitchTheme.lightOnSurfaceVariant,
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [ButtonSegment(value: false, label: Text('Rooms'), icon: Icon(Icons.meeting_room_rounded)), ButtonSegment(value: true, label: Text('Map'), icon: Icon(Icons.map_rounded))],
+            selected: {_map},
+            onSelectionChanged: (v) => setState(() => _map = v.first),
           ),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: _failed
+              ? EmptyState.error(title: 'Could not load the rooms', message: 'Check your connection and try again.', onAction: _load)
+              : _loading && _rooms.isEmpty
+                  ? const PageSkeleton()
+                  : _rooms.isEmpty
+                      ? EmptyState(icon: Icons.meeting_room_rounded, title: 'No rooms on this floor', message: 'Try another floor.', actionLabel: 'Choose a floor', onAction: chooseFloor)
+                      : AnimatedOpacity(duration: const Duration(milliseconds: 160), opacity: _loading ? 0.5 : 1, child: _map ? _mapView() : _list()),
         ),
       ],
     );
   }
 
+  Widget _mapView() => Column(
+        children: [
+          Expanded(
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppStitchTheme.radiusCard),
+                child: OfficeMap(
+                  floor: floor!,
+                  spot: (e) {
+                    final r = e.type == 'room' ? _rooms.where((r) => r.layoutElementId == e.id).firstOrNull : null;
+                    if (r == null) return null;
+                    final (color, label) = _state(r);
+                    return (color: color, label: r.name, note: label, onTap: () => _open(r));
+                  },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const MapLegend([(AppStitchTheme.success, 'Free all day'), (AppStitchTheme.warning, 'Partly booked'), (AppStitchTheme.danger, 'In use now')]),
+        ],
+      );
+
+  Widget _list() {
+    final t = Theme.of(context).textTheme;
+    final shown = _rooms.where((r) => _people == 0 || (r.capacity ?? 0) >= _people).toList()..sort((a, b) => a.name.compareTo(b.name));
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 12),
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: Row(children: [for (final n in const [0, 5, 10, 20]) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(n == 0 ? 'Any size' : '$n or more people'), selected: _people == n, showCheckmark: false, onSelected: (_) => setState(() => _people = n)))]),
+          ),
+          const SizedBox(height: 10),
+          if (shown.isEmpty) const EmptyState(icon: Icons.groups_rounded, title: 'No room that big here', message: 'Try a smaller size or another floor.'),
+          for (final r in shown)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: GlassCard(
+                onTap: () => _open(r),
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    IconTile(Icons.meeting_room_rounded, color: _state(r).$1),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(r.name, style: t.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w800)),
+                          if (r.capacity != null) Text('Fits ${r.capacity} ${r.capacity == 1 ? 'person' : 'people'}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                          for (final b in _of(r).take(3)) Text('${b.isMine ? 'You have it' : 'Booked'} ${clockText(context, b.startTime)} to ${clockText(context, b.endTime)}', style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                          if (_of(r).length > 3) Text('and ${_of(r).length - 3} more', style: t.bodySmall),
+                          Padding(padding: const EdgeInsets.only(top: 6), child: StatusPill('', label: _state(r).$2, color: _state(r).$1)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The first hour that is still free, starting from the next half hour today or 9:00 on other days.
+TimeOfDay firstFreeHour(DateTime date, List<ConferenceBooking> bookings, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  var start = DateUtils.isSameDay(date, n) ? ((n.hour * 60 + n.minute) ~/ 30 + 1) * 30 : 9 * 60;
+  for (final b in [...bookings]..sort((a, b) => a.startTime.compareTo(b.startTime))) {
+    final from = minutesIn(b.startTime), to = minutesIn(b.endTime);
+    if (from != null && to != null && start < to && start + 60 > from) start = to;
+  }
+  start = start.clamp(0, 22 * 60 + 59);
+  return TimeOfDay(hour: start ~/ 60, minute: start % 60);
+}
+
+class _RoomSheet extends StatefulWidget {
+  const _RoomSheet({required this.room, required this.date, required this.bookings, required this.limit});
+  final ConferenceRoom room;
+  final DateTime date;
+  final List<ConferenceBooking> bookings;
+  final int? limit;
+
+  @override
+  State<_RoomSheet> createState() => _RoomSheetState();
+}
+
+class _RoomSheetState extends State<_RoomSheet> {
+  final _purpose = TextEditingController();
+  late TimeOfDay _from = firstFreeHour(widget.date, widget.bookings);
+  late TimeOfDay _to = TimeOfDay(hour: _from.hour + 1, minute: _from.minute);
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _purpose.dispose();
+    super.dispose();
+  }
+
+  bool get _needsApproval => widget.limit != null && minutesOf(_to) - minutesOf(_from) > widget.limit!;
+
+  Future<void> _book() async {
+    final a = minutesOf(_from), b = minutesOf(_to);
+    final clash = widget.bookings.where((x) => a < (minutesIn(x.endTime) ?? 0) && b > (minutesIn(x.startTime) ?? 1440)).firstOrNull;
+    final problem = b <= a
+        ? 'The end time must be after the start time'
+        : clash != null
+            ? 'This room is taken ${clockText(context, clash.startTime)} to ${clockText(context, clash.endTime)}'
+            : _purpose.text.trim().isEmpty
+                ? 'Say what the meeting is about'
+                : null;
+    if (problem != null) return setState(() => _error = problem);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final wait = _needsApproval;
+    final r = await EmployeeService.bookConferenceRoom(roomId: widget.room.id, date: DateFormat('yyyy-MM-dd').format(widget.date), startTime: hhmm(_from), endTime: hhmm(_to), purpose: _purpose.text.trim());
+    if (!mounted) return;
+    if (r.success) return Navigator.pop(context, wait ? 'Request sent. HR will confirm ${widget.room.name}.' : '${widget.room.name} is booked');
+    setState(() {
+      _busy = false;
+      _error = plainError(r.message ?? '', 'Could not book this room. Check your connection and try again.');
+    });
+  }
+
+  Future<void> _cancel(ConferenceBooking b) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel this booking?'),
+        content: Text('${widget.room.name} will be free ${clockText(context, b.startTime)} to ${clockText(context, b.endTime)}.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep it')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Cancel booking')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() => _busy = true);
+    final r = await EmployeeService.cancelConferenceRoomBooking(b.id);
+    if (!mounted) return;
+    if (r.success) return Navigator.pop(context, 'Booking cancelled');
+    setState(() {
+      _busy = false;
+      _error = 'Could not cancel this. Check your connection and try again.';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Show loading state with shimmer effect
-    if (_loadingState == LoadingState.loading && _locations.isEmpty) {
-      return StitchBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+    final t = Theme.of(context).textTheme;
+    final size = widget.room.capacity;
+    return SheetShell(
+      title: widget.room.name,
+      subtitle: '${sayDate(widget.date)}${size == null ? '' : ', fits $size ${size == 1 ? 'person' : 'people'}'}',
+      error: _error,
+      action: BusyButton(label: _needsApproval ? 'Ask for this room' : 'Book this room', busy: _busy, onPressed: _book),
+      children: [
+        TimePair(start: _from, end: _to, onStart: (v) => setState(() => _from = v), onEnd: (v) => setState(() => _to = v)),
+        const SizedBox(height: 14),
+        TextField(controller: _purpose, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(labelText: 'What is it for?', hintText: 'Weekly planning')),
+        if (_needsApproval) Padding(padding: const EdgeInsets.only(top: 12), child: Text('Meetings this long need approval from HR.', style: t.bodyMedium?.copyWith(color: AppStitchTheme.warning, fontWeight: FontWeight.w700))),
+        const SizedBox(height: 20),
+        Text(widget.bookings.isEmpty ? 'Free all day' : 'Already booked', style: t.labelLarge),
+        for (final b in widget.bookings)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
               children: [
-                const CircularProgressIndicator(color: AppStitchTheme.primary),
-                const SizedBox(height: 16),
-                Text(
-                  'Loading conference rooms...',
-                  style: TextStyle(
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    // Show error state
-    if (_loadingState == LoadingState.error && _locations.isEmpty) {
-      return StitchBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Center(
-            child: GlassCard(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    size: 64,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Unable to load data',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppStitchTheme.lightOnSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _errorMessage ?? 'Something went wrong',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppStitchTheme.lightOnSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  ElevatedButton.icon(
-                    onPressed: _fetchLocations,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Try Again'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    final canvasW = 1200.0;
-    final canvasH = 1200.0;
-    final elList = _selectedFloor?.elements ?? [];
-    final filteredElements = _getFilteredRooms(elList);
-
-    // Show empty state if no floor selected
-    if (_selectedFloor == null) {
-      return StitchBackground(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            title: const Text('Book Conference Room', style: TextStyle(color: AppStitchTheme.lightOnSurface, fontWeight: FontWeight.w800)),
-            iconTheme: const IconThemeData(color: AppStitchTheme.lightOnSurface),
-          ),
-          body: _buildEmptyState('Select a location and floor to view conference rooms', Icons.meeting_room),
-        ),
-      );
-    }
-
-    return StitchBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          title: const Text('Book Conference Room', style: TextStyle(color: AppStitchTheme.lightOnSurface, fontWeight: FontWeight.w800)),
-          iconTheme: const IconThemeData(color: AppStitchTheme.lightOnSurface),
-        ),
-        body: Column(
-          children: [
-            // Dropdowns Row
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<int>(
-                      value: _selectedLocation?.id,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'Location',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      ),
-                      items: _locations.map((l) => DropdownMenuItem(value: l.id, child: Text(l.name, overflow: TextOverflow.ellipsis))).toList(),
-                      onChanged: _onLocationChanged,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _loadingFloors
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: AppStitchTheme.lightOutline),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Center(
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        )
-                      : DropdownButtonFormField<int>(
-                          value: _selectedFloor?.id,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: 'Floor',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          ),
-                          items: _floors.map((f) => DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))).toList(),
-                          onChanged: _onFloorChanged,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            // Search and Filter Bar
-            _buildSearchFilterBar(),
-            const SizedBox(height: 8),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                child: GlassCard(
-                  padding: EdgeInsets.zero,
-                  child: Stack(
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      InteractiveViewer(
-                        transformationController: _mapTransform,
-                        minScale: 0.15,
-                        maxScale: 5.0,
-                        clipBehavior: Clip.none,
-                        boundaryMargin: const EdgeInsets.all(double.infinity),
-                        child: SizedBox(
-                          width: canvasW,
-                          height: canvasH,
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              const Positioned.fill(child: _MapDotGrid()),
-                              ...elList.where((e) => e.type == 'seat').map(_seatWidget),
-                              ...elList.where((e) => e.type == 'door').map(_doorWidget),
-                              ...filteredElements.where((e) => e.type == 'zone').map(_zoneWidget),
-                              ...filteredElements.where((e) => e.type == 'room').map(_zoneWidget),
-                              ...elList.where((e) => e.type == 'label').map(_labelWidget),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 12, top: 12,
-                        child: InkWell(
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _selectedDate,
-                              firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                              lastDate: DateTime.now().add(const Duration(days: 365)),
-                            );
-                            if (picked != null) {
-                              setState(() => _selectedDate = picked);
-                              _fetchBookings();
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: AppStitchTheme.lightOutline),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.event, size: 18, color: AppStitchTheme.primary),
-                                const SizedBox(width: 8),
-                                Text(_fmtDate(_selectedDate), style: const TextStyle(fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_loadingRooms || _loadingBookings)
-                        const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator()),
-                      // Legend Panel
-                      _buildLegendPanel(),
-                      // Refresh indicator
-                      Positioned(
-                        right: 12,
-                        bottom: 12,
-                        child: GlassCard(
-                          padding: const EdgeInsets.all(8),
-                          borderRadius: 20,
-                          child: InkWell(
-                            onTap: () {
-                              _fetchRoomData();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Refreshing...'), duration: Duration(seconds: 1)),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(20),
-                            child: const Icon(Icons.refresh, size: 20, color: AppStitchTheme.primary),
-                          ),
-                        ),
-                      ),
+                      Text('${clockText(context, b.startTime)} to ${clockText(context, b.endTime)}', style: t.titleSmall),
+                      Text([b.isMine ? 'You' : b.employeeName, if (b.purpose.trim().isNotEmpty) b.purpose.trim()].where((x) => x.isNotEmpty).join(', '), style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                      if (b.status == 'pending') Text('Waiting for approval', style: t.bodySmall?.copyWith(color: AppStitchTheme.warning)),
                     ],
                   ),
                 ),
-              ),
+                if (b.isMine) TextButton(onPressed: _busy ? null : () => _cancel(b), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Cancel')),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
-}
-
-class _MapDotGrid extends StatelessWidget {
-  const _MapDotGrid();
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: CustomPaint(
-        painter: _DotGridPainter(),
-      ),
-    );
-  }
-}
-
-class _DotGridPainter extends CustomPainter {
-  static const double step = 20;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.08)
-      ..style = PaintingStyle.fill;
-    for (double y = 0; y <= size.height; y += step) {
-      for (double x = 0; x <= size.width; x += step) {
-        canvas.drawCircle(Offset(x, y), 0.8, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _DashedBorderPainter extends CustomPainter {
-  final Color color;
-  final double strokeWidth;
-  final double dashWidth;
-  final double dashSpace;
-
-  _DashedBorderPainter({
-    required this.color,
-    this.strokeWidth = 1,
-    this.dashWidth = 5,
-    this.dashSpace = 3,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = strokeWidth
-      ..style = PaintingStyle.stroke;
-
-    final path = Path();
-    path.addRRect(RRect.fromRectAndRadius(
-        Rect.fromLTWH(0, 0, size.width, size.height), Radius.zero));
-
-    final metrics = path.computeMetrics();
-    for (final metric in metrics) {
-      double distance = 0.0;
-      while (distance < metric.length) {
-        canvas.drawPath(
-          metric.extractPath(distance, distance + dashWidth),
-          paint,
-        );
-        distance += dashWidth + dashSpace;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _DoorPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFFCBD5E1) // Slate 300
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-
-    // Draw the door arc path
-    final rect = Rect.fromLTWH(0, 0, size.width * 2, size.height * 2);
-    canvas.drawArc(rect, math.pi, math.pi / 2, false, paint);
-
-    // Draw the door line
-    canvas.drawLine(Offset.zero, Offset(0, size.height), paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

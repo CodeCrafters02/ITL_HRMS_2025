@@ -6,13 +6,13 @@ class BottomNavItems {
   static const List<NavItem> items = [
     NavItem(
       name: 'Dashboard',
-      icon: Icons.dashboard,
+      icon: Icons.dashboard_rounded,
       path: '/employee/dashboard',
     ),
-    NavItem(name: 'My Tasks', icon: Icons.task, path: '/employee/my-tasks'),
+    NavItem(name: 'My tasks', icon: Icons.task_alt_rounded, path: '/employee/my-tasks'),
     NavItem(
       name: 'Attendance',
-      icon: Icons.calendar_today,
+      icon: Icons.calendar_today_rounded,
       path: '/employee/attendance',
     ),
     NavItem(
@@ -28,7 +28,7 @@ class DrawerNavItems {
   static List<NavGroup> getItems({bool isReportingManager = false}) {
     final groups = [
       const NavGroup(
-        title: 'MAIN',
+        title: 'Plan',
         items: [
           NavItem(
             name: 'Calendar',
@@ -38,60 +38,60 @@ class DrawerNavItems {
         ],
       ),
       const NavGroup(
-        title: 'TIME & ATTENDANCE',
+        title: 'Time off',
         items: [
           NavItem(
-            name: 'Leave Application',
+            name: 'Leave',
             icon: Icons.event_note_rounded,
             path: '/employee/leave-application',
           ),
           NavItem(
-            name: 'WFH Request',
+            name: 'Work from home',
             icon: Icons.home_work_rounded,
             path: '/employee/wfh-request',
           ),
         ],
       ),
       const NavGroup(
-        title: 'PAYROLL & FINANCE',
+        title: 'Money',
         items: [
           NavItem(
-            name: 'Loan Application',
+            name: 'Loans',
             icon: Icons.account_balance_rounded,
             path: '/employee/loan-application',
           ),
           NavItem(
-            name: 'Reimbursement',
+            name: 'Expense claims',
             icon: Icons.payments_rounded,
             path: '/employee/reimbursement',
           ),
         ],
       ),
       const NavGroup(
-        title: 'WORKSPACE',
+        title: 'Office',
         items: [
           NavItem(
-            name: 'Seat Booking',
+            name: 'Book a seat',
             icon: Icons.event_seat_rounded,
             path: '/employee/seat-booking',
           ),
           NavItem(
-            name: 'Room Booking',
+            name: 'Book a room',
             icon: Icons.meeting_room_rounded,
             path: '/employee/room-booking',
           ),
           NavItem(
-            name: 'Asset Requests',
+            name: 'Assets and supplies',
             icon: Icons.inventory_2_rounded,
             path: '/employee/asset-requests',
           ),
         ],
       ),
       const NavGroup(
-        title: 'RESOURCES',
+        title: 'Resources',
         items: [
           NavItem(
-            name: 'Learning Corner',
+            name: 'Learning corner',
             icon: Icons.school_rounded,
             path: '/employee/learning-corner',
           ),
@@ -112,22 +112,22 @@ class DrawerNavItems {
     if (isReportingManager) {
       groups.add(
         const NavGroup(
-          title: 'TEAM MANAGEMENT',
+          title: 'My team',
           items: [
             NavItem(
-              name: 'Reportees',
+              name: 'Team members',
               icon: Icons.people_alt_rounded,
               path: '/employee/reportees',
             ),
             NavItem(
-              name: 'Assign Task',
+              name: 'Assign tasks',
               icon: Icons.assignment_rounded,
               path: '/employee/assign-task',
               isConditional: true,
             ),
             NavItem(
-              name: 'Leave Request',
-              icon: Icons.send_rounded,
+              name: 'Leave requests',
+              icon: Icons.event_available_rounded,
               path: '/employee/leave-request',
               isConditional: true,
             ),

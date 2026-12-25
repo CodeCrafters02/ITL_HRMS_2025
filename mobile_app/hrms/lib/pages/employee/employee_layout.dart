@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
 import '../../theme/app_stitch_theme.dart';
-import '../../widgets/session_dialogs.dart';
+import '../../utils/text.dart';
+import '../../widgets/app_header.dart';
+import '../../widgets/page_states.dart';
 import '../../services/employee_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/auth_service.dart';
@@ -10,7 +13,6 @@ import '../../services/fcm_service.dart';
 import '../../services/storage_service.dart';
 import '../../models/profile_model.dart';
 import '../../providers/chat_scope.dart';
-import '../../utils/performance_helper.dart';
 import '../../widgets/optimized_image.dart';
 import '../../widgets/demo_mode_indicator.dart';
 import 'employee_dashboard_page.dart';
@@ -30,13 +32,12 @@ class EmployeeLayout extends StatefulWidget {
   State<EmployeeLayout> createState() => _EmployeeLayoutState();
 }
 
-class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObserver {
+class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObserver, SafeState {
   int _currentIndex = 0;
   bool _isReportingManager = false;
   bool _isDemoMode = false;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   EmployeeProfile? _profile;
-  bool _isLoadingProfile = true;
 
   @override
   void initState() {
@@ -161,7 +162,6 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
       final response = await EmployeeService.getEmployeeProfile();
       if (mounted) {
         setState(() {
-          _isLoadingProfile = false;
           if (response.success) {
             _profile = response.data;
           }
@@ -170,16 +170,9 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
     } catch (e) {
       if (mounted) {
         setState(() {
-          _isLoadingProfile = false;
         });
       }
     }
-  }
-
-  String _getInitials(String? firstName, String? lastName) {
-    final first = firstName?.isNotEmpty == true ? firstName![0] : '';
-    final last = lastName?.isNotEmpty == true ? lastName![0] : '';
-    return (first + last).toUpperCase();
   }
 
   @override
@@ -252,63 +245,23 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
   }
 
   Widget _buildProfileAvatar() {
-    return GestureDetector(
-      onTap: () {
-        Navigator.pushNamed(context, '/employee/profile');
-      },
-      child: Container(
-        margin: const EdgeInsets.only(left: 8),
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppStitchTheme.primary, Color(0xFF8B5CF6)],
+    final name = '${_profile?.firstName ?? ''} ${_profile?.lastName ?? ''}'.trim();
+    return Semantics(
+      button: true,
+      label: 'My profile',
+      excludeSemantics: true,
+      child: InkResponse(
+        radius: 28,
+        onTap: () => Navigator.pushNamed(context, '/employee/profile'),
+        child: Container(
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+          child: OptimizedAvatar(
+            radius: 20,
+            imageUrl: _profile?.photo,
+            initials: name.isEmpty ? '' : initialsOf(name),
+            backgroundColor: AppStitchTheme.primary,
           ),
-          border: Border.all(color: Colors.white, width: 2),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.1),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
-            ),
-          ],
         ),
-        child: _isLoadingProfile
-            ? const Center(
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                  ),
-                ),
-              )
-            : _profile?.photo != null && _profile!.photo!.isNotEmpty
-            ? OptimizedImage(
-                imageUrl: _profile!.photo!,
-                width: 40,
-                height: 40,
-                fit: BoxFit.cover,
-                shape: BoxShape.circle,
-                memCacheWidth: 80,
-                memCacheHeight: 80,
-                errorWidget: _buildInitialsWidget(),
-              )
-            : _buildInitialsWidget(),
-      ),
-    );
-  }
-
-  Widget _buildInitialsWidget() {
-    final initials = _profile != null ? _getInitials(_profile!.firstName, _profile!.lastName) : 'E';
-    return Center(
-      child: Text(
-        initials.isEmpty ? 'E' : initials,
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
       ),
     );
   }
@@ -340,96 +293,21 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
           onItemTap: _onDrawerItemTap,
         ),
         body: StitchBackground(
-          enableAnimations: PerformanceHelper.enableParticles,
+          living: _currentIndex == 0,
           child: SafeArea(
             child: Column(
               children: [
                 // Demo Mode Indicator (shown only when in demo mode)
                 if (_isDemoMode) const DemoModeIndicator(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 1),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppStitchTheme.primary.withValues(alpha: 0.06),
-                          blurRadius: 20,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        // Menu button
-                        _GlassIconButton(
-                          icon: Icons.menu_rounded,
-                          onTap: () => _scaffoldKey.currentState?.openDrawer(),
-                        ),
-                        const SizedBox(width: 8),
-                        _GlassIconButton(icon: Icons.home_rounded, onTap: () => goHome(context)),
-                        const Spacer(),
-                        // Center branding — logo with subtle glow
-                        Flexible(
-                          flex: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  AppStitchTheme.primary.withValues(alpha: 0.12),
-                                  AppStitchTheme.primary.withValues(alpha: 0.04),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: AppStitchTheme.primary.withValues(alpha: 0.15),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Image.asset(
-                                  'assets/logo/app_logo.png',
-                                  height: 22,
-                                  errorBuilder: (context, error, stackTrace) => Icon(
-                                    Icons.people_alt_rounded,
-                                    size: 20,
-                                    color: AppStitchTheme.primary.withValues(alpha: 0.8),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    'PEOPLE SUITE',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 1.5,
-                                      color: AppStitchTheme.lightOnSurface.withValues(alpha: 0.85),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const Spacer(),
-                        // Outlook + Notification + Profile
-                        const _GlassOutlookButton(),
-                        const SizedBox(width: 8),
-                        const _GlassNotificationButton(),
-                        const SizedBox(width: 8),
-                        _buildProfileAvatar(),
-                      ],
-                    ),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+                  child: AppHeader(
+                    title: const ['People Suite', 'My tasks', 'Attendance', 'Payslips'][_currentIndex],
+                    leading: RoundIconButton(icon: Icons.menu_rounded, tooltip: 'Menu', onTap: () => _scaffoldKey.currentState?.openDrawer()),
+                    actions: [const _GlassOutlookButton(), const _GlassNotificationButton(), _buildProfileAvatar()],
                   ),
                 ),
-                Expanded(child: _getPage(_currentIndex)),
+                Expanded(child: Reveal(key: ValueKey(_currentIndex), child: _getPage(_currentIndex))),
               ],
             ),
           ),
@@ -440,31 +318,7 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
   }
 }
 
-/// A frosted-glass circular icon button for the header bar.
-class _GlassIconButton extends StatelessWidget {
-  const _GlassIconButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.1),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        child: Icon(icon, color: AppStitchTheme.lightOnSurface, size: 21),
-      ),
-    );
-  }
-}
-
-/// Notification button styled to match the glassmorphic header.
+/// Notification button with the unread count.
 class _GlassNotificationButton extends StatefulWidget {
   const _GlassNotificationButton();
 
@@ -472,7 +326,7 @@ class _GlassNotificationButton extends StatefulWidget {
   State<_GlassNotificationButton> createState() => _GlassNotificationButtonState();
 }
 
-class _GlassNotificationButtonState extends State<_GlassNotificationButton> {
+class _GlassNotificationButtonState extends State<_GlassNotificationButton> with SafeState {
   int _badgeCount = 0;
 
   @override
@@ -501,52 +355,15 @@ class _GlassNotificationButtonState extends State<_GlassNotificationButton> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return RoundIconButton(
+      icon: Icons.notifications_outlined,
+      tooltip: 'Notifications',
+      badge: _badgeCount,
       onTap: () {
         Navigator.pushNamed(context, '/employee/notifications');
         NotificationService.updateLastSeen('notifications');
         _updateBadge();
       },
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.1),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Icon(Icons.notifications_outlined, color: AppStitchTheme.lightOnSurface, size: 21),
-            if (_badgeCount > 0)
-              Positioned(
-                top: 6,
-                right: 6,
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEF4444),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
-                  ),
-                  constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                  child: Center(
-                    child: Text(
-                      _badgeCount > 99 ? '99+' : _badgeCount.toString(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 8,
-                        fontWeight: FontWeight.w900,
-                        height: 1,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -559,7 +376,7 @@ class _GlassOutlookButton extends StatefulWidget {
   State<_GlassOutlookButton> createState() => _GlassOutlookButtonState();
 }
 
-class _GlassOutlookButtonState extends State<_GlassOutlookButton> {
+class _GlassOutlookButtonState extends State<_GlassOutlookButton> with SafeState {
   Timer? _timer;
 
   @override
@@ -577,48 +394,14 @@ class _GlassOutlookButtonState extends State<_GlassOutlookButton> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => openOutlookInbox(context),
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: 0.1),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        child: ValueListenableBuilder<OutlookInbox?>(
-          valueListenable: OutlookService.inbox,
-          builder: (context, inbox, _) {
-            final unread = inbox?.connected == true ? inbox!.unreadCount : 0;
-            return Stack(
-              alignment: Alignment.center,
-              children: [
-                const Icon(Icons.mail_outline_rounded, color: outlookBlue, size: 21),
-                if (unread > 0)
-                  Positioned(
-                    top: 6,
-                    right: 4,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: outlookBlue,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
-                      ),
-                      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                      child: Center(
-                        child: Text(
-                          unread > 99 ? '99+' : '$unread',
-                          style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.w900, height: 1),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
+    return ValueListenableBuilder<OutlookInbox?>(
+      valueListenable: OutlookService.inbox,
+      builder: (context, inbox, _) => RoundIconButton(
+        icon: Icons.mail_outline_rounded,
+        tooltip: 'Outlook inbox',
+        color: outlookBlue,
+        badge: inbox?.connected == true ? inbox!.unreadCount : 0,
+        onTap: () => openOutlookInbox(context),
       ),
     );
   }

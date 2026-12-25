@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
 import '../../../theme/app_stitch_theme.dart';
 import '../../../widgets/glass_chrome.dart';
 import '../../../widgets/stitch_background.dart';
@@ -18,7 +20,7 @@ class PmsAppraisalTab extends StatefulWidget {
   State<PmsAppraisalTab> createState() => _PmsAppraisalTabState();
 }
 
-class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
+class _PmsAppraisalTabState extends State<PmsAppraisalTab> with SafeState {
   String _seg = 'forms';
   bool _loading = true;
   String? _error;
@@ -110,11 +112,11 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
     return Column(
       children: [
         Container(
-          color: Lc.bar,
+          color: Colors.transparent,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Segmented<String>(
             items: [
-              ('forms', pending > 0 ? 'Forms · $pending' : 'Forms'),
+              ('forms', pending > 0 ? 'Forms ($pending)' : 'Forms'),
               ('history', 'History'),
               ('ext', 'Extensions'),
             ],
@@ -125,7 +127,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
         const Divider(height: 1, color: Lc.line),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: Pc.primary, strokeWidth: 2.5))
+              ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
               : _error != null
               ? SingleChildScrollView(
                   child: ErrorRetry(message: _error!, onRetry: _load),
@@ -180,10 +182,10 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: const Text(
-                      'ACTIVE CYCLE',
+                      'Current review',
                       style: TextStyle(
                         color: Color(0xFF5EEAD4),
-                        fontSize: 10.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.8,
                       ),
@@ -207,8 +209,8 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
               ),
               const SizedBox(height: 2),
               Text(
-                '${fmtDate(c['start_date'])} – ${fmtDate(c['end_date'])}',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12.5),
+                '${fmtDate(c['start_date'])} to ${fmtDate(c['end_date'])}',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontSize: 12.5),
               ),
               const SizedBox(height: 12),
               ClipRRect(
@@ -251,19 +253,12 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
       'manager' => 'Manager review',
       _ => 'Peer review',
     };
-    final sub = [t['designation'], t['department']].where((x) => '${x ?? ''}'.isNotEmpty).join(' · ');
+    final sub = [t['designation'], t['department']].where((x) => '${x ?? ''}'.isNotEmpty).join(', ');
     return LmsCard(
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 3,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(Lc.r)),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -322,7 +317,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
                       height: 42,
                     ).copyWith(foregroundColor: const WidgetStatePropertyAll(Lc.success)),
                     icon: const Icon(Icons.check_circle_rounded, size: 18),
-                    label: const Text('Submitted · View responses'),
+                    label: const Text('View my answers'),
                   )
                 else
                   FilledButton(
@@ -441,7 +436,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
     if (!mounted) return;
     lmsToast(
       context,
-      r.success ? 'Extension request sent' : r.message ?? 'Failed to submit request',
+      r.success ? 'Extension request sent' : r.message ?? 'That did not work. Try again.',
       error: !r.success,
     );
     if (r.success) _load();
@@ -510,7 +505,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
                                     children: [
                                       Text(
                                         Pc.roleLabel(r),
-                                        style: TextStyle(fontSize: 11, color: Pc.role(r), fontWeight: FontWeight.w700),
+                                        style: TextStyle(fontSize: 12, color: Pc.role(r), fontWeight: FontWeight.w700),
                                       ),
                                       Text(
                                         scores[r]?.toStringAsFixed(1) ?? '—',
@@ -637,7 +632,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(l, style: const TextStyle(fontSize: 11, color: Lc.faint)),
+        Text(l, style: const TextStyle(fontSize: 12, color: Lc.faint)),
         Text(
           v,
           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Lc.text),
@@ -688,7 +683,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> {
     if (!mounted) return;
     lmsToast(
       context,
-      r.success ? 'Extension request sent' : r.message ?? 'Failed to submit request',
+      r.success ? 'Extension request sent' : r.message ?? 'That did not work. Try again.',
       error: !r.success,
     );
     if (r.success) _load();
@@ -718,7 +713,7 @@ class _AppraisalFormPage extends StatefulWidget {
   State<_AppraisalFormPage> createState() => _AppraisalFormPageState();
 }
 
-class _AppraisalFormPageState extends State<_AppraisalFormPage> {
+class _AppraisalFormPageState extends State<_AppraisalFormPage> with SafeState {
   final Map<int, num> _ans = {};
   bool _saving = false;
 
@@ -736,7 +731,7 @@ class _AppraisalFormPageState extends State<_AppraisalFormPage> {
     );
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!r.success) return lmsToast(context, r.message ?? 'Failed to submit', error: true);
+    if (!r.success) return lmsToast(context, r.message ?? 'That did not work. Try again.', error: true);
     HapticFeedback.mediumImpact();
     lmsToast(context, '${widget.title} submitted');
     Navigator.pop(context, true);
@@ -852,7 +847,7 @@ class _AppraisalFormPageState extends State<_AppraisalFormPage> {
                     ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
                     : Text(
                         '${i + 1}',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Lc.muted),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.muted),
                       ),
               ),
               const SizedBox(width: 10),
@@ -942,7 +937,7 @@ class _ExtensionSheet extends StatefulWidget {
   State<_ExtensionSheet> createState() => _ExtensionSheetState();
 }
 
-class _ExtensionSheetState extends State<_ExtensionSheet> {
+class _ExtensionSheetState extends State<_ExtensionSheet> with SafeState {
   late DateTime _when = widget.current.add(const Duration(days: 1)).isAfter(widget.cycleEnd)
       ? widget.cycleEnd
       : widget.current.add(const Duration(days: 1));

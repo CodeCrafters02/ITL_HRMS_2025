@@ -12,14 +12,14 @@ class DayTypePill extends StatelessWidget {
   static Color colorFor(String type) {
     switch (type) {
       case 'holiday':
-        return const Color(0xFF0EA5E9);
+        return const Color(0xFF0369A1);
       case 'weekly_off':
         return const Color(0xFF64748B);
       case 'leave':
       case 'half_day_leave':
-        return const Color(0xFFF59E0B);
+        return const Color(0xFFB45309);
       default:
-        return const Color(0xFF10B981);
+        return const Color(0xFF047857);
     }
   }
 
@@ -51,7 +51,7 @@ class DayTypePill extends StatelessWidget {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              info.type != 'working' && info.detail.isNotEmpty ? '${labelFor(info)} · ${info.detail}' : labelFor(info),
+              info.type != 'working' && info.detail.isNotEmpty ? '${labelFor(info)}, ${info.detail}' : labelFor(info),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color),
@@ -63,7 +63,7 @@ class DayTypePill extends StatelessWidget {
   }
 }
 
-/// Compact TODAY card with the day-type pill, used when there is no hours progress to show (holiday, weekly off, leave).
+/// Compact card for today with the day-type pill, used when there is no hours progress to show (holiday, weekly off, leave).
 class DayTypeBanner extends StatelessWidget {
   const DayTypeBanner({super.key, required this.info});
 
@@ -77,8 +77,8 @@ class DayTypeBanner extends StatelessWidget {
       child: Row(
         children: [
           const Text(
-            'TODAY',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppStitchTheme.lightOnSurfaceMuted),
+            'Today',
+            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface),
           ),
           const SizedBox(width: 10),
           Flexible(child: DayTypePill(info: info)),

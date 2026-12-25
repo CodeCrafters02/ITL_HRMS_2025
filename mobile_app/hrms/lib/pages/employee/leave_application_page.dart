@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/status_pill.dart';
+import '../../utils/text.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import '../../models/leave_model.dart';
 import '../../services/employee_service.dart';
 import '../../theme/app_stitch_theme.dart';
@@ -14,13 +18,12 @@ class LeaveApplicationPage extends StatefulWidget {
   State<LeaveApplicationPage> createState() => _LeaveApplicationPageState();
 }
 
-class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
+class _LeaveApplicationPageState extends State<LeaveApplicationPage> with SafeState {
   List<LeaveType> _leaveTypes = [];
   List<AppliedLeave> _appliedLeaves = [];
   bool _isLoading = true;
   bool _isRefreshing = false;
   String? _error;
-  DateTime _lastRefresh = DateTime.now();
 
   @override
   void initState() {
@@ -87,7 +90,6 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
         if (response.success && response.data != null) {
           setState(() {
             _appliedLeaves = response.data!;
-            _lastRefresh = DateTime.now();
           });
         } else if (!response.success) {
           setState(() {
@@ -109,7 +111,7 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
       _isRefreshing = true;
     });
 
-    await _fetchAppliedLeaves();
+    await Future.wait([_fetchLeaveTypes(), _fetchAppliedLeaves()]);
 
     if (mounted) {
       setState(() {
@@ -132,8 +134,7 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
     );
 
     if (result == true && mounted) {
-      // Refresh applied leaves after successful submission
-      await _fetchAppliedLeaves();
+      await Future.wait([_fetchLeaveTypes(), _fetchAppliedLeaves()]);
     }
   }
 
@@ -141,21 +142,21 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Cancel Leave'),
+        title: const Text('Cancel this leave?'),
         content: const Text(
-          'Are you sure to cancel? This will delete from Leave Request in reporting manager also.',
+          'Your manager will no longer see this request.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('No'),
+            child: const Text('Keep it'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(
               foregroundColor: Colors.red,
             ),
-            child: const Text('Yes, Cancel'),
+            child: const Text('Cancel leave'),
           ),
         ],
       ),
@@ -168,15 +169,10 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
           if (response.success) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(response.message ?? 'Leave cancelled successfully'),
-                behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                margin: const EdgeInsets.all(16),
+                content: Text(response.message ?? 'Leave cancelled'),
               ),
             );
-            await _fetchAppliedLeaves();
+            await Future.wait([_fetchLeaveTypes(), _fetchAppliedLeaves()]);
           } else {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -189,7 +185,7 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Error: ${e.toString()}'),
+              content: Text('No connection. Check your internet and try again.'),
             ),
           );
         }
@@ -201,20 +197,6 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
     return value == value.truncateToDouble() ? value.toInt().toString() : value.toString();
   }
 
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'approved':
-        return const Color(0xFF10B981); // Green
-      case 'rejected':
-        return const Color(0xFFEF4444); // Red
-      case 'pending':
-        return const Color(0xFF2563EB); // Blue
-      case 'cancelled':
-        return const Color(0xFFF59E0B); // Orange
-      default:
-        return const Color(0xFF6B7280);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -226,25 +208,12 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
               children: [
-                GlassCard(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_ios_new_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Leave Application',
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                        ),
-                      ),
-                      IconButton(
+                AppHeader(
+title: 'Leave',
+subtitle: 'Your balance and requests',
+showBackButton: true,
+actions: [
+IconButton(
                         onPressed: _isRefreshing ? null : _refreshAppliedLeaves,
                         icon: _isRefreshing
                             ? const SizedBox(
@@ -254,13 +223,12 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
                               )
                             : const Icon(Icons.refresh_rounded),
                       ),
-                    ],
-                  ),
-                ),
+],
+),
                 const SizedBox(height: 12),
                 Expanded(
                   child: _isLoading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const PageSkeleton()
                       : _error != null && _appliedLeaves.isEmpty
                           ? _buildErrorState()
                           : RefreshIndicator(
@@ -287,57 +255,14 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
         backgroundColor: AppStitchTheme.primary,
         icon: const Icon(Icons.add, color: Colors.white),
         label: const Text(
-          'Apply',
+          'Ask for leave',
           style: TextStyle(color: Colors.white),
         ),
       ),
     );
   }
 
-  Widget _buildErrorState() {
-    return Center(
-      child: GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFFEF4444).withValues(alpha: 0.10),
-                border: Border.all(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.20),
-                ),
-              ),
-              child: const Icon(
-                Icons.error_outline_rounded,
-                color: Color(0xFFEF4444),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _fetchData,
-                child: const Text('Retry'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildErrorState() => EmptyState.error(title: 'Could not load your leave', message: 'Check your connection and try again.', onAction: _fetchData);
 
   Widget _buildLeaveTypesSection() {
     if (_leaveTypes.isEmpty) {
@@ -364,104 +289,50 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Available leave types',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w900,
-                color: AppStitchTheme.lightOnSurface,
-              ),
-        ),
-        const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 1.0,
-          ),
-          itemCount: _leaveTypes.length,
-          itemBuilder: (context, index) {
-            return _buildLeaveTypeCard(_leaveTypes[index]);
+        Text('Days you have left', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 18)),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, box) {
+            final perRow = MediaQuery.textScalerOf(context).scale(10) > 13 || box.maxWidth < 300 ? 1 : (box.maxWidth > 560 ? 3 : 2);
+            final width = (box.maxWidth - 12 * (perRow - 1)) / perRow;
+            return Wrap(spacing: 12, runSpacing: 12, children: [for (final l in _leaveTypes) SizedBox(width: width, child: _buildLeaveTypeCard(l))]);
           },
         ),
       ],
     );
   }
 
-  Widget _buildLeaveTypeCard(LeaveType leaveType) {
+  Widget _buildLeaveTypeCard(LeaveType l) {
+    final t = Theme.of(context).textTheme;
+    final total = (l.periodTotal ?? l.count.toDouble()) + l.carriedIn;
+    final color = l.isPaid ? AppStitchTheme.primary : AppStitchTheme.lightOnSurfaceVariant;
     return GlassCard(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.max,
         children: [
+          Text(l.leaveName, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(_formatDays(l.remainingCount), style: t.headlineMedium?.copyWith(fontSize: 32, height: 1.1, fontWeight: FontWeight.w900, color: color)),
+              const SizedBox(width: 6),
+              Flexible(child: Text('of ${_formatDays(total)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(borderRadius: BorderRadius.circular(9), child: LinearProgressIndicator(value: total > 0 ? (l.remainingCount / total).clamp(0.0, 1.0) : 0, minHeight: 7, color: color)),
+          const SizedBox(height: 8),
           Text(
-            leaveType.leaveName,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w900,
-                  color: AppStitchTheme.lightOnSurface,
-                  fontSize: 13,
-                ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 6),
-          _buildLeaveInfoRow(
-            leaveType.periodLabel.isEmpty ? 'Total' : 'Total (${leaveType.periodLabel})',
-            _formatDays(leaveType.periodTotal ?? leaveType.count.toDouble()),
-          ),
-          if (leaveType.carriedIn > 0)
-            _buildLeaveInfoRow('Carried fwd', _formatDays(leaveType.carriedIn)),
-          _buildLeaveInfoRow('Used', _formatDays(leaveType.usedCount)),
-          _buildLeaveInfoRow('Remaining', _formatDays(leaveType.remainingCount)),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: AppStitchTheme.lightOutline.withValues(alpha: 0.65),
-              ),
-            ),
-            child: Text(
-              leaveType.isPaid ? 'Paid' : 'Unpaid',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: leaveType.isPaid
-                    ? const Color(0xFF10B981)
-                    : const Color(0xFFEF4444),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLeaveInfoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 1.5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            '$label:',
-            style: TextStyle(
-              fontSize: 13,
-              color: AppStitchTheme.lightOnSurfaceMuted,
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: AppStitchTheme.lightOnSurface,
-            ),
+            [
+              '${_formatDays(l.usedCount)} used',
+              if (l.carriedIn > 0) '${_formatDays(l.carriedIn)} carried over',
+              if (!l.isPaid) 'unpaid',
+              if (l.periodLabel.isNotEmpty) 'for ${l.periodLabel}',
+            ].join(', '),
+            style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant),
           ),
         ],
       ),
@@ -470,215 +341,60 @@ class _LeaveApplicationPageState extends State<LeaveApplicationPage> {
 
   Widget _buildAppliedLeavesSection() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'My applied leaves',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: AppStitchTheme.lightOnSurface,
-                  ),
-            ),
-            Text(
-              'Last updated: ${DateFormat('HH:mm:ss').format(_lastRefresh)}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppStitchTheme.lightOnSurfaceMuted,
-                  ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
+        Text('Your requests', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 18)),
+        const SizedBox(height: 10),
         if (_appliedLeaves.isEmpty)
-          GlassCard(
-            padding: const EdgeInsets.all(18),
-            child: Center(
-              child: Text(
-                'No leave applications yet',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: AppStitchTheme.lightOnSurfaceMuted,
-                    ),
-              ),
-            ),
-          )
+          const GlassCard(child: EmptyState(icon: Icons.beach_access_rounded, title: 'No requests yet', message: 'Ask for leave and see the answer here.', color: AppStitchTheme.kpiLeaves))
         else
-          ..._appliedLeaves.asMap().entries.map((entry) {
-            final index = entry.key;
-            final leave = entry.value;
-            return _buildAppliedLeaveCard(leave, index);
-          }),
+          for (final l in _appliedLeaves) _buildAppliedLeaveCard(l),
       ],
     );
   }
 
-  Widget _buildAppliedLeaveCard(AppliedLeave leave, int index) {
+  Widget _buildAppliedLeaveCard(AppliedLeave leave) {
+    final t = Theme.of(context).textTheme;
+    const muted = AppStitchTheme.lightOnSurfaceVariant;
+    final rejected = leave.status == 'Rejected' && (leave.rejectionReason ?? '').isNotEmpty;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
-        padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.60),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: AppStitchTheme.lightOutline.withValues(alpha: 0.65),
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    '${index + 1}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppStitchTheme.lightOnSurface,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      leave.leaveTypeName ?? 'Leave Type #${leave.leaveType}',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            color: AppStitchTheme.lightOnSurface,
-                          ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${DateFormat('MMM dd, yyyy').format(DateTime.parse(leave.fromDate))} - ${DateFormat('MMM dd, yyyy').format(DateTime.parse(leave.toDate))}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                          ),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: leave.leaveDuration == 'half_day'
-                            ? const Color(0xFFF59E0B).withValues(alpha: 0.12)
-                            : const Color(0xFF2563EB).withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: leave.leaveDuration == 'half_day'
-                              ? const Color(0xFFF59E0B).withValues(alpha: 0.35)
-                              : const Color(0xFF2563EB).withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: Text(
-                        leave.leaveDuration == 'half_day' ? 'Half Day' : 'Full Day',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: leave.leaveDuration == 'half_day'
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF2563EB),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: _getStatusColor(leave.status).withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: _getStatusColor(leave.status).withValues(alpha: 0.3),
-                    width: 1,
-                  ),
-                ),
-                child: Text(
-                  leave.status,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _getStatusColor(leave.status),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF9FAFB),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
+        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Reason:',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF6B7280),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(sayRange(leave.fromDate, leave.toDate), style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                      Text('${leave.leaveTypeName ?? 'Leave'}${leave.leaveDuration == 'half_day' ? ', half day' : ''}', style: t.bodyMedium?.copyWith(color: muted)),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  leave.reason,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-                if (leave.status == 'Rejected' && (leave.rejectionReason ?? '').isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'Rejected: ${leave.rejectionReason}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFEF4444),
-                    ),
-                  ),
-                ],
+                const SizedBox(width: 8),
+                StatusPill(leave.status),
               ],
             ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Applied on: ${DateFormat('MMM d, yyyy').format(DateTime.parse(leave.createdAt))}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF6B7280),
-                ),
-              ),
-              if (leave.status == 'Pending' || leave.status == 'Approved')
-                TextButton(
-                  onPressed: () => _handleCancelLeave(leave.id),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  ),
-                  child: const Text('Cancel'),
-                ),
-            ],
-          ),
-        ],
-      ),
+            if (leave.reason.isNotEmpty) ...[const SizedBox(height: 10), Text(leave.reason, style: t.bodyMedium?.copyWith(height: 1.45))],
+            if (rejected) ...[const SizedBox(height: 6), Text('Why it was rejected: ${leave.rejectionReason}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.danger, fontWeight: FontWeight.w600))],
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(child: Text('Asked on ${sayDate(leave.createdAt)}', style: t.bodySmall?.copyWith(color: muted))),
+                if (leave.status == 'Pending' || leave.status == 'Approved')
+                  TextButton(onPressed: () => _handleCancelLeave(leave.id), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Cancel leave'))
+                else
+                  const SizedBox(height: 32),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

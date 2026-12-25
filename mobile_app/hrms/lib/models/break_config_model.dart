@@ -32,11 +32,11 @@ class BreakConfig {
   String get displayName {
     switch (breakChoice) {
       case 'meal_break':
-        return 'Meal Break';
+        return 'Meal break';
       case 'short_break':
-        return 'Short Break';
+        return 'Short break';
       case 'dont_disturb':
-        return 'Do Not Disturb';
+        return 'Do not disturb';
       default:
         return breakChoice.replaceAll('_', ' ').split(' ').map((word) {
           return word.isEmpty

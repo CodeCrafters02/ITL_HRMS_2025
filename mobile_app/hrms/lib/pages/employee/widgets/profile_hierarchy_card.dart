@@ -60,9 +60,9 @@ class ProfileHierarchyCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  label.toUpperCase(),
+                  label,
                   style: TextStyle(
-                    fontSize: 9,
+                    fontSize: 12,
                     fontWeight: FontWeight.w800,
                     color: AppStitchTheme.lightOnSurfaceMuted,
                     letterSpacing: 0.5,
@@ -100,7 +100,7 @@ class ProfileHierarchyCard extends StatelessWidget {
                         child: Text(
                           rep.name,
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: AppStitchTheme.primary.withValues(alpha: 0.8),
                           ),
@@ -129,7 +129,7 @@ class ProfileHierarchyCard extends StatelessWidget {
         'name': hierarchy.higherAuthority!.employeeName ?? hierarchy.higherAuthority!.level,
         'level': hierarchy.higherAuthority!.level,
         'designation': hierarchy.higherAuthority!.designation,
-        'color': const Color(0xFFF59E0B), // Orange
+        'color': const Color(0xFFB45309), // Orange
         'isLast': false,
         'reportees': null,
       });
@@ -142,7 +142,7 @@ class ProfileHierarchyCard extends StatelessWidget {
         'name': hierarchy.reportingManager!.name,
         'level': hierarchy.reportingManager!.level,
         'designation': hierarchy.reportingManager!.designation,
-        'color': const Color(0xFF10B981), // Green
+        'color': const Color(0xFF047857), // Green
         'isLast': false,
         'reportees': hierarchy.reportingManager!.reportees,
       });
@@ -171,7 +171,7 @@ class ProfileHierarchyCard extends StatelessWidget {
               Text(
                 'Reporting Hierarchy',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w800,
                       color: AppStitchTheme.lightOnSurface,
                     ),
               ),
@@ -198,7 +198,7 @@ class ProfileHierarchyCard extends StatelessWidget {
             Text(
               'YOUR REPORTEES',
               style: TextStyle(
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
                 color: AppStitchTheme.lightOnSurfaceMuted,
                 letterSpacing: 0.5,
@@ -230,7 +230,7 @@ class ProfileHierarchyCard extends StatelessWidget {
                       Text(
                         rep.designation,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: AppStitchTheme.primary.withValues(alpha: 0.6),
                         ),

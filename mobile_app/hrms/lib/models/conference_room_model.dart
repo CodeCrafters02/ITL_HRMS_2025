@@ -42,6 +42,8 @@ class ConferenceBooking {
   final String purpose;
   final String status;
   final int employee;
+  final String employeeName;
+  final bool isMine;
   final ConferenceRoomDetails roomDetails;
 
   ConferenceBooking({
@@ -52,6 +54,8 @@ class ConferenceBooking {
     required this.purpose,
     required this.status,
     required this.employee,
+    this.employeeName = '',
+    this.isMine = false,
     required this.roomDetails,
   });
 
@@ -63,6 +67,8 @@ class ConferenceBooking {
         purpose: (json['purpose'] ?? '').toString(),
         status: (json['status'] ?? '').toString(),
         employee: (json['employee'] as num?)?.toInt() ?? 0,
+        employeeName: ((json['employee_details'] as Map?)?['name'] ?? '').toString(),
+        isMine: json['is_mine'] == true,
         roomDetails: ConferenceRoomDetails.fromJson(
           (json['room_details'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{},
         ),

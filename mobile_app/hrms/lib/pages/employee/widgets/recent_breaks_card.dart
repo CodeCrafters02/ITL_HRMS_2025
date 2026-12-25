@@ -25,7 +25,7 @@ class RecentBreaksCard extends StatelessWidget {
             children: [
               const Icon(
                 Icons.coffee,
-                color: Color(0xFFF59E0B),
+                color: Color(0xFFB45309),
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -103,7 +103,7 @@ class RecentBreaksCard extends StatelessWidget {
                 children: [
                   const Icon(
                     Icons.coffee,
-                    color: Color(0xFFF59E0B),
+                    color: Color(0xFFB45309),
                     size: 18,
                   ),
                   const SizedBox(width: 8),
@@ -130,7 +130,7 @@ class RecentBreaksCard extends StatelessWidget {
                           child: Text(
                             '${breakItem.startTime} - ${breakItem.endTime ?? 'Active'}',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               color: AppStitchTheme.lightOnSurfaceMuted,
                             ),
                             maxLines: 1,

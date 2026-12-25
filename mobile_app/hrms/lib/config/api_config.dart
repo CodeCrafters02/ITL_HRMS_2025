@@ -20,6 +20,9 @@ class ApiConfig {
   /// Photos and private files are absolute links built by the server, which behind the proxy may say http:// (that
   /// Android/iOS refuse) or an internal host. Anything served by our own API (/files/, /media/ or the API host) is
   /// loaded from [baseUrl]; other images (external sites) are left as they are.
+  /// Asks for a whole list: the server sends only 10 items unless told otherwise.
+  static String whole(String url) => '$url${url.contains('?') ? '&' : '?'}page_size=100';
+
   static String fileUrl(String url) => rebaseFileUrl(url, baseUrl);
 
   static String rebaseFileUrl(String url, String apiBase) {
@@ -285,9 +288,10 @@ class ApiConfig {
     }
     if (status != null && status.isNotEmpty) qp['status'] = status;
     if (history != null) qp['history'] = history ? 'true' : 'false';
+    qp['page_size'] = '1000';
 
     final base = Uri.parse('$baseUrl$seatBookingsEndpoint');
-    final uri = base.replace(queryParameters: qp.isEmpty ? null : qp);
+    final uri = base.replace(queryParameters: qp);
     return uri.toString();
   }
 
@@ -301,7 +305,7 @@ class ApiConfig {
   static String conferenceRoomsUrl({required int floorId}) =>
       '$baseUrl$conferenceRoomsEndpoint?floor=$floorId';
   static String conferenceRoomBookingsUrl({String? date, int? floorId}) {
-    final qp = <String, String>{};
+    final qp = <String, String>{'page_size': '1000'};
     if (date != null && date.isNotEmpty) qp['date'] = date;
     if (floorId != null) qp['floor'] = floorId.toString();
     final base = Uri.parse('$baseUrl$conferenceRoomBookingsEndpoint');

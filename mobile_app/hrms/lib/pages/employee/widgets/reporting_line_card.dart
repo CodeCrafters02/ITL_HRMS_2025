@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import '../../../models/profile_model.dart';
 import '../../../models/reportee_model.dart';
 import '../../../theme/app_stitch_theme.dart';
@@ -59,12 +60,10 @@ class _ReportingLineCardState extends State<ReportingLineCard>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Header
-        _buildHeader(context, chain.length, reportees.length + hierarchyReportees.length),
-        const SizedBox(height: 16),
 
         // Reporting Manager section
         if (manager != null) ...[
-          _buildSectionLabel(context, 'REPORTING MANAGER', Icons.supervisor_account_rounded, const Color(0xFF0D9488)),
+          _buildSectionLabel(context, 'Your manager', Icons.supervisor_account_rounded, const Color(0xFF0F766E)),
           const SizedBox(height: 8),
           _ManagerCard(manager: manager),
           const SizedBox(height: 20),
@@ -95,7 +94,7 @@ class _ReportingLineCardState extends State<ReportingLineCard>
 
         // Reportees section
         if (reportees.isNotEmpty) ...[
-          _buildSectionLabel(context, 'MY REPORTEES (${reportees.length})', Icons.groups_rounded, const Color(0xFFE67E22)),
+          _buildSectionLabel(context, 'Your team (${reportees.length})', Icons.groups_rounded, const Color(0xFFC2410C)),
           const SizedBox(height: 8),
           ...reportees.asMap().entries.map((entry) {
             return _AnimatedEntry(
@@ -106,7 +105,7 @@ class _ReportingLineCardState extends State<ReportingLineCard>
             );
           }),
         ] else if (hierarchyReportees.isNotEmpty) ...[
-          _buildSectionLabel(context, 'MY REPORTEES (${hierarchyReportees.length})', Icons.groups_rounded, const Color(0xFFE67E22)),
+          _buildSectionLabel(context, 'Your team (${hierarchyReportees.length})', Icons.groups_rounded, const Color(0xFFC2410C)),
           const SizedBox(height: 8),
           ...hierarchyReportees.asMap().entries.map((entry) {
             return _AnimatedEntry(
@@ -136,48 +135,12 @@ class _ReportingLineCardState extends State<ReportingLineCard>
                 color: AppStitchTheme.primary.withValues(alpha: 0.4)),
           ),
           const SizedBox(height: 20),
-          Text('No Reporting Line', style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          Text('No team to show', style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface)),
           const SizedBox(height: 6),
-          Text('Your reporting line data is not available yet.',
+          Text('HR has not set your manager yet.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppStitchTheme.lightOnSurfaceMuted, fontSize: 13, height: 1.5)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader(BuildContext context, int chainLength, int reporteeCount) {
-    return GlassCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 44, height: 44,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: [AppStitchTheme.primary, AppStitchTheme.primary.withValues(alpha: 0.7)],
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(Icons.people_alt_rounded, color: Colors.white, size: 22),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('My Reporting Line', style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900, color: AppStitchTheme.lightOnSurface)),
-                const SizedBox(height: 2),
-                Text(
-                  '${chainLength > 0 ? '$chainLength in chain' : ''}${chainLength > 0 && reporteeCount > 0 ? ' · ' : ''}${reporteeCount > 0 ? '$reporteeCount reportee${reporteeCount == 1 ? '' : 's'}' : ''}',
-                  style: TextStyle(fontSize: 12, color: AppStitchTheme.lightOnSurfaceMuted, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -196,7 +159,7 @@ class _ReportingLineCardState extends State<ReportingLineCard>
           ),
           const SizedBox(width: 8),
           Text(label, style: TextStyle(
-            fontSize: 11, fontWeight: FontWeight.w900, color: color, letterSpacing: 0.5)),
+            fontSize: 12, fontWeight: FontWeight.w800, color: color, letterSpacing: 0.5)),
         ],
       ),
     );
@@ -236,16 +199,16 @@ class _TeamsStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = bucket == 'online'
-        ? const Color(0xFF22C55E)
+        ? const Color(0xFF15803D)
         : bucket == 'away'
-            ? const Color(0xFFF59E0B)
+            ? const Color(0xFFB45309)
             : bucket == 'dnd'
-                ? const Color(0xFFEF4444)
-                : const Color(0xFF94A3B8);
+                ? const Color(0xFFDC2626)
+                : const Color(0xFF64748B);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
       const SizedBox(width: 5),
-      Text('$label (Teams)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+      Text('$label in Teams', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
     ]);
   }
 }
@@ -265,10 +228,10 @@ class _ManagerCard extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: manager.photo == null || manager.photo!.isEmpty
-                  ? const LinearGradient(colors: [Color(0xFF0D9488), Color(0xFF0891B2)])
+                  ? const LinearGradient(colors: [Color(0xFF0F766E), Color(0xFF0E7490)])
                   : null,
               border: manager.photo != null && manager.photo!.isNotEmpty
-                  ? Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.2), width: 2)
+                  ? Border.all(color: const Color(0xFF0F766E).withValues(alpha: 0.2), width: 2)
                   : null,
             ),
             child: ClipOval(
@@ -294,10 +257,10 @@ class _ManagerCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                      color: const Color(0xFF0F766E).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(6)),
-                    child: const Text('MANAGER', style: TextStyle(
-                      fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.3)),
+                    child: const Text('Manager', style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F766E), letterSpacing: 0.3)),
                   ),
                 ]),
                 const SizedBox(height: 3),
@@ -345,25 +308,25 @@ class _ReportingChainNode extends StatefulWidget {
   State<_ReportingChainNode> createState() => _ReportingChainNodeState();
 }
 
-class _ReportingChainNodeState extends State<_ReportingChainNode> {
+class _ReportingChainNodeState extends State<_ReportingChainNode> with SafeState {
   bool _isPressed = false;
 
   Color get _accentColor {
     if (widget.isYou) return AppStitchTheme.primary;
     final t = widget.total > 1 ? widget.index / (widget.total - 1) : 0.0;
-    return Color.lerp(const Color(0xFFE67E22), const Color(0xFF0D9488), t)!;
+    return Color.lerp(const Color(0xFFC2410C), const Color(0xFF0F766E), t)!;
   }
 
   Color get _statusColor {
-    if (widget.node.isOnline) return const Color(0xFF22C55E);
-    if (widget.node.isAway) return const Color(0xFFF59E0B);
-    if (widget.node.isDnd) return const Color(0xFFEF4444);
-    return const Color(0xFF94A3B8);
+    if (widget.node.isOnline) return const Color(0xFF15803D);
+    if (widget.node.isAway) return const Color(0xFFB45309);
+    if (widget.node.isDnd) return const Color(0xFFDC2626);
+    return const Color(0xFF64748B);
   }
 
   String get _roleLabel {
-    if (widget.isYou) return 'YOU';
-    if (widget.index == 0) return 'TOP';
+    if (widget.isYou) return 'You';
+    if (widget.index == 0) return 'Top';
     return 'L${widget.index + 1}';
   }
 
@@ -437,7 +400,7 @@ class _ReportingChainNodeState extends State<_ReportingChainNode> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(color: _accentColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
-                                child: Text(_roleLabel, style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: _accentColor, letterSpacing: 0.3)),
+                                child: Text(_roleLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _accentColor, letterSpacing: 0.3)),
                               ),
                             ]),
                             const SizedBox(height: 3),
@@ -450,7 +413,7 @@ class _ReportingChainNodeState extends State<_ReportingChainNode> {
                                 Icon(Icons.business_rounded, size: 11, color: AppStitchTheme.lightOnSurfaceMuted.withValues(alpha: 0.6)),
                                 const SizedBox(width: 4),
                                 Flexible(child: Text(widget.node.department!,
-                                  style: TextStyle(fontSize: 11, color: AppStitchTheme.lightOnSurfaceMuted.withValues(alpha: 0.7)),
+                                  style: TextStyle(fontSize: 12, color: AppStitchTheme.lightOnSurfaceMuted.withValues(alpha: 0.7)),
                                   maxLines: 1, overflow: TextOverflow.ellipsis)),
                               ]),
                             ],
@@ -523,10 +486,10 @@ class _ReporteeTile extends StatelessWidget {
 
   Color get _statusColor {
     switch (reportee.statusBucket) {
-      case 'online': return const Color(0xFF22C55E);
-      case 'away': return const Color(0xFFF59E0B);
-      case 'dnd': return const Color(0xFFEF4444);
-      default: return const Color(0xFF94A3B8);
+      case 'online': return const Color(0xFF15803D);
+      case 'away': return const Color(0xFFB45309);
+      case 'dnd': return const Color(0xFFDC2626);
+      default: return const Color(0xFF64748B);
     }
   }
 
@@ -547,7 +510,7 @@ class _ReporteeTile extends StatelessWidget {
               width: 40, height: 40,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFE67E22).withValues(alpha: 0.3), width: 2)),
+                border: Border.all(color: const Color(0xFFC2410C).withValues(alpha: 0.3), width: 2)),
               child: ClipOval(
                 child: reportee.photo != null && reportee.photo!.isNotEmpty
                     ? OptimizedImage(imageUrl: reportee.photo!, fit: BoxFit.cover, placeholder: _placeholder())
@@ -572,15 +535,15 @@ class _ReporteeTile extends StatelessWidget {
                   const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(color: const Color(0xFF22C55E).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(4)),
-                    child: const Text('IN', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w900, color: Color(0xFF22C55E))),
+                    decoration: BoxDecoration(color: const Color(0xFF15803D).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(4)),
+                    child: const Text('In office', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF15803D))),
                   ),
                 ],
               ]),
               const SizedBox(height: 2),
               Text(
                 '${reportee.statusLabel} (Teams) · ${reportee.designationName ?? ''}${reportee.departmentName != null ? ' · ${reportee.departmentName}' : ''}',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppStitchTheme.lightOnSurfaceMuted),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppStitchTheme.lightOnSurfaceMuted),
                 maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
           )),
@@ -591,9 +554,9 @@ class _ReporteeTile extends StatelessWidget {
 
   Widget _placeholder() {
     return Container(
-      decoration: BoxDecoration(color: const Color(0xFFE67E22).withValues(alpha: 0.1), shape: BoxShape.circle),
+      decoration: BoxDecoration(color: const Color(0xFFC2410C).withValues(alpha: 0.1), shape: BoxShape.circle),
       child: Center(child: Text(reportee.initials,
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFFE67E22)))),
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFFC2410C)))),
     );
   }
 }
@@ -619,8 +582,8 @@ class _HierarchyReporteeTile extends StatelessWidget {
             width: 40, height: 40,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xFFE67E22).withValues(alpha: 0.1),
-              border: Border.all(color: const Color(0xFFE67E22).withValues(alpha: 0.3), width: 2)),
+              color: const Color(0xFFC2410C).withValues(alpha: 0.1),
+              border: Border.all(color: const Color(0xFFC2410C).withValues(alpha: 0.3), width: 2)),
             child: ClipOval(
               child: employee.photo != null && employee.photo!.isNotEmpty
                   ? OptimizedImage(
@@ -639,8 +602,8 @@ class _HierarchyReporteeTile extends StatelessWidget {
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface),
                 maxLines: 1, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 2),
-              Text('${employee.designation} · ${employee.level}',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppStitchTheme.lightOnSurfaceMuted),
+              Text('${employee.designation}, ${employee.level}',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppStitchTheme.lightOnSurfaceMuted),
                 maxLines: 1, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 3),
               _TeamsStatusChip(bucket: employee.statusBucket, label: employee.statusLabel),
@@ -655,7 +618,7 @@ class _HierarchyReporteeTile extends StatelessWidget {
     return Center(
       child: Text(
         _getInitials(employee.name),
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFFE67E22)),
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFFC2410C)),
       ),
     );
   }

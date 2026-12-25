@@ -120,8 +120,8 @@ class DashboardHeader extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: isCheckedIn
-                                      ? const Color(0xFF10B981)
-                                      : const Color(0xFF9CA3AF),
+                                      ? const Color(0xFF047857)
+                                      : const Color(0xFF64748B),
                                   border: Border.all(
                                     color: Colors.white,
                                     width: 2,
@@ -175,7 +175,7 @@ class DashboardHeader extends StatelessWidget {
                                     color: Colors.white.withValues(alpha: 0.55),
                                     borderRadius: BorderRadius.circular(16),
                                     border: Border.all(
-                                      color: const Color(0xFFF59E0B)
+                                      color: const Color(0xFFB45309)
                                           .withValues(alpha: 0.45),
                                     ),
                                   ),
@@ -220,7 +220,7 @@ class DashboardHeader extends StatelessWidget {
                             textStyle: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              fontFamily: 'monospace',
+                              fontFeatures: const [FontFeature.tabularFigures()],
                               color: AppStitchTheme.lightOnSurfaceVariant,
                             ),
                           ),
@@ -254,8 +254,8 @@ class DashboardHeader extends StatelessWidget {
                             onPressed: isLoading ? null : onCheckInOut,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: isCheckedIn
-                                  ? const Color(0xFFEF4444)
-                                  : const Color(0xFF10B981),
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFF047857),
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 24,
@@ -360,8 +360,8 @@ class DashboardHeader extends StatelessWidget {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: isCheckedIn
-                                    ? const Color(0xFF10B981)
-                                    : const Color(0xFF9CA3AF),
+                                    ? const Color(0xFF047857)
+                                    : const Color(0xFF64748B),
                                 border: Border.all(
                                   color: Colors.white,
                                   width: 2,
@@ -415,7 +415,7 @@ class DashboardHeader extends StatelessWidget {
                                   color: Colors.white.withValues(alpha: 0.55),
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
-                                    color: const Color(0xFFF59E0B)
+                                    color: const Color(0xFFB45309)
                                         .withValues(alpha: 0.45),
                                   ),
                                 ),
@@ -464,7 +464,7 @@ class DashboardHeader extends StatelessWidget {
                             textStyle: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              fontFamily: 'monospace',
+                              fontFeatures: const [FontFeature.tabularFigures()],
                               color: AppStitchTheme.lightOnSurfaceVariant,
                             ),
                           ),
@@ -497,8 +497,8 @@ class DashboardHeader extends StatelessWidget {
                             onPressed: isLoading ? null : onCheckInOut,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: isCheckedIn
-                                  ? const Color(0xFFEF4444)
-                                  : const Color(0xFF10B981),
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFF047857),
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 20,

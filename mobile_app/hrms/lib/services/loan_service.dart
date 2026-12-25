@@ -48,7 +48,7 @@ class LoanService {
     try {
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(
-          Uri.parse(ApiConfig.loanCategoriesUrl),
+          Uri.parse(ApiConfig.whole(ApiConfig.loanCategoriesUrl)),
           headers: await _getAuthHeaders(),
         ),
       );
@@ -137,7 +137,7 @@ class LoanService {
   static Future<ApiResponse<List<LoanApplication>>> getMyLoanApplications({String? status}) async {
     try {
       final uri = Uri.parse(ApiConfig.loanApplicationsUrl).replace(
-        queryParameters: status != null ? {'status': status} : null,
+        queryParameters: {'page_size': '100', if (status != null) 'status': status},
       );
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(uri, headers: await _getAuthHeaders()),

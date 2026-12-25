@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import 'package:intl/intl.dart';
 import '../../models/calendar_model.dart';
 import '../../services/employee_service.dart';
@@ -13,7 +16,7 @@ class HolidaysListPage extends StatefulWidget {
   State<HolidaysListPage> createState() => _HolidaysListPageState();
 }
 
-class _HolidaysListPageState extends State<HolidaysListPage> {
+class _HolidaysListPageState extends State<HolidaysListPage> with SafeState {
   List<CalendarEvent> _holidays = [];
   bool _isLoading = false;
   String? _error;
@@ -69,14 +72,11 @@ class _HolidaysListPageState extends State<HolidaysListPage> {
 
     final diff = target.difference(today).inDays;
 
-    if (diff == 0) return 'TODAY';
-    if (diff == 1) return 'TOMORROW';
-    return 'IN $diff DAYS';
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Tomorrow';
+    return 'In $diff days';
   }
 
-  String _formatDate(DateTime date) {
-    return DateFormat('EEE, MMM d').format(date);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,153 +100,48 @@ class _HolidaysListPageState extends State<HolidaysListPage> {
   }
 
   Widget _buildHeader() {
-    return GlassCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.arrow_back_rounded),
-            color: AppStitchTheme.lightOnSurface,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Upcoming Holidays',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: AppStitchTheme.lightOnSurface,
-                      ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${_holidays.length} upcoming',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppStitchTheme.kpiHolidays.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              Icons.celebration_outlined,
-              color: AppStitchTheme.kpiHolidays,
-              size: 24,
-            ),
-          ),
-        ],
+    return AppHeader(
+title: 'Holidays',
+subtitle: _holidays.isEmpty ? null : '${_holidays.length} coming up',
+showBackButton: true,
+);
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) return const PageSkeleton();
+    if (_error != null) return EmptyState.error(title: 'Could not load holidays', message: 'Check your connection and try again.', onAction: _fetchHolidays);
+    if (_holidays.isEmpty) {
+      return const EmptyState(icon: Icons.celebration_rounded, title: 'No holidays coming up', message: 'New holidays show up here when HR adds them.', color: AppStitchTheme.kpiHolidays);
+    }
+    return RefreshIndicator(
+      onRefresh: _fetchHolidays,
+      child: ListView.separated(
+        padding: const EdgeInsets.only(bottom: 24),
+        itemCount: _holidays.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (_, i) => _buildHolidayCard(_holidays[i]),
       ),
     );
   }
 
-  Widget _buildBody() {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (_error != null) {
-      return Center(
-        child: GlassCard(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline,
-                size: 48,
-                color: AppStitchTheme.lightOnSurfaceMuted,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                _error!,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppStitchTheme.lightOnSurfaceMuted,
-                    ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _fetchHolidays,
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_holidays.isEmpty) {
-      return Center(
-        child: GlassCard(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.celebration_outlined,
-                size: 48,
-                color: AppStitchTheme.lightOnSurfaceMuted.withValues(alpha: 0.5),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'No upcoming holidays',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: AppStitchTheme.lightOnSurfaceMuted,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return ListView.separated(
-      itemCount: _holidays.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final holiday = _holidays[index];
-        return _buildHolidayCard(holiday);
-      },
-    );
-  }
-
   Widget _buildHolidayCard(CalendarEvent holiday) {
-    final daysUntil = _getDaysUntil(holiday.date);
-    final formattedDate = _formatDate(holiday.date);
-
+    final t = Theme.of(context).textTheme;
     return GlassCard(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      padding: const EdgeInsets.all(14),
       child: Row(
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 58,
+            padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFFFFB74D),
-                  Color(0xFFF57C00),
-                ],
-              ),
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFD9580A), Color(0xFFB45309)]),
+              borderRadius: BorderRadius.circular(17),
             ),
-            child: const Icon(
-              Icons.wb_sunny_rounded,
-              color: Colors.white,
-              size: 26,
+            child: Column(
+              children: [
+                Text('${holiday.date.day}', style: const TextStyle(fontSize: 22, height: 1.1, fontWeight: FontWeight.w900, color: Colors.white)),
+                Text(DateFormat('MMM').format(holiday.date), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
+              ],
             ),
           ),
           const SizedBox(width: 14),
@@ -254,51 +149,13 @@ class _HolidaysListPageState extends State<HolidaysListPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  holiday.title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: AppStitchTheme.lightOnSurface,
-                      ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text(
-                      formattedDate,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppStitchTheme.lightOnSurfaceMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppStitchTheme.lightSurface.withValues(
-                          alpha: 0.5,
-                        ),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        daysUntil,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: AppStitchTheme.lightOnSurfaceMuted,
-                              fontSize: 10,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
+                Text(holiday.title, style: t.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w800)),
+                Text(DateFormat(holiday.date.year == DateTime.now().year ? 'EEEE' : 'EEEE, yyyy').format(holiday.date), style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          Text(_getDaysUntil(holiday.date), style: t.labelLarge?.copyWith(color: AppStitchTheme.kpiHolidays)),
         ],
       ),
     );

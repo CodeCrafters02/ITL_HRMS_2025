@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import '../config/api_config.dart';
@@ -103,29 +102,9 @@ class AssetService {
           results = [];
         }
 
-        // Debug: Log status values from API
-        if (kDebugMode && results.isNotEmpty) {
-          // Log first item's keys to see available fields
-          final firstItem = results.first as Map<String, dynamic>;
-          print('DEBUG: Available fields in API response: ${firstItem.keys.join(', ')}');
-          
-          for (var item in results.take(5)) {  // Log first 5 items
-            final json = item as Map<String, dynamic>;
-            final statusValue = json['status'] ?? json['request_status'] ?? json['approval_status'] ?? json['state'] ?? 'NULL';
-            print('DEBUG: Request ${json['request_number']} - Status: $statusValue');
-          }
-        }
-
         final requests = results
             .map((json) => AssetRequest.fromJson(json as Map<String, dynamic>))
             .toList();
-
-        // Debug: Log parsed status values
-        if (kDebugMode) {
-          for (var request in requests) {
-            print('DEBUG: Parsed Request ${request.requestNumber} - Status: ${request.status.displayName}');
-          }
-        }
 
         // Sort by created date desc
         requests.sort((a, b) => b.createdAt.compareTo(a.createdAt));

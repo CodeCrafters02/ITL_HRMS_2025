@@ -48,6 +48,7 @@ extension WFHRequestTypeExt on WFHRequestType {
 class WFHRequest {
   final int id;
   final WFHRequestType requestType;
+  final String employeeName;
   final String reason;
   final DateTime? fromDate;
   final DateTime? toDate;
@@ -59,6 +60,7 @@ class WFHRequest {
   WFHRequest({
     required this.id,
     required this.requestType,
+    this.employeeName = '',
     required this.reason,
     this.fromDate,
     this.toDate,
@@ -72,6 +74,7 @@ class WFHRequest {
     return WFHRequest(
       id: json['id'] ?? 0,
       requestType: WFHRequestTypeExt.fromApi(json['request_type'] ?? 'wfh'),
+      employeeName: json['employee_name'] ?? '',
       reason: json['reason'] ?? '',
       fromDate: json['from_date'] != null ? DateTime.tryParse(json['from_date']) : null,
       toDate: json['to_date'] != null ? DateTime.tryParse(json['to_date']) : null,

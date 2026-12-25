@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
+import '../../../widgets/page_states.dart' show PageSkeleton;
 
 import '../../../services/lms_service.dart' show Json;
 import '../../../services/pms_service.dart';
@@ -12,7 +14,7 @@ class PmsGoalsTab extends StatefulWidget {
   State<PmsGoalsTab> createState() => _PmsGoalsTabState();
 }
 
-class _PmsGoalsTabState extends State<PmsGoalsTab> {
+class _PmsGoalsTabState extends State<PmsGoalsTab> with SafeState {
   String _seg = 'mine';
   bool _loading = true;
   String? _error;
@@ -73,13 +75,13 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
     return Column(
       children: [
         Container(
-          color: Lc.bar,
+          color: Colors.transparent,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Segmented<String>(
             items: [
               ('mine', 'My KRAs'),
               ('map', 'Map KRAs'),
-              ('review', pendingReview > 0 ? 'Review · $pendingReview' : 'Review'),
+              ('review', pendingReview > 0 ? 'Review ($pendingReview)' : 'Review'),
             ],
             value: _seg,
             onChanged: (v) => setState(() => _seg = v),
@@ -88,7 +90,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
         const Divider(height: 1, color: Lc.line),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: Pc.primary, strokeWidth: 2.5))
+              ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
               : _error != null && _kras.isEmpty
               ? SingleChildScrollView(
                   child: ErrorRetry(message: _error!, onRetry: _load),
@@ -193,7 +195,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                     Center(
                       child: Text(
                         '$w%',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Lc.ink),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Lc.ink),
                       ),
                     ),
                   ],
@@ -234,11 +236,11 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if ('${k['target_description'] ?? ''}'.isNotEmpty) ...[
-                    const Text('TARGET', style: Lc.overline),
+                    const Text('Target', style: Lc.overline),
                     const SizedBox(height: 2),
                     Text('${k['target_description']}', style: const TextStyle(fontSize: 13, color: Lc.text)),
                   ],
-                  if ('${k['kra_description'] ?? ''}'.isNotEmpty) ...[
+                  if ('${k['kra_description'] ?? ''}'.isNotEmpty && '${k['kra_description']}' != '${k['target_description']}') ...[
                     if ('${k['target_description'] ?? ''}'.isNotEmpty) const SizedBox(height: 8),
                     Text('${k['kra_description']}', style: Lc.small),
                   ],
@@ -248,7 +250,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
           ],
           if (kpis.isNotEmpty) ...[
             const SizedBox(height: 12),
-            const Text('LINKED KPIs', style: Lc.overline),
+            const Text('Linked KPIs', style: Lc.overline),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -256,7 +258,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
               children: [
                 for (final p in kpis)
                   Pill(
-                    '${p['name']}${'${p['target_value'] ?? ''}'.isNotEmpty ? ' · ${p['target_value']}${p['measurement_unit'] ?? ''}' : ''}',
+                    '${p['name']}${'${p['target_value'] ?? ''}'.isNotEmpty ? ', ${p['target_value']}${p['measurement_unit'] ?? ''}' : ''}',
                     color: Pc.rolePeer,
                     icon: Icons.speed_rounded,
                   ),
@@ -349,7 +351,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                         children: [
                           Text('${k['kra_title']}', style: Lc.h3),
                           Text(
-                            '${PmsService.n(k['weightage'])}% weight${'${k['target_description'] ?? ''}'.isNotEmpty ? ' · ${k['target_description']}' : ''}',
+                            '${PmsService.n(k['weightage'])}% weight${'${k['target_description'] ?? ''}'.isNotEmpty ? ', ${k['target_description']}' : ''}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Lc.small,
@@ -418,7 +420,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                             Text('${m['description']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: Lc.small),
                           if (depts.isNotEmpty) ...[
                             const SizedBox(height: 4),
-                            Text(depts, style: const TextStyle(fontSize: 11, color: Lc.faint)),
+                            Text(depts, style: const TextStyle(fontSize: 12, color: Lc.faint)),
                           ],
                         ],
                       ),
@@ -428,8 +430,8 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                         ? const Pill('Mapped', color: Lc.success, icon: Icons.check_rounded)
                         : FilledButton(
                             onPressed: remaining <= 0 ? null : () => _map(m, remaining),
-                            style: pmsButton(height: 36).copyWith(
-                              minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+                            style: pmsButton(height: 44).copyWith(
+                              minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
                               padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
                             ),
                             child: const Text('Add', style: TextStyle(fontSize: 13)),
@@ -489,7 +491,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
     if (ok != true) return;
     final r = await PmsService.mapKra(masterId: PmsService.n(m['id']).toInt(), weightage: w, target: t);
     if (!mounted) return;
-    lmsToast(context, r.success ? 'KRA added' : r.message ?? 'Failed to add KRA', error: !r.success);
+    lmsToast(context, r.success ? 'KRA added' : r.message ?? 'That did not work. Try again.', error: !r.success);
     if (r.success) _load();
   }
 
@@ -515,7 +517,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
     final r = await PmsService.unmapKra(id);
     if (!mounted) return;
     setState(() => _busy = null);
-    lmsToast(context, r.success ? 'KRA removed' : r.message ?? 'Failed to remove KRA', error: !r.success);
+    lmsToast(context, r.success ? 'KRA removed' : r.message ?? 'That did not work. Try again.', error: !r.success);
     if (r.success) _load();
   }
 
@@ -536,9 +538,9 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              _filterChip('all', 'All · ${_review.length}'),
-              _filterChip('pending', 'Pending · $pending'),
-              _filterChip('reviewed', 'Reviewed · ${_review.length - pending}'),
+              _filterChip('all', 'All (${_review.length})'),
+              _filterChip('pending', 'Pending ($pending)'),
+              _filterChip('reviewed', 'Reviewed (${_review.length - pending})'),
             ],
           ),
         ),
@@ -578,7 +580,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                                   [
                                     g.first['employee_designation'],
                                     g.first['employee_department'],
-                                  ].where((x) => '${x ?? ''}'.isNotEmpty).join(' · '),
+                                  ].where((x) => '${x ?? ''}'.isNotEmpty).join(', '),
                                   style: Lc.small,
                                 ),
                               ],
@@ -604,9 +606,9 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
       selected: _reviewFilter == v,
       onSelected: (_) => setState(() => _reviewFilter = v),
       showCheckmark: false,
-      selectedColor: Lc.ink,
+      selectedColor: Lc.primary,
       backgroundColor: Lc.surface,
-      side: BorderSide(color: _reviewFilter == v ? Lc.ink : Lc.line),
+      side: BorderSide(color: _reviewFilter == v ? Lc.primary : Lc.line),
       labelStyle: TextStyle(
         color: _reviewFilter == v ? Colors.white : Lc.text,
         fontWeight: FontWeight.w600,
@@ -633,7 +635,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
                     style: const TextStyle(fontWeight: FontWeight.w600, color: Lc.text),
                   ),
                   Text(
-                    '${PmsService.n(k['weightage'])}% weight${'${k['target_description'] ?? ''}'.isNotEmpty ? ' · ${k['target_description']}' : ''}',
+                    '${PmsService.n(k['weightage'])}% weight${'${k['target_description'] ?? ''}'.isNotEmpty ? ', ${k['target_description']}' : ''}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Lc.small,
@@ -683,7 +685,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> {
     if (res == null) return;
     final r = await PmsService.evaluateKra(PmsService.n(k['id']).toInt(), res.$1, res.$2);
     if (!mounted) return;
-    lmsToast(context, r.success ? 'Evaluation submitted' : r.message ?? 'Failed to submit', error: !r.success);
+    lmsToast(context, r.success ? 'Evaluation submitted' : r.message ?? 'That did not work. Try again.', error: !r.success);
     if (r.success) onDone();
   }
 }
@@ -696,7 +698,7 @@ class _EvaluateSheet extends StatefulWidget {
   State<_EvaluateSheet> createState() => _EvaluateSheetState();
 }
 
-class _EvaluateSheetState extends State<_EvaluateSheet> {
+class _EvaluateSheetState extends State<_EvaluateSheet> with SafeState {
   double _score = 3;
   final _remarks = TextEditingController();
 
@@ -711,7 +713,7 @@ class _EvaluateSheetState extends State<_EvaluateSheet> {
     final k = widget.kra;
     return LmsSheet(
       title: 'Evaluate KRA',
-      subtitle: '${k['kra_title']}${k['employee_name'] != null ? ' · ${k['employee_name']}' : ''}',
+      subtitle: '${k['kra_title']}${k['employee_name'] != null ? ', ${k['employee_name']}' : ''}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -759,7 +761,7 @@ class _EvaluateSheetState extends State<_EvaluateSheet> {
           FilledButton(
             style: pmsButton(),
             onPressed: () => Navigator.pop(context, (_score, _remarks.text.trim())),
-            child: const Text('Submit evaluation'),
+            child: const Text('Save evaluation'),
           ),
         ],
       ),

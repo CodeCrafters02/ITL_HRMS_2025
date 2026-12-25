@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../services/outlook_service.dart';
 import '../../../theme/app_stitch_theme.dart';
+import '../../../widgets/glass_card.dart';
 import '../outlook_inbox_page.dart';
 
 const outlookBlue = Color(0xFF0078D4);
@@ -50,12 +52,13 @@ class OutlookMailTile extends StatelessWidget {
                               fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
                               color: AppStitchTheme.lightOnSurface)),
                     ),
+                    if (m.hasAttachments) const Icon(Icons.attach_file_rounded, size: 15, color: AppStitchTheme.lightOnSurfaceMuted, semanticLabel: 'Has an attachment'),
                     Text(OutlookService.formatTime(m.receivedAt),
-                        style: TextStyle(fontSize: 11, color: AppStitchTheme.lightOnSurfaceMuted)),
+                        style: TextStyle(fontSize: 12, color: AppStitchTheme.lightOnSurfaceMuted)),
                   ]),
                   const SizedBox(height: 2),
                   Text(
-                    '${m.isImportant ? '! ' : ''}${m.hasAttachments ? '📎 ' : ''}${m.subject}',
+                    '${m.isImportant ? 'Important: ' : ''}${m.subject}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -86,7 +89,7 @@ class OutlookStatusMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = inbox == null
-        ? (error ?? 'Loading mail…')
+        ? (error == null ? 'Loading mail' : 'Could not load your mail. Pull down to try again.')
         : !inbox!.connected
             ? 'Sign out and sign in again with Microsoft to see your Outlook inbox here.'
             : 'Your inbox is empty.';
@@ -105,7 +108,7 @@ class OutlookMailCard extends StatefulWidget {
   State<OutlookMailCard> createState() => _OutlookMailCardState();
 }
 
-class _OutlookMailCardState extends State<OutlookMailCard> {
+class _OutlookMailCardState extends State<OutlookMailCard> with SafeState {
   @override
   void initState() {
     super.initState();
@@ -118,13 +121,8 @@ class _OutlookMailCardState extends State<OutlookMailCard> {
       valueListenable: OutlookService.inbox,
       builder: (context, inbox, _) {
         final msgs = inbox?.connected == true ? inbox!.messages.take(5).toList() : const <OutlookMessage>[];
-        return Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppStitchTheme.primary.withValues(alpha: 0.10)),
-          ),
-          clipBehavior: Clip.antiAlias,
+        return GlassCard(
+          padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -133,7 +131,7 @@ class _OutlookMailCardState extends State<OutlookMailCard> {
                 child: Row(children: [
                   const Icon(Icons.mail_rounded, color: outlookBlue, size: 20),
                   const SizedBox(width: 8),
-                  Text('Outlook Inbox',
+                  Text('Outlook inbox',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppStitchTheme.lightOnSurface)),
                   if ((inbox?.unreadCount ?? 0) > 0) ...[
                     const SizedBox(width: 8),
@@ -141,7 +139,7 @@ class _OutlookMailCardState extends State<OutlookMailCard> {
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(color: outlookBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
                       child: Text('${inbox!.unreadCount} unread',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: outlookBlue)),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: outlookBlue)),
                     ),
                   ],
                   const Spacer(),

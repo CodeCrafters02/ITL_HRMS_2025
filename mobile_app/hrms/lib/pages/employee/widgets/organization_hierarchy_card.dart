@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import 'presence_card.dart';
 import '../../../models/profile_model.dart';
 import '../../../theme/app_stitch_theme.dart';
@@ -130,7 +131,7 @@ class _OrganizationHierarchyCardState extends State<OrganizationHierarchyCard>
           ),
           const SizedBox(height: 20),
           Text(
-            'No Hierarchy Data',
+            'No chart to show',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: AppStitchTheme.lightOnSurface,
@@ -138,7 +139,7 @@ class _OrganizationHierarchyCardState extends State<OrganizationHierarchyCard>
           ),
           const SizedBox(height: 6),
           Text(
-            'Organization hierarchy data is not available\nfor this company.',
+            'Your company has no chart yet.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppStitchTheme.lightOnSurfaceMuted,
@@ -164,8 +165,8 @@ class _OrganizationHierarchyCardState extends State<OrganizationHierarchyCard>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  Color(0xFF0D9488), // teal
-                  Color(0xFF0891B2), // cyan
+                  Color(0xFF0F766E), // teal
+                  Color(0xFF0E7490), // cyan
                 ],
               ),
               borderRadius: BorderRadius.circular(14),
@@ -178,15 +179,15 @@ class _OrganizationHierarchyCardState extends State<OrganizationHierarchyCard>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Organization Chart',
+                  'Company chart',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w800,
                         color: AppStitchTheme.lightOnSurface,
                       ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$totalPeople people in the org tree',
+                  '$totalPeople ${totalPeople == 1 ? 'person' : 'people'}',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppStitchTheme.lightOnSurfaceMuted,
@@ -197,31 +198,17 @@ class _OrganizationHierarchyCardState extends State<OrganizationHierarchyCard>
             ),
           ),
           // Expand/Collapse all button
-          GestureDetector(
-            onTap: () {
-              setState(() {
-                if (_expandedNodes.length > widget.hierarchy.roots.length) {
-                  _expandedNodes.clear();
-                  _autoExpandToUser();
-                } else {
-                  _expandAll(widget.hierarchy.roots);
-                }
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppStitchTheme.lightOutline.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                _expandedNodes.length > widget.hierarchy.roots.length
-                    ? Icons.unfold_less_rounded
-                    : Icons.unfold_more_rounded,
-                size: 20,
-                color: AppStitchTheme.lightOnSurfaceMuted,
-              ),
-            ),
+          IconButton(
+            onPressed: () => setState(() {
+              if (_expandedNodes.length > widget.hierarchy.roots.length) {
+                _expandedNodes.clear();
+                _autoExpandToUser();
+              } else {
+                _expandAll(widget.hierarchy.roots);
+              }
+            }),
+            tooltip: _expandedNodes.length > widget.hierarchy.roots.length ? 'Close all teams' : 'Open all teams',
+            icon: Icon(_expandedNodes.length > widget.hierarchy.roots.length ? Icons.unfold_less_rounded : Icons.unfold_more_rounded),
           ),
         ],
       ),
@@ -317,26 +304,26 @@ class _OrgTreeTile extends StatefulWidget {
   State<_OrgTreeTile> createState() => _OrgTreeTileState();
 }
 
-class _OrgTreeTileState extends State<_OrgTreeTile> {
+class _OrgTreeTileState extends State<_OrgTreeTile> with SafeState {
   bool _isPressed = false;
 
   Color get _depthColor {
     const colors = [
       Color(0xFF7C3AED), // violet
       Color(0xFF2563EB), // blue
-      Color(0xFF0D9488), // teal
-      Color(0xFF059669), // emerald
-      Color(0xFFD97706), // amber
+      Color(0xFF0F766E), // teal
+      Color(0xFF047857), // emerald
+      Color(0xFFB45309), // amber
       Color(0xFFDC2626), // red
     ];
     return colors[widget.depth % colors.length];
   }
 
   Color get _statusColor {
-    if (widget.node.isOnline) return const Color(0xFF22C55E);
-    if (widget.node.isAway) return const Color(0xFFF59E0B);
-    if (widget.node.isDnd) return const Color(0xFFEF4444);
-    return const Color(0xFF94A3B8);
+    if (widget.node.isOnline) return const Color(0xFF15803D);
+    if (widget.node.isAway) return const Color(0xFFB45309);
+    if (widget.node.isDnd) return const Color(0xFFDC2626);
+    return const Color(0xFF64748B);
   }
 
   @override
@@ -374,7 +361,7 @@ class _OrgTreeTileState extends State<_OrgTreeTile> {
                   decoration: BoxDecoration(
                     color: widget.isYou
                         ? AppStitchTheme.primary.withValues(alpha: 0.06)
-                        : Colors.white.withValues(alpha: 0.6),
+                        : Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: widget.isYou
@@ -419,11 +406,11 @@ class _OrgTreeTileState extends State<_OrgTreeTile> {
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: const Text(
-                                      'YOU',
+                                      'You',
                                       style: TextStyle(
                                         color: Colors.white,
-                                        fontSize: 8,
-                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
                                         letterSpacing: 0.3,
                                       ),
                                     ),
@@ -435,7 +422,7 @@ class _OrgTreeTileState extends State<_OrgTreeTile> {
                             Text(
                               widget.node.designation,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: AppStitchTheme.lightOnSurfaceMuted,
                               ),
@@ -463,7 +450,7 @@ class _OrgTreeTileState extends State<_OrgTreeTile> {
                                 Text(
                                   '${widget.node.children!.length}',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w800,
                                     color: _depthColor,
                                   ),
@@ -598,10 +585,10 @@ class EmployeeDetailModal extends StatelessWidget {
   });
 
   Color get _statusColor {
-    if (node.isOnline) return const Color(0xFF22C55E);
-    if (node.isAway) return const Color(0xFFF59E0B);
-    if (node.isDnd) return const Color(0xFFEF4444);
-    return const Color(0xFF94A3B8);
+    if (node.isOnline) return const Color(0xFF15803D);
+    if (node.isAway) return const Color(0xFFB45309);
+    if (node.isDnd) return const Color(0xFFDC2626);
+    return const Color(0xFF64748B);
   }
 
   String get _statusLabel {
@@ -641,7 +628,7 @@ class EmployeeDetailModal extends StatelessWidget {
                   end: Alignment.bottomRight,
                   colors: [
                     AppStitchTheme.primary.withValues(alpha: 0.08),
-                    const Color(0xFF0D9488).withValues(alpha: 0.06),
+                    const Color(0xFF0F766E).withValues(alpha: 0.06),
                   ],
                 ),
                 borderRadius: BorderRadius.circular(20),
@@ -705,7 +692,7 @@ class EmployeeDetailModal extends StatelessWidget {
                             _statusLabel,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 9,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -718,7 +705,7 @@ class EmployeeDetailModal extends StatelessWidget {
                   Text(
                     node.name,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w800,
                           color: AppStitchTheme.lightOnSurface,
                         ),
                     textAlign: TextAlign.center,
@@ -744,13 +731,13 @@ class EmployeeDetailModal extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     node.teamsStatus != null
-                        ? 'Live from Microsoft Teams: ${node.teamsStatus}'
-                        : 'No Teams data from server - showing stored status',
+                        ? 'Status from Microsoft Teams'
+                        : 'Status from People Suite',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: node.teamsStatus != null ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                      color: AppStitchTheme.lightOnSurfaceVariant,
                     ),
                   ),
                 ],
@@ -782,7 +769,7 @@ class EmployeeDetailModal extends StatelessWidget {
                       Icons.business_rounded,
                       'Department',
                       node.department!,
-                      const Color(0xFF0D9488),
+                      const Color(0xFF0F766E),
                     ),
                   if (node.email != null)
                     _buildDetailRow(
@@ -796,9 +783,9 @@ class EmployeeDetailModal extends StatelessWidget {
                     _buildDetailRow(
                       context,
                       Icons.phone_rounded,
-                      'Mobile',
+                      'Phone',
                       node.mobile!,
-                      const Color(0xFF059669),
+                      const Color(0xFF047857),
                     ),
                 ],
               ),
@@ -847,7 +834,7 @@ class EmployeeDetailModal extends StatelessWidget {
                     label,
                     style: TextStyle(
                       color: AppStitchTheme.lightOnSurfaceMuted,
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

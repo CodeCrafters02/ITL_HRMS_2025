@@ -1,5 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../widgets/status_pill.dart';
+import '../../utils/text.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/app_header.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../models/profile_model.dart';
 import '../../services/employee_service.dart';
@@ -16,7 +21,7 @@ class ProfileEditPage extends StatefulWidget {
   State<ProfileEditPage> createState() => _ProfileEditPageState();
 }
 
-class _ProfileEditPageState extends State<ProfileEditPage> {
+class _ProfileEditPageState extends State<ProfileEditPage> with SafeState {
   final _formKey = GlobalKey<FormState>();
   bool _isSaving = false;
 
@@ -63,18 +68,12 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
   }
 
   Future<void> _pickDate() async {
-    final initial = DateTime.tryParse(_dobCtrl.text) ?? DateTime(1990);
+    final initial = DateTime.tryParse(_dobCtrl.text) ?? DateTime(1995);
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(1950),
       lastDate: DateTime.now(),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(primary: AppStitchTheme.primary),
-        ),
-        child: child!,
-      ),
     );
     if (picked != null) {
       setState(() => _dobCtrl.text =
@@ -95,14 +94,14 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error picking file: ${e.toString()}')),
+          const SnackBar(content: Text('Could not open that file. Try another one.')),
         );
       }
     }
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSaving || !_formKey.currentState!.validate()) return;
 
     setState(() => _isSaving = true);
 
@@ -129,395 +128,143 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
 
     if (response.success && response.data != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile updated successfully')),
+        const SnackBar(content: Text('Details saved')),
       );
       Navigator.pop(context, response.data);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(response.message ?? 'Failed to update profile'),
-          backgroundColor: Colors.red.shade400,
-        ),
+        SnackBar(content: Text((response.message ?? '').isEmpty || response.message!.startsWith('Network') || response.message!.contains('Exception') ? 'Could not save. Check your connection and try again.' : response.message!)),
       );
     }
   }
 
+  bool get _changed {
+    final p = widget.profile;
+    bool diff(TextEditingController c, String? was) => c.text.trim() != (was ?? '').trim();
+    return _aadharCardFile != null ||
+        _panCardFile != null ||
+        diff(_firstNameCtrl, p.firstName) ||
+        diff(_middleNameCtrl, p.middleName) ||
+        diff(_lastNameCtrl, p.lastName) ||
+        diff(_mobileCtrl, p.mobile) ||
+        diff(_dobCtrl, p.dateOfBirth) ||
+        diff(_tempAddressCtrl, p.temporaryAddress) ||
+        diff(_permAddressCtrl, p.permanentAddress) ||
+        diff(_aadharNoCtrl, p.aadharNo) ||
+        diff(_panNoCtrl, p.panNo);
+  }
+
+  Future<void> _leave() async {
+    final nav = Navigator.of(context);
+    if (!_isSaving && !_changed) return nav.pop();
+    if (_isSaving) return;
+    final drop = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Leave without saving?'),
+        content: const Text('Your changes will be lost.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Leave')),
+        ],
+      ),
+    );
+    if (drop == true && mounted) nav.pop();
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: StitchBackground(
-        child: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: GlassCard(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: _isSaving ? null : () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _leave();
+        },
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: StitchBackground(
+            child: SafeArea(
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  children: [
+                    const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 0), child: AppHeader(title: 'Edit my details', showBackButton: true)),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          _group('About you', [
+                            _field('First name', _firstNameCtrl, needed: true),
+                            _field('Middle name', _middleNameCtrl),
+                            _field('Last name', _lastNameCtrl, needed: true),
+                            _field('Phone', _mobileCtrl, keyboard: TextInputType.phone),
+                            PickerField(label: 'Date of birth', value: _dobCtrl.text.isEmpty ? null : sayDate(_dobCtrl.text), onTap: _pickDate),
+                            const SizedBox(height: 6),
+                            Text(_payslipPasswordHint(_dobCtrl.text), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+                          ]),
+                          _group('Address', [_field('Current address', _tempAddressCtrl, lines: 3), _field('Permanent address', _permAddressCtrl, lines: 3)]),
+                          _group('Identity documents', [
+                            _field('Aadhaar number', _aadharNoCtrl, keyboard: TextInputType.number),
+                            _file('Aadhaar card', widget.profile.aadharCard, _aadharCardFile, (f) => _aadharCardFile = f),
+                            const SizedBox(height: 16),
+                            _field('PAN', _panNoCtrl, caps: TextCapitalization.characters),
+                            _file('PAN card', widget.profile.panCard, _panCardFile, (f) => _panCardFile = f),
+                          ]),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          'Edit Profile',
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: AppStitchTheme.lightOnSurface,
-                              ),
-                        ),
-                      ),
-                      if (_isSaving)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppStitchTheme.primary,
-                          ),
-                        )
-                      else
-                        TextButton(
-                          onPressed: _save,
-                          child: Text(
-                            'Save',
-                            style: TextStyle(
-                              color: AppStitchTheme.primary,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                    ),
+                    Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: SizedBox(width: double.infinity, child: BusyButton(label: 'Save details', busy: _isSaving, onPressed: _save))),
+                  ],
                 ),
               ),
-              Expanded(
-                child: Form(
-                  key: _formKey,
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                    children: [
-                      _SectionCard(
-                        icon: Icons.person_outline_rounded,
-                        title: 'Personal Information',
-                        children: [
-                          _buildField('First Name', _firstNameCtrl,
-                              icon: Icons.badge_outlined,
-                              validator: (v) =>
-                                  (v == null || v.trim().isEmpty) ? 'Required' : null),
-                          _buildField('Middle Name', _middleNameCtrl,
-                              icon: Icons.badge_outlined),
-                          _buildField('Last Name', _lastNameCtrl,
-                              icon: Icons.badge_outlined,
-                              validator: (v) =>
-                                  (v == null || v.trim().isEmpty) ? 'Required' : null),
-                          _buildField('Mobile', _mobileCtrl,
-                              icon: Icons.phone_android_rounded,
-                              keyboardType: TextInputType.phone),
-                          _buildDateField(),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _SectionCard(
-                        icon: Icons.home_outlined,
-                        title: 'Address',
-                        children: [
-                          _buildField('Temporary Address', _tempAddressCtrl,
-                              icon: Icons.map_outlined, maxLines: 2),
-                          _buildField('Permanent Address', _permAddressCtrl,
-                              icon: Icons.home_work_outlined, maxLines: 2),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _SectionCard(
-                        icon: Icons.credit_card_outlined,
-                        title: 'Documents',
-                        children: [
-                          _buildField('Aadhar Number', _aadharNoCtrl,
-                              icon: Icons.credit_card_outlined,
-                              keyboardType: TextInputType.number),
-                          _buildFilePicker(
-                            label: 'Aadhar Card',
-                            icon: Icons.file_present_outlined,
-                            existingUrl: widget.profile.aadharCard,
-                            selectedFile: _aadharCardFile,
-                            onPick: () => _pickFile('Aadhar Card', (f) {
-                              setState(() => _aadharCardFile = f);
-                            }),
-                          ),
-                          const SizedBox(height: 8),
-                          _buildField('PAN Number', _panNoCtrl,
-                              icon: Icons.badge_outlined,
-                              keyboardType: TextInputType.text),
-                          _buildFilePicker(
-                            label: 'PAN Card',
-                            icon: Icons.file_present_outlined,
-                            existingUrl: widget.profile.panCard,
-                            selectedFile: _panCardFile,
-                            onPick: () => _pickFile('PAN Card', (f) {
-                              setState(() => _panCardFile = f);
-                            }),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
-    );
-  }
+      );
 
-  Widget _buildField(
-    String label,
-    TextEditingController controller, {
-    IconData? icon,
-    TextInputType keyboardType = TextInputType.text,
-    int maxLines = 1,
-    String? Function(String?)? validator,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: keyboardType,
-        maxLines: maxLines,
-        validator: validator,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppStitchTheme.lightOnSurface,
-            ),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: AppStitchTheme.lightOnSurfaceMuted,
-          ),
-          prefixIcon: icon != null
-              ? Icon(icon, size: 18, color: AppStitchTheme.primary)
-              : null,
-          filled: true,
-          fillColor: AppStitchTheme.primary.withValues(alpha: 0.04),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(
-              color: AppStitchTheme.lightOutline.withValues(alpha: 0.3),
-            ),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(
-              color: AppStitchTheme.lightOutline.withValues(alpha: 0.3),
-            ),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(
-              color: AppStitchTheme.primary,
-              width: 1.5,
-            ),
-          ),
-          errorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.red.shade400),
-          ),
-          focusedErrorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.red.shade400, width: 1.5),
-          ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+  Widget _group(String title, List<Widget> children) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GlassCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)), const SizedBox(height: 16), ...children]),
         ),
-      ),
-    );
-  }
+      );
 
-  /// The date of birth is also the payslip PDF password (DDMMYYYY).
+  Widget _field(String label, TextEditingController c, {bool needed = false, int lines = 1, TextInputType? keyboard, TextCapitalization caps = TextCapitalization.words}) => Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: TextFormField(
+          controller: c,
+          minLines: 1,
+          maxLines: lines,
+          keyboardType: keyboard ?? (lines > 1 ? TextInputType.multiline : null),
+          textCapitalization: caps,
+          decoration: InputDecoration(labelText: label),
+          validator: needed ? (v) => (v ?? '').trim().isEmpty ? 'Enter your ${label.toLowerCase()}' : null : null,
+        ),
+      );
+
+  /// The date of birth is also the payslip password.
   String _payslipPasswordHint(String dob) {
     final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(dob);
-    if (m == null) {
-      return 'Also your payslip PDF password, in DDMMYYYY format (e.g. 15 Aug 1995 -> 15081995). '
-          'Without it, payslips are not password-protected.';
-    }
-    return 'Also your payslip PDF password, in DDMMYYYY format: ${m.group(3)}${m.group(2)}${m.group(1)}';
+    return m == null ? 'This also becomes the password for your payslips. Without it, they have no password.' : 'This is also your payslip password: ${m.group(3)}${m.group(2)}${m.group(1)}';
   }
 
-  Widget _buildDateField() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        controller: _dobCtrl,
-        readOnly: true,
-        onTap: _pickDate,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppStitchTheme.lightOnSurface,
-            ),
-        decoration: InputDecoration(
-          labelText: 'Date of Birth',
-          helperText: _payslipPasswordHint(_dobCtrl.text),
-          helperMaxLines: 3,
-          labelStyle: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: AppStitchTheme.lightOnSurfaceMuted,
+  Widget _file(String label, String? existing, File? chosen, void Function(File) keep) {
+    final has = (existing ?? '').isNotEmpty && existing != '-';
+    final t = Theme.of(context).textTheme;
+    return Row(
+      children: [
+        IconTile(Icons.description_rounded, color: chosen != null || has ? AppStitchTheme.success : AppStitchTheme.lightOnSurfaceVariant, size: 42),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: t.titleSmall),
+              Text(chosen != null ? chosen.path.split(Platform.pathSeparator).last : (has ? 'Uploaded' : 'PDF or picture'), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySmall?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
+            ],
           ),
-          prefixIcon:
-              Icon(Icons.cake_outlined, size: 18, color: AppStitchTheme.primary),
-          suffixIcon:
-              Icon(Icons.calendar_today_rounded, size: 16, color: AppStitchTheme.primary),
-          filled: true,
-          fillColor: AppStitchTheme.primary.withValues(alpha: 0.04),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(
-              color: AppStitchTheme.lightOutline.withValues(alpha: 0.3),
-            ),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(
-              color: AppStitchTheme.lightOutline.withValues(alpha: 0.3),
-            ),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: AppStitchTheme.primary, width: 1.5),
-          ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         ),
-      ),
-    );
-  }
-
-  Widget _buildFilePicker({
-    required String label,
-    required IconData icon,
-    required String? existingUrl,
-    required File? selectedFile,
-    required VoidCallback onPick,
-  }) {
-    final hasExisting =
-        existingUrl != null && existingUrl.isNotEmpty && existingUrl != '-';
-    final fileName = selectedFile != null
-        ? selectedFile.path.split(Platform.pathSeparator).last
-        : null;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              color: AppStitchTheme.lightOnSurfaceMuted,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppStitchTheme.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, size: 18, color: AppStitchTheme.primary),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  fileName != null
-                      ? fileName
-                      : hasExisting
-                          ? 'Current file uploaded'
-                          : 'No file selected',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: fileName != null
-                            ? AppStitchTheme.primary
-                            : AppStitchTheme.lightOnSurfaceMuted,
-                      ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: onPick,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppStitchTheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: AppStitchTheme.primary.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Text(
-                    selectedFile != null ? 'Change' : hasExisting ? 'Replace' : 'Upload',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: AppStitchTheme.primary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final List<Widget> children;
-
-  const _SectionCard({
-    required this.icon,
-    required this.title,
-    required this.children,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassCard(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 20, color: AppStitchTheme.primary),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      color: AppStitchTheme.lightOnSurface,
-                    ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          ...children,
-        ],
-      ),
+        TextButton(onPressed: () => _pickFile(label, (f) => setState(() => keep(f))), child: Text(chosen != null || has ? 'Replace' : 'Upload')),
+      ],
     );
   }
 }

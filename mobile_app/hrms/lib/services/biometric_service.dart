@@ -1,69 +1,58 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:local_auth/error_codes.dart' as codes;
 import 'package:local_auth/local_auth.dart';
 
 import 'storage_service.dart';
 
+enum UnlockResult { unlocked, cancelled, tooManyTries, noScreenLock }
+
+/// Opens the app with whatever unlocks the phone: fingerprint, face, or its PIN, pattern or password.
 class BiometricService {
   BiometricService._();
 
-  static final LocalAuthentication _auth = LocalAuthentication();
+  @visibleForTesting
+  static LocalAuthentication auth = LocalAuthentication();
 
-  static Future<bool> isBiometricAvailable() async {
+  /// True when the phone has a screen lock of any kind.
+  static Future<bool> canLock() async {
+    if (kIsWeb) return false;
     try {
-      final supported = await _auth.isDeviceSupported();
-      if (!supported) {
-        return false;
-      }
-      return await _auth.canCheckBiometrics;
+      return await auth.isDeviceSupported();
     } catch (_) {
       return false;
     }
   }
 
-  static Future<String> biometricLabel() async {
+  /// "fingerprint, face or phone password", in the words of this phone.
+  static Future<String> waysToUnlock() async {
+    final apple = defaultTargetPlatform == TargetPlatform.iOS;
+    final password = apple ? 'phone passcode' : 'phone PIN, pattern or password';
     try {
-      final biometrics = await _auth.getAvailableBiometrics();
-      if (biometrics.contains(BiometricType.face)) {
-        return 'Face ID';
-      }
-      if (biometrics.contains(BiometricType.fingerprint)) {
-        return 'Fingerprint';
-      }
-      if (biometrics.contains(BiometricType.strong)) {
-        return 'Biometric';
-      }
-      return 'Biometric';
+      final found = await auth.getAvailableBiometrics();
+      if (found.isEmpty) return password;
+      if (apple) return found.contains(BiometricType.face) ? 'Face ID or $password' : 'Touch ID or $password';
+      return 'fingerprint, face, or $password';
     } catch (_) {
-      return 'Biometric';
+      return password;
     }
   }
 
-  static Future<bool> authenticate({String? reason}) async {
+  static Future<UnlockResult> unlock({String reason = 'Open People Suite'}) async {
     try {
-      return await _auth.authenticate(
-        localizedReason: reason ?? 'Unlock HRMS with Face ID or Fingerprint',
-        options: const AuthenticationOptions(
-          biometricOnly: true,
-          stickyAuth: true,
-          useErrorDialogs: true,
-        ),
+      final ok = await auth.authenticate(
+        localizedReason: reason,
+        options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
       );
-    } on PlatformException {
-      return false;
+      return ok ? UnlockResult.unlocked : UnlockResult.cancelled;
+    } on PlatformException catch (e) {
+      if (e.code == codes.lockedOut || e.code == codes.permanentlyLockedOut) return UnlockResult.tooManyTries;
+      return await canLock() ? UnlockResult.cancelled : UnlockResult.noScreenLock;
     } catch (_) {
-      return false;
+      return UnlockResult.cancelled;
     }
   }
 
-  static Future<bool> isEnabled() async {
-    return StorageService.isBiometricEnabled();
-  }
-
-  static Future<void> enableBiometricLogin() async {
-    await StorageService.setBiometricEnabled(true);
-  }
-
-  static Future<void> disableBiometricLogin() async {
-    await StorageService.setBiometricEnabled(false);
-  }
+  static Future<bool> isEnabled() => StorageService.isBiometricEnabled();
+  static Future<void> setEnabled(bool on) => StorageService.setBiometricEnabled(on);
 }

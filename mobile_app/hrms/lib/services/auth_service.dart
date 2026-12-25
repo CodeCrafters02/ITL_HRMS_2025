@@ -571,6 +571,9 @@ class AuthService {
         return true;
       }
 
+      // No connection, or the server is busy: keep the person signed in.
+      if (!_refreshRefused) return true;
+
       await logout();
       return false;
     } catch (e) {
@@ -611,7 +614,11 @@ class AuthService {
   }
 
   // Refresh token
+  /// True only when the server itself said the sign-in is no longer valid.
+  static bool _refreshRefused = false;
+
   static Future<ApiResponse<String>> refreshToken() async {
+    _refreshRefused = false;
     try {
       // Check if in demo mode
       if (await StorageService.isDemoMode()) {
@@ -625,6 +632,7 @@ class AuthService {
 
       final refreshToken = await StorageService.getRefreshToken();
       if (refreshToken == null) {
+        _refreshRefused = true;
         return ApiResponse(success: false, message: 'No refresh token found');
       }
 
@@ -656,6 +664,7 @@ class AuthService {
           data: newAccessToken,
         );
       } else {
+        _refreshRefused = const {400, 401, 403}.contains(response.statusCode);
         final error = jsonDecode(response.body);
         return ApiResponse(
           success: false,

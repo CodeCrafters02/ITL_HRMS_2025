@@ -43,7 +43,7 @@ class ReimbursementService {
     try {
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(
-          Uri.parse(ApiConfig.reimbursementCategoriesUrl),
+          Uri.parse(ApiConfig.whole(ApiConfig.reimbursementCategoriesUrl)),
           headers: await _getAuthHeaders(),
         ),
       );
@@ -74,10 +74,10 @@ class ReimbursementService {
     String? status,
   }) async {
     try {
-      final qp = <String, String>{};
+      final qp = <String, String>{'page_size': '100'};
       if (status != null && status.isNotEmpty) qp['status'] = status;
       final uri = Uri.parse(ApiConfig.reimbursementRequestsUrl)
-          .replace(queryParameters: qp.isEmpty ? null : qp);
+          .replace(queryParameters: qp);
 
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(uri, headers: await _getAuthHeaders()),

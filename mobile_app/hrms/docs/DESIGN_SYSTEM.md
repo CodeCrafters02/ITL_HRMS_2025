@@ -1,64 +1,47 @@
-# HRMS mobile app — design system
+# HRMS mobile app design system
 
-This document describes typography, color usage, and KPI card rules for the Flutter HRMS app (`mobile_app/hrms`). Implementation lives in `lib/theme/app_stitch_theme.dart` and dashboard widgets under `lib/pages/employee/`.
+The code is the source of truth: `lib/theme/app_stitch_theme.dart` (colours, type, buttons, fields) and `lib/widgets/`.
 
-## 1. Design principles
+## 1. Principles
 
-- Preserve the **glass + soft gradient** language (`GlassCard`, stitch-style background) and the **employee dashboard layout**: greeting → ready-for-day strip → 2×2 KPI grid → tabs → events / announcements → floating quick action.
-- KPIs must be **scannable at a glance**: one **semantic accent** per metric, consistent card shape and density, and **accessible contrast** on light frosted surfaces.
-- Do not rely on color alone: each KPI keeps a **distinct icon and label**.
+- A bright sky background with white rounded cards. No solid header band.
+- One blue for actions and selection. Green, amber and red only say how something is going, always with a word next to them.
+- Every page has three honest states: loading (`PageSkeleton`), nothing yet (`EmptyState`) and could not load (`EmptyState.error` with "Try again"). A failed load is never shown as "nothing yet".
+- A form stays open with what was typed until the server has saved it.
 
-## 2. Typography
+## 2. Type
 
-**Primary typeface: Plus Jakarta Sans** (via `google_fonts`, applied in `AppStitchTheme.lightTheme()` / `darkTheme()`). It is used for UI body, labels, and headings unless noted otherwise.
+Nunito, bundled with the app (`AppStitchTheme.font`). Use `Theme.of(context).textTheme`. Nothing below 12. Numbers that tick use tabular figures.
 
-| Role | Treatment |
-|------|-------------|
-| App body / labels | `Theme.of(context).textTheme` (Plus Jakarta Sans) |
-| KPI title | `bodyMedium`, weight 800, `AppStitchTheme.lightOnSurfaceMuted` |
-| KPI value | `titleMedium`, weight 900, KPI accent color; **tabular figures** where supported for stable digit width |
-| Greeting headline | `headlineSmall`, weight 900, tight letter-spacing |
-| Timers | `fontFamily: 'monospace'` on timer digits only |
+## 3. Colours
 
-**Optional later:** a second display family (e.g. Outfit or Sora) for marketing-style headlines only — not required for current screens.
+| Use | Hex | Constant |
+|-----|-----|----------|
+| Actions, selection | `#0062E0` | `primary` |
+| Tint behind icons | `#EBF2FD` | `brandTint` |
+| Approved, done | `#047857` | `success` |
+| Waiting | `#B45309` | `warning` |
+| Rejected, overdue | `#DC2626` | `danger` |
+| Second accent | `#7C3AED` | `violet` |
+| Page background | `#F3F8FF` | `lightScaffold` |
+| Text | `#0F1D33` | `lightOnSurface` |
+| Quieter text | `#475569` | `lightOnSurfaceVariant` |
 
-## 3. Color palette
+## 4. Shared pieces
 
-### Core (canonical)
+| Piece | File |
+|-------|------|
+| Page background, header, card | `stitch_background`, `app_header`, `glass_card` |
+| Loading, empty, failed | `page_states` |
+| Status and icon tile | `status_pill` (`isTight` moves the status under the text on narrow screens) |
+| Bottom sheets, date fields, tabs | `sheet_shell` |
+| Opening and saving files with the login | `file_actions` |
+| Dates and wording | `utils/text.dart` |
 
-| Token / usage | Hex | Notes |
-|---------------|-----|--------|
-| Primary | `#4B2BEE` | Buttons, links, selected nav |
-| Primary dim | `#3D24C4` | Dark theme secondary |
-| Accent blue | `#4285F4` | Glass gradient hint |
-| Light scaffold | `#E8ECF3` | Page background |
-| Light on-surface | `#1A2233` | Primary text |
-| Light on-surface muted | `#4A5568` | Secondary text |
-| Light on-surface variant | `#5C6578` | Tertiary |
-| Light outline | `#CBD5E1` | Borders |
+## 5. Wording
 
-Constants are defined on `AppStitchTheme` in Dart; prefer referencing the class rather than duplicating hex in widgets.
+Sentence case, plain verbs, no all-caps labels. A button says what it does ("Send request"). Dates read "4 Nov 2025".
 
-### KPI semantic accents
+## 6. Accessibility
 
-One hue per dashboard KPI. Use **full strength** for the icon; **~12% opacity** fill for the circular icon chip. Avoid solid full-card fills.
-
-| KPI | Semantic role | Accent hex | Dart constant |
-|-----|----------------|-------------|----------------|
-| Leaves | Time off / wellbeing | `#0F766E` | `AppStitchTheme.kpiLeaves` |
-| Holidays | Celebrations | `#B45309` | `AppStitchTheme.kpiHolidays` |
-| My tasks | Work queue | `#4338CA` | `AppStitchTheme.kpiTasks` |
-| Calendar | Schedule | `#0369A1` | `AppStitchTheme.kpiCalendar` |
-
-## 4. KPI card specification
-
-- **Structure:** `GlassCard` → row: **icon chip** (fixed size) | **title** (expanded) | **value** (end-aligned).
-- **Icon chip:** circle ~36–40px, background `accent.withValues(alpha: 0.12)`, icon `color: accent`.
-- **Interaction:** `InkWell` with border radius matching the card (e.g. 22).
-- **Loading:** value shows `—`; accent and chip remain for continuity.
-
-## 5. Accessibility
-
-- Icons and labels provide redundancy beyond color.
-- Amber (`kpiHolidays`) is chosen as a **darker** warm tone for better contrast on white/light glass; re-check if chip opacity or glass background changes significantly.
-- Prefer WCAG AA contrast for text that uses accent colors on light surfaces.
+Contrast of at least 4.5:1, touch targets of 44, icon buttons have a tooltip, animations stop when the phone asks for less motion, and pages are checked at 320 wide with 1.3 text size.

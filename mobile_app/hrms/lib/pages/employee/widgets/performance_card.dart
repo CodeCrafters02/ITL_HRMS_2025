@@ -33,7 +33,7 @@ class PerformanceCard extends StatelessWidget {
             children: [
               const Icon(
                 Icons.trending_up,
-                color: Color(0xFF10B981),
+                color: Color(0xFF047857),
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -103,7 +103,7 @@ class PerformanceCard extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 32,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF10B981),
+                          color: Color(0xFF047857),
                         ),
                       ),
                       const SizedBox(height: 4),

@@ -36,7 +36,7 @@ Future<bool> _confirm(
           Text(
             title,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w800,
                   color: AppStitchTheme.lightOnSurface,
                   letterSpacing: -0.5,
                 ),
@@ -92,9 +92,9 @@ Future<void> confirmExitApp(BuildContext context) async {
   final ok = await _confirm(
     context,
     icon: Icons.exit_to_app_rounded,
-    title: 'Exit App?',
-    message: 'Are you sure you want to exit the application?',
-    confirmLabel: 'Exit',
+    title: 'Close the app?',
+    message: 'You will stay signed in.',
+    confirmLabel: 'Close app',
   );
   if (ok) await SystemNavigator.pop();
 }
@@ -105,7 +105,7 @@ Future<void> confirmLogout(BuildContext context) async {
     context,
     icon: Icons.logout_rounded,
     title: 'Log out?',
-    message: 'You will need to sign in again to use the app.',
+    message: 'You will need to sign in again next time.',
     confirmLabel: 'Log out',
     color: const Color(0xFFDC2626),
   );

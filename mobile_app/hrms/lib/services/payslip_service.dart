@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
-import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -244,7 +243,7 @@ class PayslipService {
   static Future<ApiResponse<void>> sharePayslip(String filePath) async {
     try {
       final file = XFile(filePath);
-      final result = await SharePlus.instance.share(
+      await SharePlus.instance.share(
         ShareParams(
           files: [file],
           subject: 'My Payslip',

@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import '../../../theme/app_stitch_theme.dart';
 import '../../../widgets/glass_chrome.dart';
 import '../../../widgets/stitch_background.dart';
@@ -23,7 +24,7 @@ class CoursePlayerPage extends StatefulWidget {
   State<CoursePlayerPage> createState() => _CoursePlayerPageState();
 }
 
-class _CoursePlayerPageState extends State<CoursePlayerPage> {
+class _CoursePlayerPageState extends State<CoursePlayerPage> with SafeState {
   bool _loading = true, _saving = false;
   String? _error;
   Json _enr = const {};
@@ -350,12 +351,12 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('LESSON ${_active + 1} OF ${_contents.length}', style: Lc.overline.copyWith(color: Lc.primary)),
+                Text('Lesson ${_active + 1} of ${_contents.length}', style: Lc.overline.copyWith(color: Lc.primary)),
                 const SizedBox(height: 4),
                 Text('${l['title']}', style: Lc.h2),
                 const SizedBox(height: 4),
                 Text(
-                  '${titleCase(type)}${LmsService.n(l['duration_minutes']) > 0 ? ' · ${LmsService.n(l['duration_minutes'])} min' : ''}',
+                  '${titleCase(type)}${LmsService.n(l['duration_minutes']) > 0 ? ', ${LmsService.n(l['duration_minutes'])} min' : ''}',
                   style: Lc.small,
                 ),
                 const SizedBox(height: 14),
@@ -464,7 +465,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                             : Text(
                                 '${i + 1}',
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: active ? Colors.white : Lc.muted,
                                 ),
@@ -492,7 +493,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text('${titleCase('${c['content_type']}')}${mins > 0 ? ' · $mins min' : ''}', style: Lc.small),
+                      Text('${titleCase('${c['content_type']}')}${mins > 0 ? ', $mins min' : ''}', style: Lc.small),
                     ],
                   ),
                 ),
@@ -548,8 +549,8 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                   Text('${q['title']}', style: Lc.h3),
                   const SizedBox(height: 2),
                   Text(
-                    '${LmsService.n(q['questions_count'])} questions · Pass ${LmsService.n(q['pass_marks'])}% · ${atts.length}/$max attempts'
-                    '${best != null ? ' · Best ${best.round()}%' : ''}',
+                    '${LmsService.n(q['questions_count'])} questions, Pass ${LmsService.n(q['pass_marks'])}%, ${atts.length}/$max attempts'
+                    '${best != null ? ', Best ${best.round()}%' : ''}',
                     style: Lc.small,
                   ),
                   if (locked) ...[
@@ -594,8 +595,8 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                   Text('${a['title']}', style: Lc.h3),
                   const SizedBox(height: 2),
                   Text(
-                    'Due ${fmtDate(a['due_date'])} · ${LmsService.n(a['max_marks'])} marks'
-                    '${sub?['marks_obtained'] != null ? ' · Scored ${LmsService.n(sub!['marks_obtained'])}' : ''}',
+                    'Due ${fmtDate(a['due_date'])}, ${LmsService.n(a['max_marks'])} marks'
+                    '${sub?['marks_obtained'] != null ? ', Scored ${LmsService.n(sub!['marks_obtained'])}' : ''}',
                     style: Lc.small,
                   ),
                 ],
@@ -626,7 +627,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFFDE68A)),
               ),
-              child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFD97706)),
+              child: const Icon(Icons.workspace_premium_rounded, color: Color(0xFFB45309)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -636,7 +637,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> {
                   const Text('Certificate earned', style: Lc.h3),
                   const SizedBox(height: 2),
                   Text(
-                    '${_certificate!['certificate_number'] ?? ''} · ${fmtDate(_certificate!['issue_date'])}',
+                    '${_certificate!['certificate_number'] ?? ''}, ${fmtDate(_certificate!['issue_date'])}',
                     style: Lc.small,
                   ),
                 ],
@@ -667,7 +668,7 @@ class _LessonVideo extends StatefulWidget {
   State<_LessonVideo> createState() => _LessonVideoState();
 }
 
-class _LessonVideoState extends State<_LessonVideo> {
+class _LessonVideoState extends State<_LessonVideo> with SafeState {
   late final VideoPlayerController _c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
   bool _ready = false, _failed = false, _controls = true;
 
@@ -705,7 +706,7 @@ class _LessonVideoState extends State<_LessonVideo> {
       return _DocPreview(
         type: 'video',
         title: widget.title,
-        filename: 'Video could not be played inline',
+        filename: 'This video cannot play here',
         onOpen: () => launchUrl(Uri.parse(widget.url), mode: LaunchMode.externalApplication),
       );
     }
@@ -775,7 +776,7 @@ class _LessonVideoState extends State<_LessonVideo> {
                                     '${_fmt(_c.value.position)} / ${_fmt(_c.value.duration)}',
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -786,7 +787,7 @@ class _LessonVideoState extends State<_LessonVideo> {
                                       allowScrubbing: true,
                                       padding: const EdgeInsets.symmetric(vertical: 12),
                                       colors: const VideoProgressColors(
-                                        playedColor: Color(0xFF818CF8),
+                                        playedColor: Color(0xFF60A5FA),
                                         bufferedColor: Colors.white38,
                                         backgroundColor: Colors.white24,
                                       ),
@@ -848,7 +849,7 @@ class _LessonVideoState extends State<_LessonVideo> {
                     _c,
                     allowScrubbing: true,
                     colors: const VideoProgressColors(
-                      playedColor: Color(0xFF818CF8),
+                      playedColor: Color(0xFF60A5FA),
                       bufferedColor: Colors.white38,
                       backgroundColor: Colors.white24,
                     ),
@@ -910,7 +911,7 @@ class _DocPreview extends StatelessWidget {
                   style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: lmsPrimary),
                   icon: Icon(isLink ? Icons.open_in_new_rounded : Icons.visibility_rounded),
                   label: Text(
-                    onOpen == null ? 'No file attached' : (isLink ? 'Open link' : 'Open ${type.toUpperCase()}'),
+                    onOpen == null ? 'No file attached' : (isLink ? 'Open link' : 'Open the file'),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -935,7 +936,7 @@ class _ReviewCard extends StatefulWidget {
   State<_ReviewCard> createState() => _ReviewCardState();
 }
 
-class _ReviewCardState extends State<_ReviewCard> {
+class _ReviewCardState extends State<_ReviewCard> with SafeState {
   final _text = TextEditingController();
   int _rating = 5;
   bool _saving = false;
@@ -953,7 +954,7 @@ class _ReviewCardState extends State<_ReviewCard> {
     setState(() => _saving = false);
     lmsToast(
       context,
-      r.success ? 'Thanks for your feedback!' : r.message ?? 'Failed to save review',
+      r.success ? 'Thanks for your feedback!' : r.message ?? 'That did not work. Try again.',
       error: !r.success,
     );
     if (r.success) widget.onDone();
@@ -980,7 +981,7 @@ class _ReviewCardState extends State<_ReviewCard> {
                       duration: const Duration(milliseconds: 150),
                       child: Icon(
                         i <= _rating ? Icons.star_rounded : Icons.star_outline_rounded,
-                        color: const Color(0xFFF59E0B),
+                        color: const Color(0xFFB45309),
                         size: 34,
                       ),
                     ),
@@ -1026,7 +1027,7 @@ class _AssignmentSheet extends StatefulWidget {
   State<_AssignmentSheet> createState() => _AssignmentSheetState();
 }
 
-class _AssignmentSheetState extends State<_AssignmentSheet> {
+class _AssignmentSheetState extends State<_AssignmentSheet> with SafeState {
   PlatformFile? _file;
   bool _saving = false;
 
@@ -1080,7 +1081,7 @@ class _AssignmentSheetState extends State<_AssignmentSheet> {
             Wrap(
               spacing: 6,
               children: [
-                Pill('Due ${fmtDate(a['due_date'])}', color: const Color(0xFFD97706), icon: Icons.event_rounded),
+                Pill('Due ${fmtDate(a['due_date'])}', color: const Color(0xFFB45309), icon: Icons.event_rounded),
                 Pill('${LmsService.n(a['max_marks'])} marks', color: lmsPrimary),
               ],
             ),

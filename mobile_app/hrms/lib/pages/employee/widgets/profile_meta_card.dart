@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../models/profile_model.dart';
 import '../../../services/employee_service.dart';
@@ -21,7 +22,7 @@ class ProfileMetaCard extends StatefulWidget {
   State<ProfileMetaCard> createState() => _ProfileMetaCardState();
 }
 
-class _ProfileMetaCardState extends State<ProfileMetaCard> {
+class _ProfileMetaCardState extends State<ProfileMetaCard> with SafeState {
   bool _isUploading = false;
 
   Future<void> _pickAndUploadPhoto() async {
@@ -44,13 +45,13 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> {
             widget.onPhotoUpdated(response.data!);
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('Photo updated successfully'),
+                content: Text('Photo changed'),
               ),
             );
           } else {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(response.message ?? 'Failed to update photo'),
+                content: Text('Could not change your photo. Try again.'),
               ),
             );
           }
@@ -66,7 +67,7 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error: ${e.toString()}'),
+            content: Text('Could not change your photo. Try again.'),
           ),
         );
       }
@@ -83,6 +84,7 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> {
           children: [
             // Profile Photo
             Stack(
+              clipBehavior: Clip.none,
               children: [
                 Container(
                   width: 84,
@@ -124,41 +126,13 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> {
                       : _buildInitials(),
                 ),
                 Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: GestureDetector(
-                    onTap: _isUploading ? null : _pickAndUploadPhoto,
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppStitchTheme.lightOutline.withValues(alpha: 0.5),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: _isUploading
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppStitchTheme.primary,
-                              ),
-                            )
-                          : const Icon(
-                              Icons.camera_alt_rounded,
-                              size: 14,
-                              color: AppStitchTheme.primary,
-                            ),
-                    ),
+                  bottom: -8,
+                  right: -8,
+                  child: IconButton(
+                    onPressed: _isUploading ? null : _pickAndUploadPhoto,
+                    tooltip: 'Change photo',
+                    style: IconButton.styleFrom(backgroundColor: Colors.white, elevation: 2, shadowColor: Colors.black38, minimumSize: const Size(34, 34), padding: const EdgeInsets.all(7)),
+                    icon: _isUploading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.camera_alt_rounded, size: 17, color: AppStitchTheme.primary),
                   ),
                 ),
               ],
@@ -172,30 +146,13 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> {
                   Text(
                     widget.profile.fullName,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w800,
                           color: AppStitchTheme.lightOnSurface,
                           letterSpacing: -0.5,
                         ),
                   ),
                   const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppStitchTheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: AppStitchTheme.primary.withValues(alpha: 0.15),
-                      ),
-                    ),
-                    child: Text(
-                      widget.profile.displayDesignation,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: AppStitchTheme.primary,
-                            letterSpacing: 0.2,
-                          ),
-                    ),
-                  ),
+                  Text(widget.profile.displayDesignation, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
                 ],
               ),
             ),

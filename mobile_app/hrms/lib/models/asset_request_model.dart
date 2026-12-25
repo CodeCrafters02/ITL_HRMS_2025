@@ -7,9 +7,9 @@ extension AssetRequestTypeExtension on AssetRequestType {
   String get displayName {
     switch (this) {
       case AssetRequestType.core:
-        return 'Core Asset';
+        return 'Equipment';
       case AssetRequestType.supply:
-        return 'Supply Item';
+        return 'Supplies';
     }
   }
 
@@ -51,15 +51,15 @@ extension AssetRequestStatusExtension on AssetRequestStatus {
   Color get color {
     switch (this) {
       case AssetRequestStatus.pending:
-        return const Color(0xFFF59E0B); // Amber
+        return const Color(0xFFB45309); // Amber
       case AssetRequestStatus.approved:
-        return const Color(0xFF10B981); // Green
+        return const Color(0xFF047857); // Green
       case AssetRequestStatus.rejected:
-        return const Color(0xFFEF4444); // Red
+        return const Color(0xFFDC2626); // Red
       case AssetRequestStatus.fulfilled:
-        return const Color(0xFF3B82F6); // Blue
+        return const Color(0xFF2563EB); // Blue
       case AssetRequestStatus.cancelled:
-        return const Color(0xFF6B7280); // Gray
+        return const Color(0xFF475569); // Gray
     }
   }
 }

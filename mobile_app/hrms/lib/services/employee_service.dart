@@ -571,7 +571,7 @@ class EmployeeService {
 
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(
-          Uri.parse(ApiConfig.myTasksUrl),
+          Uri.parse(ApiConfig.whole(ApiConfig.myTasksUrl)),
           headers: await _getAuthHeaders(),
         ),
       );
@@ -1088,12 +1088,10 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.leavesListUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.leavesListUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
-      // ignore: avoid_print
-      print('[LeaveTypes] status=${response.statusCode} body=${response.body}');
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
@@ -1120,9 +1118,7 @@ class EmployeeService {
           message: ApiConfig.errorOf(error) ?? 'Failed to load leave types (${response.statusCode})',
         );
       }
-    } catch (e, st) {
-      // ignore: avoid_print
-      print('[LeaveTypes] exception: $e\n$st');
+    } catch (e) {
       return ApiResponse(
         success: false,
         message: 'Network error: ${e.toString()}',
@@ -1370,7 +1366,6 @@ class EmployeeService {
       // Check demo mode - return dummy calendar data
       if (await StorageService.isDemoMode()) {
         await DemoService.simulateDelay();
-        final events = DemoService.getDemoCalendarEvents();
         final now = DateTime.now();
         return ApiResponse(
           success: true,
@@ -1437,7 +1432,7 @@ class EmployeeService {
         return ApiResponse(
           success: true,
           message: 'Demo calendar events loaded',
-          data: events.map<CalendarEvent>((json) => CalendarEvent.fromJson(json as Map<String, dynamic>, json['type'] ?? 'personal')).toList(),
+          data: events.map<CalendarEvent>((json) => CalendarEvent.fromJson(json, json['type'] ?? 'personal')).toList(),
         );
       }
 
@@ -1447,7 +1442,7 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.calendarEventsUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.calendarEventsUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
@@ -1645,7 +1640,7 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.employeeCompanyPoliciesUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.employeeCompanyPoliciesUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
@@ -1742,7 +1737,7 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.tasksUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.tasksUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
@@ -2038,7 +2033,7 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.leaveRequestsUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.leaveRequestsUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
@@ -2161,7 +2156,7 @@ class EmployeeService {
       }
 
       final response = await http.get(
-        Uri.parse(ApiConfig.employeeReferenceUrl),
+        Uri.parse(ApiConfig.whole(ApiConfig.employeeReferenceUrl)),
         headers: ApiConfig.getAuthHeaders(token),
       );
 
@@ -2761,7 +2756,7 @@ class EmployeeService {
     try {
       final response = await _makeAuthenticatedRequest(() async {
         return await http.get(
-          Uri.parse(ApiConfig.learningCornerUrl),
+          Uri.parse(ApiConfig.whole(ApiConfig.learningCornerUrl)),
           headers: await _getAuthHeaders(),
         );
       });
@@ -2892,8 +2887,8 @@ class EmployeeService {
       }
       
       String err = 'Failed to book room';
-      if (data['detail'] != null) err = data['detail'];
-      if (data['non_field_errors'] != null) err = (data['non_field_errors'] as List).first.toString();
+      final detail = data['detail'] ?? data['non_field_errors'];
+      if (detail != null) err = (detail is List ? detail.firstOrNull : detail).toString();
       
       return ApiResponse(success: false, message: err, data: data);
     } catch (e) {

@@ -47,7 +47,7 @@ class WFHService {
   /// Get my WFH requests
   static Future<ApiResponse<List<WFHRequest>>> getMyWFHRequests({String? status}) async {
     try {
-      final queryParams = {'mine': 'true'};
+      final queryParams = {'mine': 'true', 'page_size': '100'};
       if (status != null) queryParams['status'] = status;
 
       final uri = Uri.parse(ApiConfig.wfhRequestsUrl).replace(
@@ -82,7 +82,7 @@ class WFHService {
   static Future<ApiResponse<List<WFHRequest>>> getPendingWFHRequests() async {
     try {
       final uri = Uri.parse(ApiConfig.wfhRequestsUrl).replace(
-        queryParameters: {'status': 'pending'},
+        queryParameters: {'status': 'pending', 'page_size': '100'},
       );
       final response = await _makeAuthenticatedRequest(
         () async => await http.get(uri, headers: await _getAuthHeaders()),

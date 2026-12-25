@@ -87,7 +87,7 @@ class ReimbursementRequest {
     return ReimbursementRequest(
       id: json['id'] ?? 0,
       categoryId: (cat is Map) ? (cat['id'] as int?) : (cat as int?),
-      categoryName: (cat is Map) ? (cat['name'] as String?) : null,
+      categoryName: (cat is Map ? cat['name'] : json['category_name'])?.toString(),
       customCategory: json['custom_category'],
       amount: double.tryParse(json['amount']?.toString() ?? '0') ?? 0,
       description: json['description'] ?? '',
@@ -99,5 +99,5 @@ class ReimbursementRequest {
     );
   }
 
-  String get displayCategory => categoryName ?? customCategory ?? 'Other';
+  String get displayCategory => [categoryName, customCategory].firstWhere((v) => (v ?? '').trim().isNotEmpty, orElse: () => null) ?? 'Other';
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/safe_state.dart';
 import '../../../widgets/stitch_background.dart';
 import '../../../utils/performance_helper.dart';
 
@@ -19,11 +20,11 @@ class PmsHomePage extends StatefulWidget {
   State<PmsHomePage> createState() => PmsHomePageState();
 }
 
-class PmsHomePageState extends State<PmsHomePage> {
+class PmsHomePageState extends State<PmsHomePage> with SafeState {
   int _tab = 0;
   final _keys = [GlobalKey(), GlobalKey(), GlobalKey(), GlobalKey()];
 
-  static const _titles = ['Overview', 'Goals & KRAs', 'Feedback', 'Appraisal'];
+  static const _titles = ['Overview', 'Goals and KRAs', 'Feedback', 'Appraisal'];
 
   void goTo(int tab) => setState(() => _tab = tab);
 

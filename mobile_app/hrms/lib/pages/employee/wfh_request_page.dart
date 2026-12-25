@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import '../../widgets/status_pill.dart';
+import '../../widgets/sheet_shell.dart';
+import '../../utils/text.dart';
+import '../../utils/safe_state.dart';
+import '../../widgets/page_states.dart';
+import '../../widgets/app_header.dart';
 import '../../models/wfh_model.dart';
 import '../../services/wfh_service.dart';
 import '../../theme/app_stitch_theme.dart';
@@ -19,6 +24,7 @@ class _WFHRequestPageState extends State<WFHRequestPage>
   List<WFHRequest> _myRequests = [];
   List<WFHRequest> _pendingApprovals = [];
   bool _isLoading = true;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -42,6 +48,7 @@ class _WFHRequestPageState extends State<WFHRequestPage>
     if (mounted) {
       setState(() {
         _isLoading = false;
+        _failed = !results.every((r) => r.success);
         if (results[0].success && results[0].data != null) {
           _myRequests = results[0].data as List<WFHRequest>;
         }
@@ -56,7 +63,7 @@ class _WFHRequestPageState extends State<WFHRequestPage>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: const Color(0xFFEF4444),
+      backgroundColor: const Color(0xFFDC2626),
       behavior: SnackBarBehavior.floating,
     ));
   }
@@ -65,7 +72,7 @@ class _WFHRequestPageState extends State<WFHRequestPage>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: const Color(0xFF059669),
+      backgroundColor: const Color(0xFF047857),
       behavior: SnackBarBehavior.floating,
     ));
   }
@@ -78,10 +85,9 @@ class _WFHRequestPageState extends State<WFHRequestPage>
       builder: (context) => _WFHRequestForm(
         onSubmitted: () {
           _loadData();
-          _showSuccess('WFH request submitted!');
+          _showSuccess('Request sent');
         },
-        onError: _showError,
-      ),
+              ),
     );
   }
 
@@ -100,12 +106,11 @@ class _WFHRequestPageState extends State<WFHRequestPage>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Reject WFH Request'),
+        title: const Text('Reject this request?'),
         content: TextField(
           controller: reasonController,
           decoration: const InputDecoration(
-            labelText: 'Rejection reason',
-            border: OutlineInputBorder(),
+            labelText: 'Reason (your teammate will see it)',
           ),
           maxLines: 3,
         ),
@@ -117,9 +122,9 @@ class _WFHRequestPageState extends State<WFHRequestPage>
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444),
+                backgroundColor: const Color(0xFFDC2626),
                 foregroundColor: Colors.white),
-            child: const Text('Reject'),
+            child: const Text('Reject request'),
           ),
         ],
       ),
@@ -144,76 +149,40 @@ class _WFHRequestPageState extends State<WFHRequestPage>
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'WFH Requests',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                            ),
-                            Text(
-                              'Work From Home / Office requests',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: AppStitchTheme.lightOnSurfaceMuted,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.refresh_rounded),
-                        onPressed: _isLoading ? null : _loadData,
-                      ),
-                    ],
-                  ),
-                ),
+                child: AppHeader(
+title: 'Work from home',
+subtitle: 'Your requests and approvals',
+showBackButton: true,
+actions: [
+IconButton(onPressed: _isLoading ? null : _loadData, tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded)),
+],
+),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: GlassCard(
-                  padding: EdgeInsets.zero,
-                  child: TabBar(
-                    controller: _tabController,
-                    labelColor: AppStitchTheme.primary,
-                    unselectedLabelColor: AppStitchTheme.lightOnSurfaceMuted,
-                    indicatorColor: AppStitchTheme.primary,
+                child: PillTabs(
+                    controller: _tabController,
                     tabs: [
-                      const Tab(text: 'My Requests'),
+                      const Tab(text: 'My requests'),
                       Tab(
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('Pending Approvals'),
+                            const Text('To approve'),
                             if (_pendingApprovals.isNotEmpty) ...[
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFEF4444),
+                                  color: const Color(0xFFDC2626),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
                                   _pendingApprovals.length.toString(),
                                   style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 10,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.bold),
                                 ),
                               ),
@@ -222,12 +191,13 @@ class _WFHRequestPageState extends State<WFHRequestPage>
                         ),
                       ),
                     ],
-                  ),
                 ),
               ),
               Expanded(
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const PageSkeleton(padding: EdgeInsets.fromLTRB(16, 12, 16, 16))
+                    : _failed
+                    ? EmptyState.error(title: 'Could not load your requests', message: 'Check your connection and try again.', onAction: _loadData)
                     : TabBarView(
                         controller: _tabController,
                         children: [
@@ -245,17 +215,17 @@ class _WFHRequestPageState extends State<WFHRequestPage>
         backgroundColor: AppStitchTheme.primary,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
-        label: const Text('New Request'),
+        label: const Text('New request'),
       ),
     );
   }
 
   Widget _buildMyRequestsTab() {
     if (_myRequests.isEmpty) {
-      return _emptyState(
+      return EmptyState(
         icon: Icons.home_work_rounded,
-        title: 'No Requests Yet',
-        subtitle: 'Tap "New Request" to submit a WFH request.',
+        title: 'No requests yet',
+        message: 'Ask to work from home, or from the office, and see the answer here.',
       );
     }
     return RefreshIndicator(
@@ -273,10 +243,10 @@ class _WFHRequestPageState extends State<WFHRequestPage>
 
   Widget _buildPendingApprovalsTab() {
     if (_pendingApprovals.isEmpty) {
-      return _emptyState(
+      return EmptyState(
         icon: Icons.check_circle_outline_rounded,
-        title: 'No Pending Approvals',
-        subtitle: 'All WFH requests have been handled.',
+        title: 'Nothing to approve',
+        message: 'New requests from your team show up here.',
       );
     }
     return RefreshIndicator(
@@ -294,193 +264,63 @@ class _WFHRequestPageState extends State<WFHRequestPage>
     );
   }
 
-  Widget _emptyState({required IconData icon, required String title, required String subtitle}) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: GlassCard(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 64, color: AppStitchTheme.lightOnSurfaceMuted),
-              const SizedBox(height: 16),
-              Text(title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      )),
-              const SizedBox(height: 8),
-              Text(subtitle,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                      )),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _WFHRequestCard extends StatelessWidget {
+  const _WFHRequestCard({required this.request, required this.showActions, this.onApprove, this.onReject});
   final WFHRequest request;
   final bool showActions;
   final VoidCallback? onApprove;
   final VoidCallback? onReject;
 
-  const _WFHRequestCard({
-    required this.request,
-    required this.showActions,
-    this.onApprove,
-    this.onReject,
-  });
-
-  Color get _statusColor {
-    switch (request.status) {
-      case WFHStatus.approved:
-        return const Color(0xFF10B981);
-      case WFHStatus.rejected:
-        return const Color(0xFFEF4444);
-      default:
-        return const Color(0xFFF59E0B);
-    }
-  }
-
-  Color get _typeColor =>
-      request.requestType == WFHRequestType.wfh ? AppStitchTheme.primary : const Color(0xFF8B5CF6);
-
   @override
   Widget build(BuildContext context) {
-    final dateFmt = DateFormat('dd MMM yyyy');
+    final t = Theme.of(context).textTheme;
+    final home = request.requestType == WFHRequestType.wfh;
+    final days = request.durationDays;
+    final who = request.employeeName;
+    const muted = AppStitchTheme.lightOnSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: _typeColor, width: 4)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _typeColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        request.requestType.displayName,
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w700, color: _typeColor),
-                      ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _statusColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        request.status.displayName,
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w700, color: _statusColor),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (request.fromDate != null) ...[
-                  Row(
+                IconTile(home ? Icons.home_work_rounded : Icons.apartment_rounded, color: home ? AppStitchTheme.primary : AppStitchTheme.violet),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.date_range_rounded,
-                          size: 16, color: AppStitchTheme.lightOnSurfaceMuted),
-                      const SizedBox(width: 6),
-                      Text(
-                        request.toDate != null && request.fromDate != request.toDate
-                            ? '${dateFmt.format(request.fromDate!)} → ${dateFmt.format(request.toDate!)} (${request.durationDays} days)'
-                            : dateFmt.format(request.fromDate!),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
+                      Text(showActions && who.isNotEmpty ? who : (home ? 'Work from home' : 'Work from office'), style: t.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w800)),
+                      if (showActions) Text(home ? 'Work from home' : 'Work from office', style: t.bodyMedium?.copyWith(color: muted)),
+                      if (request.fromDate != null) Text('${sayRange(request.fromDate, request.toDate)}${days > 1 ? ', $days days' : ''}', style: t.bodyMedium?.copyWith(color: muted)),
+                      if (isTight(context)) Padding(padding: const EdgeInsets.only(top: 6), child: StatusPill(request.status.displayName)),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                ],
-                Text(
-                  request.reason,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                      ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                if (request.rejectionReason != null &&
-                    request.rejectionReason!.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444).withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Reason: ${request.rejectionReason}',
-                      style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFFEF4444),
-                          fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                ],
-                if (showActions) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: onReject,
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: const Text('Reject'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFEF4444),
-                            side: const BorderSide(
-                                color: Color(0xFFEF4444), width: 1.5),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: onApprove,
-                          icon: const Icon(Icons.check_rounded, size: 16),
-                          label: const Text('Approve'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                if (!isTight(context)) ...[const SizedBox(width: 8), StatusPill(request.status.displayName)],
               ],
             ),
-          ),
+            if (request.reason.isNotEmpty) ...[const SizedBox(height: 10), Text(request.reason, style: t.bodyMedium?.copyWith(height: 1.45))],
+            if ((request.rejectionReason ?? '').isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Why it was rejected: ${request.rejectionReason}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.danger, fontWeight: FontWeight.w600)),
+            ],
+            if (showActions) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(child: OutlinedButton(onPressed: onReject, style: OutlinedButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Reject'))),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton(onPressed: onApprove, style: ElevatedButton.styleFrom(backgroundColor: AppStitchTheme.success), child: const Text('Approve'))),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -489,20 +329,20 @@ class _WFHRequestCard extends StatelessWidget {
 
 class _WFHRequestForm extends StatefulWidget {
   final VoidCallback onSubmitted;
-  final void Function(String) onError;
 
-  const _WFHRequestForm({required this.onSubmitted, required this.onError});
+  const _WFHRequestForm({required this.onSubmitted});
 
   @override
   State<_WFHRequestForm> createState() => _WFHRequestFormState();
 }
 
-class _WFHRequestFormState extends State<_WFHRequestForm> {
+class _WFHRequestFormState extends State<_WFHRequestForm> with SafeState {
   final _formKey = GlobalKey<FormState>();
   final _reasonController = TextEditingController();
+  String? _failure;
   WFHRequestType _requestType = WFHRequestType.wfh;
-  DateTime _fromDate = DateTime.now();
-  DateTime _toDate = DateTime.now();
+  DateTime _fromDate = DateUtils.dateOnly(DateTime.now());
+  DateTime _toDate = DateUtils.dateOnly(DateTime.now());
   bool _isSubmitting = false;
 
   @override
@@ -530,224 +370,69 @@ class _WFHRequestFormState extends State<_WFHRequestForm> {
       });
     }
   }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _failure = null;
+    });
     final resp = await WFHService.submitWFHRequest(
       requestType: _requestType,
-      reason: _reasonController.text,
+      reason: _reasonController.text.trim(),
       fromDate: _fromDate,
       toDate: _toDate,
     );
-    if (mounted) {
-      setState(() => _isSubmitting = false);
+    if (!mounted) return;
+    if (resp.success) {
       Navigator.pop(context);
-      if (resp.success) {
-        widget.onSubmitted();
-      } else {
-        widget.onError(resp.message ?? 'Submission failed');
-      }
+      widget.onSubmitted();
+    } else {
+      setState(() {
+        _isSubmitting = false;
+        _failure = resp.message ?? 'That did not go through. Try again.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final dateFmt = DateFormat('dd MMM yyyy');
-    final days = _toDate.difference(_fromDate).inDays + 1;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: GlassCard(
-        borderRadius: 20,
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('New WFH/WFO Request',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              )),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                Text('Request Type',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppStitchTheme.lightOnSurfaceMuted,
-                          fontWeight: FontWeight.w600,
-                        )),
-                const SizedBox(height: 8),
-                Row(
-                  children: WFHRequestType.values.map((type) {
-                    final selected = _requestType == type;
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                            right: type == WFHRequestType.wfh ? 8 : 0),
-                        child: InkWell(
-                          onTap: () => setState(() => _requestType = type),
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? AppStitchTheme.primary.withValues(alpha: 0.12)
-                                  : Colors.transparent,
-                              border: Border.all(
-                                color: selected
-                                    ? AppStitchTheme.primary
-                                    : Colors.grey.withValues(alpha: 0.3),
-                                width: selected ? 2 : 1,
-                              ),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Center(
-                              child: Text(
-                                type.displayName,
-                                style: TextStyle(
-                                  color: selected
-                                      ? AppStitchTheme.primary
-                                      : AppStitchTheme.lightOnSurfaceMuted,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.normal,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 14),
-
-                Row(
-                  children: [
-                    Expanded(
-                      child: _DatePickerField(
-                        label: 'From Date',
-                        value: dateFmt.format(_fromDate),
-                        onTap: () => _pickDate(isFrom: true),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _DatePickerField(
-                        label: 'To Date',
-                        value: dateFmt.format(_toDate),
-                        onTap: () => _pickDate(isFrom: false),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '$days day${days > 1 ? 's' : ''} selected',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: AppStitchTheme.primary,
-                      fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 14),
-
-                TextFormField(
-                  controller: _reasonController,
-                  maxLines: 4,
-                  decoration: InputDecoration(
-                    labelText: 'Reason',
-                    hintText: 'Describe the reason for your request',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.06),
-                  ),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Reason is required' : null,
-                ),
-                const SizedBox(height: 16),
-
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppStitchTheme.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation(Colors.white)))
-                        : const Text('Submit Request',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
+    final days = (_toDate.difference(_fromDate).inHours / 24).round() + 1;
+    return Form(
+      key: _formKey,
+      child: SheetShell(
+        title: 'New request',
+        subtitle: 'Your manager will approve or reject it',
+        error: _failure,
+        action: BusyButton(label: 'Send request', busy: _isSubmitting, onPressed: _submit),
+        children: [
+          SegmentedButton<WFHRequestType>(
+            segments: const [
+              ButtonSegment(value: WFHRequestType.wfh, label: Text('From home'), icon: Icon(Icons.home_work_rounded)),
+              ButtonSegment(value: WFHRequestType.wfo, label: Text('From office'), icon: Icon(Icons.apartment_rounded)),
+            ],
+            selected: {_requestType},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => setState(() => _requestType = v.first),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DatePickerField extends StatelessWidget {
-  final String label;
-  final String value;
-  final VoidCallback onTap;
-
-  const _DatePickerField(
-      {required this.label, required this.value, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.withValues(alpha: 0.3)),
-          borderRadius: BorderRadius.circular(10),
-          color: Colors.white.withValues(alpha: 0.06),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.calendar_today_rounded,
-                size: 16, color: AppStitchTheme.primary),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: AppStitchTheme.lightOnSurfaceMuted)),
-                Text(value,
-                    style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w600)),
-              ],
-            ),
-          ],
-        ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(child: PickerField(label: 'From', value: sayDate(_fromDate), onTap: () => _pickDate(isFrom: true))),
+              const SizedBox(width: 12),
+              Expanded(child: PickerField(label: 'To', value: sayDate(_toDate), onTap: () => _pickDate(isFrom: false))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(days == 1 ? '1 day' : '$days days', style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppStitchTheme.primary)),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _reasonController,
+            maxLines: 4,
+            minLines: 3,
+            decoration: const InputDecoration(labelText: 'Reason', alignLabelWithHint: true),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'Tell your manager why' : null,
+          ),
+        ],
       ),
     );
   }

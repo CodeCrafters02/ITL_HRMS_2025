@@ -18,8 +18,8 @@ class CheckInButton extends StatelessWidget {
       onPressed: isLoading ? null : onPressed,
       style: ElevatedButton.styleFrom(
         backgroundColor: isCheckedIn
-            ? const Color(0xFFEF4444)
-            : const Color(0xFF10B981),
+            ? const Color(0xFFDC2626)
+            : const Color(0xFF047857),
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(
           horizontal: 24,
