@@ -27,8 +27,7 @@ class AppPage {
     AppPage('Book a room', Icons.meeting_room_rounded, '/employee/room-booking', 'conference meeting room'),
     AppPage('Assets', Icons.devices_rounded, '/employee/asset-requests', 'laptop supplies equipment stationery device'),
     AppPage('Notifications', Icons.notifications_rounded, '/employee/notifications', 'alerts news announcements'),
-    AppPage('Chat', Icons.chat_rounded, '/employee/chat', 'message colleagues group'),
-    AppPage('Teams chat', Icons.forum_rounded, teams, 'microsoft message call'),
+    AppPage('Teams chat', Icons.forum_rounded, teams, 'microsoft message call colleagues group'),
     AppPage('Learning', Icons.school_rounded, '/employee/learning-management', 'courses training quiz certificate lms'),
     AppPage('Learning corner', Icons.menu_book_rounded, '/employee/learning-corner', 'videos documents guides'),
     AppPage('Performance', Icons.trending_up_rounded, '/employee/performance', 'goals review appraisal feedback kpi'),
@@ -59,9 +58,13 @@ class AppPage {
   void open(BuildContext context) => path == teams ? openTeams(context) : Navigator.pushNamed(context, path);
 }
 
-Future<void> openTeams(BuildContext context) async {
+/// Where a chat lives in Microsoft Teams: with one person, or the list of chats.
+@visibleForTesting
+String teamsChat([String email = '']) => 'teams.microsoft.com/l/chat/0/0${email.trim().isEmpty ? '' : '?users=${Uri.encodeQueryComponent(email.trim())}'}';
+
+Future<void> openTeams(BuildContext context, {String email = ''}) async {
   final m = ScaffoldMessenger.of(context);
-  for (final link in ['msteams://teams.microsoft.com/l/chat/0/0', 'https://teams.microsoft.com/l/chat/0/0']) {
+  for (final link in ['msteams://${teamsChat(email)}', 'https://${teamsChat(email)}']) {
     try {
       if (await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)) return;
     } catch (_) {

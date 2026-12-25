@@ -144,6 +144,12 @@ void main() {
       expect(names('book room'), ['Book a room']);
       expect(names('zzz'), isEmpty);
     });
+    test('chat goes to Microsoft Teams, with the colleague when there is one', () {
+      expect(names('chat'), ['Teams chat']);
+      expect(AppPage.at('/employee/chat'), isNull);
+      expect(teamsChat(), 'teams.microsoft.com/l/chat/0/0');
+      expect(teamsChat(' a+b@c.com '), 'teams.microsoft.com/l/chat/0/0?users=a%2Bb%40c.com');
+    });
     test('team pages are only for managers', () {
       expect(names('leave requests'), isEmpty);
       expect(names('leave requests', m: true), ['Leave requests']);

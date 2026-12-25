@@ -12,7 +12,6 @@ import '../../utils/safe_state.dart';
 import '../../utils/text.dart';
 import '../../widgets/app_header.dart';
 import '../../widgets/file_actions.dart';
-import '../../widgets/office_map.dart' show plainError;
 import '../../widgets/optimized_image.dart';
 import '../../widgets/page_states.dart';
 import '../../widgets/stitch_background.dart';
@@ -61,7 +60,7 @@ class _SearchPageState extends State<SearchPage> with SafeState {
   bool _manager = false, _looking = false, _peopleFailed = false, _policiesFailed = false;
   List<CompanyPolicy> _policies = const [];
   List<ChatUser> _people = const [];
-  int _asked = 0, _opening = 0;
+  int _asked = 0;
 
   String get _q => _text.text.trim();
 
@@ -114,18 +113,6 @@ class _SearchPageState extends State<SearchPage> with SafeState {
       _peopleFailed = found == null;
       _people = found ?? const [];
     });
-  }
-
-  Future<void> _message(ChatUser u) async {
-    if (_opening != 0) return;
-    setState(() => _opening = u.id);
-    try {
-      final chat = await ChatScope.of(context).startDm(u.id);
-      if (mounted) Navigator.pushNamed(context, '/employee/chat/thread', arguments: {'conversationId': chat.id});
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(plainError(e, 'Could not open the chat. Check your connection and try again.'))));
-    }
-    setState(() => _opening = 0);
   }
 
   Widget _head(String s) => Padding(
@@ -216,10 +203,8 @@ class _SearchPageState extends State<SearchPage> with SafeState {
                                         lead: OptimizedAvatar(initials: initialsOf(u.displayName), backgroundColor: AppStitchTheme.brandTint, foregroundColor: AppStitchTheme.primary),
                                         title: u.displayName,
                                         line: u.email,
-                                        onTap: _opening == 0 ? () => _message(u) : null,
-                                        end: _opening == u.id
-                                            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                                            : Icon(Icons.chat_rounded, color: AppStitchTheme.primary, semanticLabel: 'Send a message'),
+                                        onTap: () => openTeams(context, email: u.email),
+                                        end: const Icon(Icons.forum_rounded, color: Color(0xFF4F52B2), semanticLabel: 'Chat in Teams'),
                                       ),
                                 ]),
                               ],
