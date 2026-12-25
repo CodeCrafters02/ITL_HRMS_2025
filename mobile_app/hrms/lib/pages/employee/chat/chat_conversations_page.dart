@@ -98,7 +98,7 @@ class _ChatConversationsPageState extends State<ChatConversationsPage> with Widg
   }
 
   Widget _nothing(ChatProvider chat, String q) => q.isNotEmpty
-      ? const EmptyState(icon: Icons.search_off_rounded, title: 'Nothing found', message: 'Try another name or word.')
+      ? EmptyState(icon: Icons.search_off_rounded, title: 'Nothing found', message: 'Try another name or word.')
       : chat.error != null
       ? EmptyState.error(title: 'Could not load your chats', message: 'Check your connection and try again.', onAction: () => chat.refreshConversations(showLoading: true))
       : EmptyState(icon: Icons.forum_outlined, title: 'No chats yet', message: 'Message a colleague or start a group.', actionLabel: 'New chat', onAction: _newChat);
@@ -115,7 +115,7 @@ class _ChatConversationsPageState extends State<ChatConversationsPage> with Widg
           CircleAvatar(
             radius: 24,
             backgroundColor: AppStitchTheme.brandTint,
-            child: c.isGroup ? const Icon(Icons.groups_rounded, color: AppStitchTheme.primary) : OptimizedAvatar(radius: 24, initials: initialsOf(title), backgroundColor: AppStitchTheme.brandTint, foregroundColor: AppStitchTheme.primary),
+            child: c.isGroup ? Icon(Icons.groups_rounded, color: AppStitchTheme.primary) : OptimizedAvatar(radius: 24, initials: initialsOf(title), backgroundColor: AppStitchTheme.brandTint, foregroundColor: AppStitchTheme.primary),
           ),
           const SizedBox(width: 12),
           Expanded(

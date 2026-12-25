@@ -138,7 +138,7 @@ IconButton(
 
   Widget _buildErrorState() => EmptyState.error(title: 'Could not load leave requests', message: 'Check your connection and try again.', onAction: _fetchLeaveRequests);
 
-  Widget _buildEmptyState() => const EmptyState(icon: Icons.event_available_rounded, title: 'No leave requests', message: 'When someone in your team asks for leave, you can answer it here.');
+  Widget _buildEmptyState() => EmptyState(icon: Icons.event_available_rounded, title: 'No leave requests', message: 'When someone in your team asks for leave, you can answer it here.');
 
   Widget _buildLeaveRequestsList() {
     return RefreshIndicator(

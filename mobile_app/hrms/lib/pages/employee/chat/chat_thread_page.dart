@@ -134,9 +134,9 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
       builder: (c) => SheetShell(
         title: 'Message',
         children: [
-          ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.reply_rounded, color: AppStitchTheme.primary), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
+          ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.reply_rounded, color: AppStitchTheme.primary), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
           if (m.content.trim().isNotEmpty)
-            ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.copy_rounded, color: AppStitchTheme.primary), title: const Text('Copy text'), onTap: () => Navigator.pop(c, 'copy')),
+            ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.copy_rounded, color: AppStitchTheme.primary), title: const Text('Copy text'), onTap: () => Navigator.pop(c, 'copy')),
         ],
       ),
     );
@@ -269,7 +269,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> with WidgetsBindingObse
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              IconButton(onPressed: _sending ? null : _attach, tooltip: 'Attach a photo or file', icon: const Icon(Icons.add_circle_outline_rounded, color: AppStitchTheme.primary)),
+              IconButton(onPressed: _sending ? null : _attach, tooltip: 'Attach a photo or file', icon: Icon(Icons.add_circle_outline_rounded, color: AppStitchTheme.primary)),
               Expanded(
                 child: TextField(
                   controller: _text,

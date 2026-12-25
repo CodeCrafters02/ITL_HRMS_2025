@@ -62,4 +62,11 @@ void main() {
     expect(ApiConfig.whole('/x/'), '/x/?page_size=100');
     expect(ApiConfig.whole('/x/?a=1'), '/x/?a=1&page_size=100');
   });
+
+  test('automatic messages read like sentences', () {
+    expect(tidyMessage('\u{1F680} New Task: Archive old files'), 'New Task: Archive old files');
+    expect(tidyMessage('A LOW priority task. Deadline: 2026-12-15.'), 'A low priority task. Deadline: 15 Dec 2026.');
+    expect(tidyMessage('Low stock \u2600\uFE0F at HIGH Street, room 12'), 'Low stock at HIGH Street, room 12');
+    expect(tidyMessage(null), '');
+  });
 }

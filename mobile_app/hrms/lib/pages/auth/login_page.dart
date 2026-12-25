@@ -6,9 +6,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../config/api_config.dart';
 import '../../services/biometric_service.dart';
 import '../../services/auth_service.dart';
+import '../../services/brand_service.dart';
 import '../../theme/app_stitch_theme.dart';
 import '../../utils/performance_helper.dart';
 import '../../widgets/page_states.dart';
+import '../../widgets/people_mark.dart';
 import '../../widgets/stitch_background.dart';
 import 'demo_login_page.dart';
 import 'register_page.dart';
@@ -109,7 +111,9 @@ class _LoginPageState extends State<LoginPage> with SafeState {
             );
             return;
           }
+          final look = BrandService.beforeFirstPage();
           await _offerAppLock();
+          await look;
           if (!mounted) return;
           Navigator.pushNamedAndRemoveUntil(
             context,
@@ -221,7 +225,7 @@ class _LoginPageState extends State<LoginPage> with SafeState {
               Reveal(
                 child: Row(
                   children: [
-                    Image.asset('assets/logo/people-suite-mark.png', height: 38, excludeFromSemantics: true),
+                    const PeopleMark(width: 70),
                     const SizedBox(width: 12),
                     Expanded(child: Text('People Suite', style: theme.textTheme.titleLarge)),
                   ],
@@ -244,7 +248,8 @@ class _LoginPageState extends State<LoginPage> with SafeState {
                 order: 2,
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _handleSsoSignIn,
-                  style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(56), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+                  clipBehavior: Clip.antiAlias,
+                  style: ElevatedButton.styleFrom(backgroundBuilder: AppStitchTheme.buttonDepth, minimumSize: const Size.fromHeight(56), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
                   child: _isLoading
                       ? const Row(
                           mainAxisSize: MainAxisSize.min,

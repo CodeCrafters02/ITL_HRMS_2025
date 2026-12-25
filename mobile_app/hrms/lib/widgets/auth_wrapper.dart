@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'stitch_background.dart';
-import '../utils/performance_helper.dart';
 import 'package:flutter/foundation.dart';
 import '../services/auth_service.dart';
+import '../services/brand_service.dart';
+import '../theme/brand.dart';
 import '../services/storage_service.dart';
-import 'video_splash_screen.dart';
+import 'people_mark.dart';
 import 'biometric_unlock_gate.dart';
 
 /// Wrapper that checks authentication status on app start
@@ -49,6 +49,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
       // Validate tokens and refresh if needed
       final isValid = await AuthService.ensureValidToken();
+      if (isValid) {
+        final look = BrandService.beforeFirstPage();
+        if (Brand.now == Brand.innovyx) await look;
+      }
       final biometricEnabled = isValid ? await StorageService.isBiometricEnabled() : false;
 
       if (mounted) {
@@ -78,7 +82,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
     if (!_isSplashFinished) {
       if (isMobileSplashPlatform) {
-        return VideoSplashScreen(
+        return SplashPage(
           onFinished: () {
             if (!mounted || _isSplashFinished) {
               return;
@@ -90,25 +94,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
         );
       }
 
-      // Non-mobile targets keep a white loading screen.
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: StitchBackground(
-          enableAnimations: PerformanceHelper.enableParticles,
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
+      return const LoadingPage();
     }
 
-    if (_isAuthLoading) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: StitchBackground(
-          enableAnimations: PerformanceHelper.enableParticles,
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
+    if (_isAuthLoading) return const LoadingPage();
 
     if (_isAuthenticated && _isBiometricEnabled) {
       return BiometricUnlockGate(

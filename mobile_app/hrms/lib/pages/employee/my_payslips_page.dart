@@ -228,7 +228,7 @@ class _MyPayslipsPageState extends State<MyPayslipsPage> with SafeState {
                                       ),
                                     ),
                                   if (_payslips.isEmpty)
-                                    const EmptyState(icon: Icons.receipt_long_rounded, title: 'No payslips yet', message: 'Your payslip shows up here as soon as payroll sends it.')
+                                    EmptyState(icon: Icons.receipt_long_rounded, title: 'No payslips yet', message: 'Your payslip shows up here as soon as payroll sends it.')
                                   else ...[
                                     _passwordHint(context),
                                     for (final p in _payslips) _PayslipCard(payslip: p, busy: _busyId == p.id, onOpen: () => _viewPayslip(p), onDownload: () => _downloadPayslip(p)),
@@ -289,7 +289,7 @@ class _PayslipCard extends StatelessWidget {
         onTap: ready && !busy ? onOpen : null,
         child: Row(
           children: [
-            const IconTile(Icons.receipt_long_rounded, size: 50),
+            IconTile(Icons.receipt_long_rounded, size: 50),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

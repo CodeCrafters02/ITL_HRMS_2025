@@ -132,7 +132,7 @@ class _ProfileMetaCardState extends State<ProfileMetaCard> with SafeState {
                     onPressed: _isUploading ? null : _pickAndUploadPhoto,
                     tooltip: 'Change photo',
                     style: IconButton.styleFrom(backgroundColor: Colors.white, elevation: 2, shadowColor: Colors.black38, minimumSize: const Size(34, 34), padding: const EdgeInsets.all(7)),
-                    icon: _isUploading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.camera_alt_rounded, size: 17, color: AppStitchTheme.primary),
+                    icon: _isUploading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(Icons.camera_alt_rounded, size: 17, color: AppStitchTheme.primary),
                   ),
                 ),
               ],

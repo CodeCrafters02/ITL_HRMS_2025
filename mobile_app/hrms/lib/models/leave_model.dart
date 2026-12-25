@@ -50,6 +50,7 @@ class AppliedLeave {
   final String createdAt;
   final String? leaveDuration;
   final String? rejectionReason;
+  final String? managerName;
 
   AppliedLeave({
     required this.id,
@@ -62,6 +63,7 @@ class AppliedLeave {
     required this.createdAt,
     this.leaveDuration,
     this.rejectionReason,
+    this.managerName,
   });
 
   factory AppliedLeave.fromJson(Map<String, dynamic> json) {
@@ -76,6 +78,7 @@ class AppliedLeave {
       createdAt: json['created_at'] ?? '',
       leaveDuration: json['leave_duration'],
       rejectionReason: json['rejection_reason'],
+      managerName: (json['reporting_manager_name']?.toString().trim() ?? '').isEmpty ? null : json['reporting_manager_name'].toString().trim(),
     );
   }
 }

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'stitch_background.dart';
-import '../utils/performance_helper.dart';
+import 'people_mark.dart';
 import '../services/auth_service.dart';
+import '../services/net.dart';
 
 /// AuthGuard widget that checks authentication before showing child
 class AuthGuard extends StatefulWidget {
@@ -18,11 +18,24 @@ class AuthGuard extends StatefulWidget {
 class _AuthGuardState extends State<AuthGuard> {
   bool _isChecking = true;
   bool _isAuthenticated = false;
+  int _round = 0;
 
   @override
   void initState() {
     super.initState();
     _checkAuthentication();
+    Net.reloads.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    Net.reloads.removeListener(_reload);
+    super.dispose();
+  }
+
+  /// Starts the open page again. Pages with a form open on top are left alone.
+  void _reload() {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) setState(() => _round++);
   }
 
   Future<void> _checkAuthentication() async {
@@ -55,20 +68,13 @@ class _AuthGuardState extends State<AuthGuard> {
   @override
   Widget build(BuildContext context) {
     if (_isChecking) {
-      return widget.loadingWidget ??
-          Scaffold(
-            backgroundColor: Colors.transparent,
-            body: StitchBackground(
-              enableAnimations: PerformanceHelper.enableParticles,
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          );
+      return widget.loadingWidget ?? const LoadingPage();
     }
 
     if (!_isAuthenticated) {
       return const SizedBox.shrink();
     }
 
-    return widget.child;
+    return KeyedSubtree(key: ValueKey(_round), child: widget.child);
   }
 }

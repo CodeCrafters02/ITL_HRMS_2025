@@ -32,6 +32,19 @@ class ApiResponse<T> {
   ApiResponse({required this.success, this.message, this.data});
 }
 
+/// Hours worked on one day.
+class WorkDay {
+  const WorkDay(this.label, this.seconds, this.off);
+  final String label;
+  final int seconds;
+  final bool off;
+
+  static List<WorkDay> listFrom(Map<String, dynamic> j) {
+    final hours = (j['series'] as List? ?? const []), labels = (j['labels'] as List? ?? const []), off = (j['holidays'] as List? ?? const []);
+    return [for (var i = 0; i < hours.length && i < labels.length; i++) WorkDay('${labels[i]}', ((num.tryParse('${hours[i]}') ?? 0) * 3600).round(), i < off.length && off[i] == true)];
+  }
+}
+
 class EmployeeService {
   /// Helper method to make HTTP requests with automatic token refresh on 401
   static Future<http.Response> _makeAuthenticatedRequest(
@@ -242,6 +255,17 @@ class EmployeeService {
         success: false,
         message: 'Network error: ${e.toString()}',
       );
+    }
+  }
+
+  /// The last seven days, oldest first. Null when it could not load.
+  static Future<List<WorkDay>?> getWeekHours() async {
+    try {
+      if (await StorageService.isDemoMode()) return null;
+      final r = await _makeAuthenticatedRequest(() async => http.get(Uri.parse('${ApiConfig.baseUrl}/employee/attendance-chart/?range=week'), headers: await _getAuthHeaders()));
+      return r.statusCode == 200 ? WorkDay.listFrom(Map<String, dynamic>.from(jsonDecode(r.body) as Map)) : null;
+    } catch (_) {
+      return null;
     }
   }
 

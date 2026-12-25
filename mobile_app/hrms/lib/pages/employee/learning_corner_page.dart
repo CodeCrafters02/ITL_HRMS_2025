@@ -79,7 +79,7 @@ class _LearningCornerPageState extends State<LearningCornerPage> with SafeState 
                 width: double.infinity,
                 memCacheWidth: 900,
                 memCacheHeight: 420,
-                errorWidget: const ColoredBox(color: AppStitchTheme.brandTint, child: Center(child: Icon(Icons.school_rounded, size: 46, color: AppStitchTheme.primary))),
+                errorWidget: ColoredBox(color: AppStitchTheme.brandTint, child: Center(child: Icon(Icons.school_rounded, size: 46, color: AppStitchTheme.primary))),
               ),
             ),
           Padding(
@@ -145,7 +145,7 @@ IconButton(
                       : _error != null
                           ? EmptyState.error(title: 'Could not load the learning corner', message: 'Check your connection and try again.', onAction: _fetchLearningCornerItems)
                           : _items.isEmpty
-                              ? const EmptyState(icon: Icons.school_rounded, title: 'Nothing here yet', message: 'Guides and videos show up here when your company adds them.')
+                              ? EmptyState(icon: Icons.school_rounded, title: 'Nothing here yet', message: 'Guides and videos show up here when your company adds them.')
                               : RefreshIndicator(
                                   onRefresh: _fetchLearningCornerItems,
                                   child: ListView.separated(

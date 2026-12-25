@@ -1,3 +1,4 @@
+import '../theme/app_stitch_theme.dart';
 import 'package:flutter/material.dart';
 
 /// Asset request types
@@ -57,7 +58,7 @@ extension AssetRequestStatusExtension on AssetRequestStatus {
       case AssetRequestStatus.rejected:
         return const Color(0xFFDC2626); // Red
       case AssetRequestStatus.fulfilled:
-        return const Color(0xFF2563EB); // Blue
+        return AppStitchTheme.primary; // Blue
       case AssetRequestStatus.cancelled:
         return const Color(0xFF475569); // Gray
     }

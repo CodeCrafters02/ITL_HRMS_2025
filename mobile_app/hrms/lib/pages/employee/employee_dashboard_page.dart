@@ -2,8 +2,13 @@ import 'dart:async';
 import 'widgets/outlook_mail_widgets.dart';
 
 import 'package:flutter/material.dart';
+import '../../constants/app_pages.dart';
+import '../../services/app_entry.dart';
+import '../../services/quick_links.dart';
+import '../../widgets/done_tick.dart';
+import '../../widgets/quick_links_view.dart';
+import 'search_page.dart';
 import '../../utils/safe_state.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import '../../models/dashboard_model.dart';
 import '../../models/presence_model.dart';
@@ -13,6 +18,7 @@ import '../../models/leave_model.dart';
 import '../../models/announcement_model.dart';
 import '../../models/break_config_model.dart';
 import '../../theme/app_stitch_theme.dart';
+import '../../services/brand_service.dart';
 import '../../services/employee_service.dart';
 import '../../services/geofence_service.dart';
 import '../../services/break_notification_service.dart';
@@ -23,6 +29,7 @@ import '../../widgets/optimized_image.dart';
 import '../../widgets/page_states.dart';
 import 'widgets/presence_card.dart';
 import 'widgets/today_card.dart';
+import 'widgets/week_hours_card.dart';
 
 class EmployeeDashboardPage extends StatefulWidget {
   const EmployeeDashboardPage({super.key});
@@ -49,12 +56,14 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
   Timer? _badgeRefreshTimer;
   Timer? _presenceTimer;
   PresenceSummary? _presence;
+  int _loads = 0;
 
   final PageController _announcementPager = PageController();
 
   @override
   void initState() {
     super.initState();
+    QuickLinks.load();
     _fetchDashboardData();
     _initGeofence();
     _startBadgeRefresh();
@@ -99,6 +108,7 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
   }
 
   Future<void> _fetchDashboardData() async {
+    BrandService.refresh();
     setState(() {
       _isLoading = true;
     });
@@ -113,8 +123,11 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
         if (response.success && response.data != null) {
           setState(() {
             _dashboardData = response.data;
+            _loads++;
           });
-          _refreshPresence();
+          _refreshPresence().then((_) {
+            if (mounted) AppEntry.show(response.data!, byTeams: _presence?.locked ?? false);
+          });
           _fetchOverviewData();
           _fetchBreakConfigs();
         } else {
@@ -350,10 +363,7 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
         });
 
         if (response.success) {
-          _showNotification(
-            response.message ?? 'Saved',
-            isError: false,
-          );
+          isCheckedIn ? _showNotification(response.message ?? 'Saved', isError: false) : showDone(context, 'You are checked in');
           await _fetchDashboardData();
         } else {
           _showNotification(
@@ -457,16 +467,16 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
     );
   }
 
-  Future<void> _openTeamsChat() async {
-    final m = ScaffoldMessenger.of(context);
-    for (final link in ['msteams://teams.microsoft.com/l/chat/0/0', 'https://teams.microsoft.com/l/chat/0/0']) {
-      try {
-        if (await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)) return;
-      } catch (_) {
-        // Teams is not installed: the next link opens it in the browser.
-      }
-    }
-    m.showSnackBar(const SnackBar(content: Text('Could not open Microsoft Teams')));
+  static const _usualLinks = ['/employee/leave-application', '/employee/my-tasks', '/employee/holidays', '/employee/personal-calendar', '/employee/seat-booking', AppPage.teams];
+
+  /// The one number worth knowing before opening a page.
+  String? _noteOf(String path) {
+    final left = _leaveDaysLeft;
+    return switch (path) {
+      '/employee/leave-application' when left != null => '${left % 1 == 0 ? left.toInt() : left} left',
+      '/employee/my-tasks' when _openTasks != null => '$_openTasks open',
+      _ => null,
+    };
   }
 
   @override
@@ -479,52 +489,71 @@ class _EmployeeDashboardPageState extends State<EmployeeDashboardPage> with Safe
     }
     final pr = _presence;
     void go(String route) => Navigator.pushNamed(context, route);
-    final left = _leaveDaysLeft;
+
+    final today = <Widget>[
+      _GreetingHeader(name: d.employeeName ?? ''),
+      const SizedBox(height: 12),
+      const SearchBox(),
+      _LocationStatusBadge(
+        locationStatus: _locationStatus,
+        isLoading: _locationLoading,
+        geofenceRequired: GeofenceService.cachedConfig?.geofenceRequired ?? false,
+        onRefresh: _initGeofence,
+      ),
+      const SizedBox(height: 12),
+      TodayCard(data: d, presence: pr, busy: _checkInOutLoading, onCheckInOut: _handleCheckInOut, onRefresh: _fetchDashboardData),
+      if (d.isCheckedIn)
+        _BreakButtons(
+          hasActiveBreak: d.hasActiveBreak,
+          activeBreakName: d.activeBreak?.breakChoice ?? 'break',
+          configs: _breakConfigs,
+          isLoading: _checkInOutLoading,
+          onStart: _handleStartBreak,
+          onEnd: _handleEndBreak,
+        ),
+      if (pr != null && pr.isVisible) ...[const SizedBox(height: 12), PresenceCard(presence: pr)],
+      WeekHoursCard(fullDaySeconds: d.dayProgress?.fullDaySeconds ?? 0, todaySeconds: d.dayProgress?.liveSeconds(), version: _loads),
+    ];
+    final more = <Widget>[
+      const QuickLinksTitle(usual: _usualLinks),
+      const SizedBox(height: 4),
+      ValueListenableBuilder(
+        valueListenable: QuickLinks.chosen,
+        builder: (_, _, _) => _Shortcuts([
+          for (final (i, p) in QuickLinks.pages(_usualLinks).indexed)
+            _Shortcut(p.icon, p.name, _noteOf(p.path), p.path == AppPage.teams ? const Color(0xFF4F52B2) : [AppStitchTheme.primary, AppStitchTheme.second, AppStitchTheme.third][i % 3], () => p.open(context)),
+        ]),
+      ),
+      _PendingRequestsSection(onNavigate: go),
+      _EventsList(isLoading: _isLoadingOverview, events: _events, onViewAll: () => go('/employee/personal-calendar')),
+      if (_announcements.isNotEmpty) _AnnouncementsCarousel(items: _announcements, controller: _announcementPager, onDismiss: _dismissAnnouncement),
+      const SizedBox(height: 20),
+      const OutlookMailCard(),
+    ];
+    // Side by side on tablets, one column on phones.
+    final wide = MediaQuery.sizeOf(context).width >= 840;
 
     return RefreshIndicator(
       onRefresh: _fetchDashboardData,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
-            children: [
-              _GreetingHeader(name: d.employeeName ?? ''),
-              _LocationStatusBadge(
-                locationStatus: _locationStatus,
-                isLoading: _locationLoading,
-                geofenceRequired: GeofenceService.cachedConfig?.geofenceRequired ?? false,
-                onRefresh: _initGeofence,
-              ),
-              const SizedBox(height: 12),
-              TodayCard(data: d, presence: pr, busy: _checkInOutLoading, onCheckInOut: _handleCheckInOut, onRefresh: _fetchDashboardData),
-              if (d.isCheckedIn)
-                _BreakButtons(
-                  hasActiveBreak: d.hasActiveBreak,
-                  activeBreakName: d.activeBreak?.breakChoice ?? 'break',
-                  configs: _breakConfigs,
-                  isLoading: _checkInOutLoading,
-                  onStart: _handleStartBreak,
-                  onEnd: _handleEndBreak,
-                ),
-              if (pr != null && pr.isVisible) ...[const SizedBox(height: 12), PresenceCard(presence: pr)],
-              const SizedBox(height: 14),
-              _Shortcuts([
-                _Shortcut(Icons.beach_access_rounded, 'Leave', left == null ? null : '${left % 1 == 0 ? left.toInt() : left} left', AppStitchTheme.kpiLeaves, () => go('/employee/leave-application')),
-                _Shortcut(Icons.task_alt_rounded, 'Tasks', _openTasks == null ? null : '$_openTasks open', AppStitchTheme.kpiTasks, () => go('/employee/my-tasks')),
-                _Shortcut(Icons.celebration_rounded, 'Holidays', null, AppStitchTheme.kpiHolidays, () => go('/employee/holidays')),
-                _Shortcut(Icons.calendar_month_rounded, 'Calendar', null, AppStitchTheme.kpiCalendar, () => go('/employee/personal-calendar')),
-                _Shortcut(Icons.event_seat_rounded, 'Book a seat', null, AppStitchTheme.primary, () => go('/employee/seat-booking')),
-                _Shortcut(Icons.forum_rounded, 'Teams chat', null, const Color(0xFF4F52B2), _openTeamsChat),
-              ]),
-              _PendingRequestsSection(onNavigate: go),
-              _EventsList(isLoading: _isLoadingOverview, events: _events, onViewAll: () => go('/employee/personal-calendar')),
-              if (_announcements.isNotEmpty) _AnnouncementsCarousel(items: _announcements, controller: _announcementPager, onDismiss: _dismissAnnouncement),
-              const SizedBox(height: 20),
-              const OutlookMailCard(),
-            ],
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide ? 1080 : 620),
+              child: wide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: today)),
+                        const SizedBox(width: 20),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: more)),
+                      ],
+                    )
+                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...today, const SizedBox(height: 14), ...more]),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -622,14 +651,14 @@ class _PendingRequestsSection extends StatelessWidget {
         icon: Icons.devices_rounded,
         label: 'Assets',
         count: NotificationService.assetRequestsBadge,
-        color: const Color(0xFFDC2626),
+        color: AppStitchTheme.violet,
         route: '/employee/asset-requests',
       ),
       _PendingItem(
         icon: Icons.picture_as_pdf_rounded,
         label: 'Payslips',
         count: NotificationService.payslipsBadge,
-        color: const Color(0xFF0062E0),
+        color: AppStitchTheme.primary,
         route: '/employee/my-payslips',
       ),
     ];
@@ -742,8 +771,11 @@ class _Shortcuts extends StatelessWidget {
                 children: [
                   for (var i = r; i < r + perRow; i++) ...[
                     if (i > r) const SizedBox(width: 10),
-                    Expanded(
-                      child: GlassCard(
+                    if (i >= items.length)
+                      const Spacer()
+                    else
+                      Expanded(
+                        child: GlassCard(
                         borderRadius: 20,
                         padding: const EdgeInsets.fromLTRB(12, 14, 8, 12),
                         onTap: items[i].onTap,
@@ -752,7 +784,7 @@ class _Shortcuts extends StatelessWidget {
                           children: [
                             Icon(items[i].icon, color: items[i].color, size: 27),
                             const SizedBox(height: 10),
-                            Text(items[i].label, style: t.labelLarge),
+                            FittedBox(fit: BoxFit.scaleDown, child: Text(items[i].label, style: t.labelLarge)),
                             if (items[i].note != null) Text(items[i].note!, style: t.bodySmall?.copyWith(color: items[i].color, fontWeight: FontWeight.w700)),
                           ],
                         ),
@@ -791,11 +823,11 @@ class _AnnouncementsCarousel extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 16),
                 child: OptimizedImage(imageUrl: a.imageUrl!, memCacheWidth: 1000, fit: BoxFit.contain, borderRadius: BorderRadius.circular(18), errorWidget: const SizedBox.shrink()),
               ),
-            Text(a.title, style: t.headlineSmall),
+            Text(tidyMessage(a.title), style: t.headlineSmall),
             const SizedBox(height: 4),
             Text(_formatAnnouncementDate(a.createdAt), style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant)),
             const SizedBox(height: 14),
-            Text(a.body, style: t.bodyLarge?.copyWith(height: 1.5)),
+            Text(tidyMessage(a.body), style: t.bodyLarge?.copyWith(height: 1.5)),
           ],
         ),
       ),
@@ -824,13 +856,13 @@ class _AnnouncementsCarousel extends StatelessWidget {
                   child: Row(
                     children: [
                       if (a.imageUrl?.isNotEmpty == true)
-                        OptimizedImage(imageUrl: a.imageUrl!, width: 84, height: 92, memCacheWidth: 260, memCacheHeight: 280, borderRadius: BorderRadius.circular(14), errorWidget: const Icon(Icons.campaign_rounded, color: AppStitchTheme.primary))
+                        OptimizedImage(imageUrl: a.imageUrl!, width: 84, height: 92, memCacheWidth: 260, memCacheHeight: 280, borderRadius: BorderRadius.circular(14), errorWidget: Icon(Icons.campaign_rounded, color: AppStitchTheme.primary))
                       else
                         Container(
                           width: 48,
                           height: 48,
                           decoration: BoxDecoration(color: AppStitchTheme.brandTint, borderRadius: BorderRadius.circular(15)),
-                          child: const Icon(Icons.campaign_rounded, color: AppStitchTheme.primary),
+                          child: Icon(Icons.campaign_rounded, color: AppStitchTheme.primary),
                         ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -838,8 +870,8 @@ class _AnnouncementsCarousel extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium),
-                            Flexible(child: Text(a.body, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))),
+                            Text(tidyMessage(a.title), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium),
+                            Flexible(child: Text(tidyMessage(a.body), maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))),
                             Text(_formatAnnouncementDate(a.createdAt), style: t.bodySmall?.copyWith(color: AppStitchTheme.primary, fontWeight: FontWeight.w700)),
                           ],
                         ),

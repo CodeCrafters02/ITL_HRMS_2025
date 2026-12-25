@@ -1,25 +1,27 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_stitch_theme.dart';
+import '../theme/brand.dart';
 import '../utils/performance_helper.dart';
 
 bool _still(BuildContext context) => MediaQuery.disableAnimationsOf(context) || !PerformanceHelper.enableAnimations;
 
 /// Shown when a list is empty or could not load: what it means and what to do next.
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.icon, required this.title, this.message, this.actionLabel, this.onAction, this.color = AppStitchTheme.primary});
+  const EmptyState({super.key, required this.icon, required this.title, this.message, this.actionLabel, this.onAction, Color? color}) : _color = color;
 
   const EmptyState.error({super.key, this.message, this.onAction, this.title = 'Could not load this'})
       : icon = Icons.cloud_off_rounded,
         actionLabel = 'Try again',
-        color = AppStitchTheme.danger;
+        _color = AppStitchTheme.danger;
 
   final IconData icon;
   final String title;
   final String? message;
   final String? actionLabel;
   final VoidCallback? onAction;
-  final Color color;
+  final Color? _color;
+  Color get color => _color ?? AppStitchTheme.primary;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +109,7 @@ class _PageSkeletonState extends State<PageSkeleton> with SingleTickerProviderSt
     Widget bar(double width, double height) => FractionallySizedBox(
           widthFactor: width,
           alignment: Alignment.centerLeft,
-          child: Container(height: height, decoration: BoxDecoration(color: const Color(0xFFDFE9F5), borderRadius: BorderRadius.circular(8))),
+          child: Container(height: height, decoration: BoxDecoration(color: Brand.now.track, borderRadius: BorderRadius.circular(8))),
         );
     return Semantics(
       label: 'Loading',
@@ -123,7 +125,7 @@ class _PageSkeletonState extends State<PageSkeleton> with SingleTickerProviderSt
             decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(AppStitchTheme.radiusCard)),
             child: Row(
               children: [
-                Container(width: 46, height: 46, decoration: BoxDecoration(color: const Color(0xFFDFE9F5), borderRadius: BorderRadius.circular(14))),
+                Container(width: 46, height: 46, decoration: BoxDecoration(color: Brand.now.track, borderRadius: BorderRadius.circular(14))),
                 const SizedBox(width: 14),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [bar(i.isEven ? 0.6 : 0.45, 14), const SizedBox(height: 10), bar(0.88, 11)])),
               ],

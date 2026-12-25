@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../../../theme/app_stitch_theme.dart';
+import '../../../theme/brand.dart';
 import '../../../utils/safe_state.dart';
 
 import '../../../services/lms_service.dart' show Json;
@@ -11,10 +12,10 @@ export '../lms/lms_widgets.dart';
 
 /// Performance module accent — deep teal on the shared slate neutrals (see [Lc]).
 class Pc {
-  static const primary = AppStitchTheme.primary;
-  static const primarySoft = Color(0xFFEBF2FD);
-  static const primaryLine = Color(0xFFDCEBFF);
-  static const hero = [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)];
+  static Color get primary => AppStitchTheme.primary;
+  static Color get primarySoft => AppStitchTheme.brandTint;
+  static Color get primaryLine => Brand.now.track;
+  static List<Color> get hero => AppStitchTheme.brandGradient.colors;
   static const gold = Color(0xFFB45309);
 
   static const roleSelf = Color(0xFF1D4ED8);
@@ -68,7 +69,7 @@ class InitialsAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = courseTint(name.codeUnits.fold(0, (a, b) => a + b));
+    final t = (bg: AppStitchTheme.brandTint, fg: AppStitchTheme.primary);
     final ini =
         initials ?? name.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).map((w) => w[0]).take(2).join().toUpperCase();
     return Container(
@@ -281,9 +282,10 @@ String fmtDateTime(dynamic raw) => fmtDate(raw, 'd MMM yyyy, h:mm a');
 
 /// Icon tile used for list leading slots.
 class IconTile extends StatelessWidget {
-  const IconTile(this.icon, {super.key, this.color = Pc.primary, this.size = 42});
+  const IconTile(this.icon, {super.key, Color? color, this.size = 42}) : _color = color;
   final IconData icon;
-  final Color color;
+  final Color? _color;
+  Color get color => _color ?? Pc.primary;
   final double size;
 
   @override

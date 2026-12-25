@@ -1,3 +1,5 @@
+import 'request_progress.dart';
+
 class ReimbursementCategory {
   final int id;
   final String name;
@@ -67,6 +69,7 @@ class ReimbursementRequest {
   final String? rejectionReason;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final RequestProgress progress;
 
   ReimbursementRequest({
     required this.id,
@@ -80,6 +83,7 @@ class ReimbursementRequest {
     this.rejectionReason,
     required this.createdAt,
     required this.updatedAt,
+    this.progress = const RequestProgress(),
   });
 
   factory ReimbursementRequest.fromJson(Map<String, dynamic> json) {
@@ -96,6 +100,7 @@ class ReimbursementRequest {
       rejectionReason: json['rejection_reason'],
       createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(json['updated_at'] ?? '') ?? DateTime.now(),
+      progress: RequestProgress.fromJson(json['progress']),
     );
   }
 

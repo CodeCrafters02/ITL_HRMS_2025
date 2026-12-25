@@ -341,7 +341,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> with SafeState {
                         Container(
                           width: 8,
                           height: 8,
-                          decoration: const BoxDecoration(color: Pc.primary, shape: BoxShape.circle),
+                          decoration: BoxDecoration(color: Pc.primary, shape: BoxShape.circle),
                         ),
                     ],
                   ),
@@ -362,7 +362,7 @@ class _PmsFeedbackTabState extends State<PmsFeedbackTab> with SafeState {
                           child: OutlinedButton.icon(
                             onPressed: _acking == id ? null : () => _ack(f),
                             style: lmsSecondaryButton(height: 44).copyWith(
-                              foregroundColor: const WidgetStatePropertyAll(Pc.primary),
+                              foregroundColor: WidgetStatePropertyAll(Pc.primary),
                               minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
                             ),
                             icon: const Icon(Icons.done_all_rounded, size: 17),
@@ -619,7 +619,7 @@ class _GiveFeedbackState extends State<_GiveFeedback> with SafeState {
           ),
           SectionHeader('Previous feedback', count: _history.length),
           if (_histLoading)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(20),
               child: Center(child: CircularProgressIndicator(color: Pc.primary, strokeWidth: 2.5)),
             )

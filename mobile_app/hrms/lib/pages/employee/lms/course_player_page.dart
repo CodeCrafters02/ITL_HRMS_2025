@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../../widgets/done_tick.dart';
 import '../../../utils/safe_state.dart';
 import '../../../theme/app_stitch_theme.dart';
 import '../../../widgets/glass_chrome.dart';
@@ -107,7 +108,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> with SafeState {
     HapticFeedback.lightImpact();
     setState(() => _done = {..._done, id});
     if (_allLessonsDone) {
-      lmsToast(context, _quizzes.isEmpty ? 'Course completed' : 'All lessons done — assessment unlocked');
+      _quizzes.isEmpty ? showDone(context, 'Course completed') : lmsToast(context, 'All lessons done. The quiz is open now.');
     } else {
       lmsToast(context, 'Lesson completed');
       final next = _contents.indexWhere((c) => !_done.contains(LmsService.n(c['id']).toInt()));
@@ -585,7 +586,7 @@ class _CoursePlayerPageState extends State<CoursePlayerPage> with SafeState {
               width: 42,
               height: 42,
               decoration: BoxDecoration(color: Lc.tealSoft, borderRadius: BorderRadius.circular(10)),
-              child: const Icon(Icons.upload_file_outlined, color: Lc.teal, size: 21),
+              child: Icon(Icons.upload_file_outlined, color: Lc.teal, size: 21),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -724,7 +725,7 @@ class _LessonVideoState extends State<_LessonVideo> with SafeState {
                   children: [
                     if (widget.audio)
                       Container(
-                        decoration: const BoxDecoration(gradient: LinearGradient(colors: lmsGradient)),
+                        decoration: BoxDecoration(gradient: LinearGradient(colors: lmsGradient)),
                         child: const Icon(Icons.graphic_eq_rounded, color: Colors.white54, size: 90),
                       )
                     else
@@ -882,7 +883,7 @@ class _DocPreview extends StatelessWidget {
     final isLink = type == 'link' || type == 'scorm';
     return Container(
       height: 190,
-      decoration: const BoxDecoration(gradient: LinearGradient(colors: Lc.hero)),
+      decoration: BoxDecoration(gradient: LinearGradient(colors: Lc.hero)),
       child: Stack(
         children: [
           Positioned(

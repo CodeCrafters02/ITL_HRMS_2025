@@ -280,7 +280,7 @@ class _RegisterPageState extends State<RegisterPage> with SafeState {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppStitchTheme.lightOutline)),
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppStitchTheme.lightOutline)),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: AppStitchTheme.primary, width: 1.6)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppStitchTheme.primary, width: 1.6)),
       );
 
   // ------------------------------------------------------------------ steps

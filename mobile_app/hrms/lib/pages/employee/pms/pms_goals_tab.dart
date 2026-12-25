@@ -343,7 +343,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> with SafeState {
                 padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
                 child: Row(
                   children: [
-                    const IconTile(Icons.flag_outlined),
+                    IconTile(Icons.flag_outlined),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -658,7 +658,7 @@ class _PmsGoalsTabState extends State<PmsGoalsTab> with SafeState {
                 ],
               )
             else
-              const Row(
+              Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(

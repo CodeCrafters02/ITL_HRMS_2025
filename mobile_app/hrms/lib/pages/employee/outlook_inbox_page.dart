@@ -53,9 +53,9 @@ class _OutlookInboxPageState extends State<OutlookInboxPage> with SafeState {
                               if (inbox == null)
                                 EmptyState.error(title: 'Could not load your mail', message: 'Check your connection and try again.', onAction: () => OutlookService.refresh(force: true))
                               else if (!inbox.connected)
-                                const EmptyState(icon: Icons.mail_lock_outlined, title: 'Outlook is not connected', message: 'Sign out and sign in again with Microsoft to see your mail here.')
+                                EmptyState(icon: Icons.mail_lock_outlined, title: 'Outlook is not connected', message: 'Sign out and sign in again with Microsoft to see your mail here.')
                               else if (inbox.messages.isEmpty)
-                                const EmptyState(icon: Icons.mark_email_read_outlined, title: 'No mail', message: 'New messages show up here.')
+                                EmptyState(icon: Icons.mark_email_read_outlined, title: 'No mail', message: 'New messages show up here.')
                               else
                                 GlassCard(
                                   padding: const EdgeInsets.symmetric(vertical: 4),

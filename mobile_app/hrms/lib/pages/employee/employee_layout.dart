@@ -22,6 +22,7 @@ import 'my_payslips_page.dart';
 import 'widgets/employee_drawer.dart';
 import 'widgets/employee_bottom_nav.dart';
 import 'widgets/outlook_mail_widgets.dart';
+import '../../services/net.dart';
 import '../../services/outlook_service.dart';
 import '../../widgets/stitch_background.dart';
 
@@ -33,6 +34,8 @@ class EmployeeLayout extends StatefulWidget {
 }
 
 class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObserver, SafeState {
+  // Kept outside, so loading the page again after a lost connection returns to the same tab.
+  static int _lastIndex = 0, _lastRound = 0;
   int _currentIndex = 0;
   bool _isReportingManager = false;
   bool _isDemoMode = false;
@@ -42,6 +45,8 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
   @override
   void initState() {
     super.initState();
+    if (_lastRound != Net.reloads.value) _currentIndex = _lastIndex;
+    _lastRound = Net.reloads.value;
     WidgetsBinding.instance.addObserver(this);
     _checkDemoMode();
     _checkAuthAndInitialize();
@@ -280,6 +285,7 @@ class _EmployeeLayoutState extends State<EmployeeLayout> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
+    _lastIndex = _currentIndex;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {

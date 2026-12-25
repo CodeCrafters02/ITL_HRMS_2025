@@ -124,7 +124,7 @@ IconButton(
 
   Widget _buildErrorState() => EmptyState.error(title: 'Could not load your team', message: 'Check your connection and try again.', onAction: _fetchReportees);
 
-  Widget _buildEmptyState() => const EmptyState(icon: Icons.groups_rounded, title: 'No one reports to you', message: 'People appear here when HR makes you their manager.');
+  Widget _buildEmptyState() => EmptyState(icon: Icons.groups_rounded, title: 'No one reports to you', message: 'People appear here when HR makes you their manager.');
 
   Widget _buildReporteesList() => RefreshIndicator(
         onRefresh: _fetchReportees,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/done_tick.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/seat_booking_models.dart';
@@ -14,7 +15,10 @@ import '../../widgets/sheet_shell.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/stitch_background.dart';
 
-const _free = AppStitchTheme.success, _taken = AppStitchTheme.warning, _fixed = AppStitchTheme.violet, _mine = AppStitchTheme.primary;
+const _free = AppStitchTheme.success, _taken = AppStitchTheme.warning, _fixed = AppStitchTheme.violet;
+
+/// Fixed, not the company's colour: with an orange palette "Yours" would look like "Taken".
+const _mine = Color(0xFF1D4ED8);
 String _day(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
 
 class SeatBookingPage extends StatefulWidget {
@@ -116,7 +120,7 @@ class _SeatBookingPageState extends State<SeatBookingPage> with SafeState, Offic
       builder: (_) => _SeatSheet(name: e.name, seatId: id, floorId: floor!.id, booking: booking, date: _date, from: _from, to: _to),
     );
     if (said == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
+    said.contains('cancelled') ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said))) : showDone(context, said);
     _load();
   }
 
@@ -141,7 +145,7 @@ class _SeatBookingPageState extends State<SeatBookingPage> with SafeState, Offic
   Widget _body(BuildContext context) {
     if (officeLoading) return const PageSkeleton();
     if (officeFailed) return EmptyState.error(title: 'Could not load the office', message: 'Check your connection and try again.', onAction: loadOffices);
-    if (floor == null) return const EmptyState(icon: Icons.event_seat_rounded, title: 'No seats to book yet', message: 'Seats show up here when your company adds its floor plan.');
+    if (floor == null) return EmptyState(icon: Icons.event_seat_rounded, title: 'No seats to book yet', message: 'Seats show up here when your company adds its floor plan.');
     final seats = floor!.elements.where((e) => e.type == 'seat').toList();
     return Column(
       children: [
@@ -200,7 +204,7 @@ class _SeatBookingPageState extends State<SeatBookingPage> with SafeState, Offic
             ),
           ),
           const SizedBox(height: 10),
-          const MapLegend([(_free, 'Free'), (_taken, 'Taken'), (_fixed, 'Permanent'), (_mine, 'Yours')]),
+          MapLegend([(_free, 'Free'), (_taken, 'Taken'), (_fixed, 'Permanent'), (_mine, 'Yours')]),
         ],
       );
 
@@ -229,7 +233,7 @@ class _SeatBookingPageState extends State<SeatBookingPage> with SafeState, Offic
             ],
           );
         }
-        if (shown.isEmpty) return const EmptyState(icon: Icons.search_off_rounded, title: 'No seat found', message: 'Try another word, day or time.');
+        if (shown.isEmpty) return EmptyState(icon: Icons.search_off_rounded, title: 'No seat found', message: 'Try another word, day or time.');
         final e = shown[i - 1];
         final (color, label) = _state(e);
         final b = _bookingOf(e);

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../constants/nav_constants.dart';
 import '../../../models/nav_item_model.dart';
 import '../../../theme/app_stitch_theme.dart';
+import '../../../theme/brand.dart';
+import '../../../widgets/company_logo.dart';
 import '../../../widgets/session_dialogs.dart';
 import '../../../widgets/stitch_background.dart';
 import 'drawer_user_section.dart';
@@ -25,6 +27,16 @@ class EmployeeDrawer extends StatelessWidget {
         child: SafeArea(
           child: Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                child: Row(
+                  children: [
+                    const CompanyLogo(size: 36),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(Brand.now.name.isEmpty ? 'People Suite' : Brand.now.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.titleSmall)),
+                  ],
+                ),
+              ),
               const DrawerUserSection(),
               Expanded(
                 child: ListView(
@@ -44,7 +56,7 @@ class EmployeeDrawer extends StatelessWidget {
               const Divider(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                child: _row('Log out', Icons.logout_rounded, () => confirmLogout(context), color: AppStitchTheme.danger),
+                child: _row('Log out', Icons.logout_rounded, () => confirmLogout(context), tone: AppStitchTheme.danger),
               ),
             ],
           ),
@@ -53,7 +65,9 @@ class EmployeeDrawer extends StatelessWidget {
     );
   }
 
-  Widget _row(String name, IconData icon, VoidCallback onTap, {Color color = AppStitchTheme.primary}) => Material(
+  Widget _row(String name, IconData icon, VoidCallback onTap, {Color? tone}) => Builder(builder: (context) {
+        final color = tone ?? AppStitchTheme.primary;
+        return Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
@@ -77,4 +91,5 @@ class EmployeeDrawer extends StatelessWidget {
           ),
         ),
       );
+      });
 }

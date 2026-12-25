@@ -19,10 +19,10 @@ class Lc {
   static const bg = Color(0xFFF5F7FB);
   static const surface = Colors.white;
 
-  static const primary = AppStitchTheme.primary;
-  static const primarySoft = Color(0xFFEBF2FD);
-  static const teal = Color(0xFF0F766E);
-  static const tealSoft = Color(0xFFF0FDFA);
+  static Color get primary => AppStitchTheme.primary;
+  static Color get primarySoft => AppStitchTheme.brandTint;
+  static Color get teal => AppStitchTheme.second;
+  static Color get tealSoft => AppStitchTheme.brandTint;
   static const success = Color(0xFF15803D);
   static const successSoft = Color(0xFFF0FDF4);
   static const warning = Color(0xFFB45309);
@@ -30,10 +30,10 @@ class Lc {
   static const danger = Color(0xFFB91C1C);
   static const dangerSoft = Color(0xFFFEF2F2);
 
-  static const hero = [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)];
+  static List<Color> get hero => AppStitchTheme.brandGradient.colors;
 
   static const r = 22.0;
-  static const shadow = AppStitchTheme.cardShadow;
+  static List<BoxShadow> get shadow => AppStitchTheme.cardShadow;
 
   static const bar = Colors.white;
   static const glassBorder = Color(0xFFE1EAF5);
@@ -54,8 +54,8 @@ class Lc {
 }
 
 // Back-compat aliases used across the LMS pages.
-const lmsPrimary = Lc.primary;
-const lmsGradient = Lc.hero;
+Color get lmsPrimary => Lc.primary;
+List<Color> get lmsGradient => Lc.hero;
 
 String fmtDate(dynamic raw, [String pattern = 'd MMM yyyy']) {
   final d = DateTime.tryParse('${raw ?? ''}');
@@ -67,13 +67,13 @@ String titleCase(String s) => sentence(s.replaceAll('_', ' ').trim());
 
 /// Muted, professional tints for placeholder thumbnails.
 ({Color bg, Color fg}) courseTint(int seed) {
-  const t = [
-    (bg: Color(0xFFDBEAFE), fg: AppStitchTheme.primary),
-    (bg: Color(0xFFCCFBF1), fg: Color(0xFF0F766E)),
-    (bg: Color(0xFFE2E8F0), fg: Color(0xFF334155)),
-    (bg: Color(0xFFFEF3C7), fg: Color(0xFF92400E)),
-    (bg: Color(0xFFDBEAFE), fg: Color(0xFF1E40AF)),
-    (bg: Color(0xFFFCE7F3), fg: Color(0xFF9D174D)),
+  final t = [
+    (bg: AppStitchTheme.brandTint, fg: AppStitchTheme.primary),
+    (bg: const Color(0xFFCCFBF1), fg: const Color(0xFF0F766E)),
+    (bg: const Color(0xFFE2E8F0), fg: const Color(0xFF334155)),
+    (bg: const Color(0xFFFEF3C7), fg: const Color(0xFF92400E)),
+    (bg: const Color(0xFFDBEAFE), fg: const Color(0xFF1E40AF)),
+    (bg: const Color(0xFFFCE7F3), fg: const Color(0xFF9D174D)),
   ];
   return t[seed.abs() % t.length];
 }
@@ -178,10 +178,11 @@ Color statusColor(String? s) => switch ((s ?? '').toLowerCase()) {
 };
 
 class ProgressLine extends StatelessWidget {
-  const ProgressLine(this.value, {super.key, this.height = 6, this.color = Lc.primary});
+  const ProgressLine(this.value, {super.key, this.height = 6, Color? color}) : _color = color;
   final double value;
   final double height;
-  final Color color;
+  final Color? _color;
+  Color get color => _color ?? Lc.primary;
 
   @override
   Widget build(BuildContext context) => ClipRRect(
@@ -223,7 +224,7 @@ class ProgressRing extends StatelessWidget {
             strokeWidth: stroke,
             strokeCap: StrokeCap.round,
             backgroundColor: light ? Colors.white.withValues(alpha: 0.18) : Lc.line,
-            valueColor: AlwaysStoppedAnimation(light ? const Color(0xFF5EEAD4) : (v >= 1 ? Lc.success : Lc.primary)),
+            valueColor: AlwaysStoppedAnimation(light ? Colors.white : (v >= 1 ? Lc.success : Lc.primary)),
           ),
           Center(
             child: Text(
@@ -301,7 +302,7 @@ class SectionHeader extends StatelessWidget {
               padding: const EdgeInsets.all(4),
               child: Text(
                 action!,
-                style: const TextStyle(color: Lc.primary, fontWeight: FontWeight.w700, fontSize: 13),
+                style: TextStyle(color: Lc.primary, fontWeight: FontWeight.w700, fontSize: 13),
               ),
             ),
           ),
@@ -346,8 +347,8 @@ class ErrorRetry extends StatelessWidget {
   );
 }
 
-ButtonStyle lmsPrimaryButton({double height = 48, Color color = Lc.primary}) => FilledButton.styleFrom(
-  backgroundColor: color,
+ButtonStyle lmsPrimaryButton({double height = 48, Color? color}) => FilledButton.styleFrom(
+  backgroundColor: color ?? Lc.primary,
   foregroundColor: Colors.white,
   disabledBackgroundColor: Lc.line,
   minimumSize: Size.fromHeight(height),

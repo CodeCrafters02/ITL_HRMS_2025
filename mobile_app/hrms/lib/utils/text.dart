@@ -31,3 +31,11 @@ String sayRange(Object? from, Object? to) {
   final start = a.year != b.year ? 'd MMM yyyy' : (a.month != b.month ? 'd MMM' : 'd');
   return '${DateFormat(start).format(a)} to ${sayDate(b)}';
 }
+
+/// Automatic messages, made easier to read: no emoji, "15 Dec 2026" for 2026-12-15 and "low priority" for LOW priority.
+String tidyMessage(String? v) => (v ?? '')
+    .replaceAll(RegExp(r'[\u{2600}-\u{27BF}\u{1F000}-\u{1FAFF}\u{FE0F}\u{200D}]', unicode: true), '')
+    .replaceAllMapped(RegExp(r'\b\d{4}-\d{2}-\d{2}\b'), (m) => sayDate(m[0]))
+    .replaceAllMapped(RegExp(r'\b(LOW|MEDIUM|HIGH|URGENT)(?= priority)'), (m) => m[0]!.toLowerCase())
+    .replaceAll(RegExp(r' {2,}'), ' ')
+    .trim();

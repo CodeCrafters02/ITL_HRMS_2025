@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_stitch_theme.dart';
+import '../theme/brand.dart';
 import 'app_header.dart';
 import 'session_dialogs.dart';
 
@@ -83,10 +84,10 @@ class GlassBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-        boxShadow: [BoxShadow(color: Color(0x1F0B3B7A), blurRadius: 24, offset: Offset(0, -4))],
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        boxShadow: [BoxShadow(color: Brand.now.shadow.withValues(alpha: 0.12), blurRadius: 24, offset: const Offset(0, -4))],
       ),
       child: SafeArea(
         top: false,

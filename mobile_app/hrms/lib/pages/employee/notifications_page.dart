@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../utils/text.dart';
 import '../../utils/safe_state.dart';
 import '../../widgets/page_states.dart';
 import '../../widgets/status_pill.dart';
@@ -132,8 +133,8 @@ class _NotificationsPageState extends State<NotificationsPage> with SafeState {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(n.title, style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-                  if (n.description.isNotEmpty) Text(n.description, style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant, height: 1.4)),
+                  Text(tidyMessage(n.title), style: t.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  if (n.description.isNotEmpty) Text(tidyMessage(n.description), style: t.bodyMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant, height: 1.4)),
                   if (n.isReminder) Text('Reminder', style: t.bodySmall?.copyWith(color: AppStitchTheme.warning, fontWeight: FontWeight.w700)),
                 ],
               ),
@@ -185,7 +186,7 @@ IconButton(
 
   Widget _buildErrorState() => EmptyState.error(title: 'Could not load your notifications', message: 'Check your connection and try again.', onAction: _fetchNotifications);
 
-  Widget _buildEmptyState() => const EmptyState(icon: Icons.notifications_none_rounded, title: 'You are all caught up', message: 'News about your leave, tasks and pay shows up here.');
+  Widget _buildEmptyState() => EmptyState(icon: Icons.notifications_none_rounded, title: 'You are all caught up', message: 'News about your leave, tasks and pay shows up here.');
 
   Widget _buildNotificationsList() => RefreshIndicator(
         onRefresh: _fetchNotifications,

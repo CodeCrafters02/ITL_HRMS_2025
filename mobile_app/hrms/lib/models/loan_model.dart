@@ -1,3 +1,5 @@
+import 'request_progress.dart';
+
 class LoanCategory {
   final int id;
   final String name;
@@ -74,9 +76,9 @@ extension LoanStatusExt on LoanStatus {
   String get displayName {
     switch (this) {
       case LoanStatus.pending:
-        return 'Pending Manager Approval';
+        return 'Waiting for approval';
       case LoanStatus.managerApproved:
-        return 'Pending Admin Approval';
+        return 'Waiting for HR';
       case LoanStatus.approved:
         return 'Approved';
       case LoanStatus.rejected:
@@ -115,6 +117,7 @@ class LoanApplication {
   final String? adminRemarks;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final RequestProgress progress;
   final String? employeeName;
   final String? employeeId;
 
@@ -131,6 +134,7 @@ class LoanApplication {
     this.adminRemarks,
     required this.createdAt,
     required this.updatedAt,
+    this.progress = const RequestProgress(),
     this.employeeName,
     this.employeeId,
   });
@@ -141,7 +145,7 @@ class LoanApplication {
     return LoanApplication(
       id: json['id'] ?? 0,
       categoryId: (cat is Map) ? (cat['id'] ?? 0) : (json['category'] ?? 0),
-      categoryName: (cat is Map) ? (cat['name'] ?? '') : '',
+      categoryName: ((cat is Map ? cat['name'] : json['category_name']) ?? 'Loan').toString(),
       requestedAmount: double.tryParse(json['requested_amount']?.toString() ?? '0') ?? 0,
       repaymentMonths: json['repayment_months'] ?? 0,
       interestRate: double.tryParse(json['interest_rate']?.toString() ?? '0') ?? 0,
@@ -151,6 +155,7 @@ class LoanApplication {
       adminRemarks: json['admin_remarks'],
       createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(json['updated_at'] ?? '') ?? DateTime.now(),
+      progress: RequestProgress.fromJson(json['progress']),
       employeeName: empDetails?['full_name'],
       employeeId: empDetails?['employee_id'],
     );

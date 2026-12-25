@@ -2545,19 +2545,41 @@ class ReimbursementCategorySerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['company']
 
+def payroll_progress(serializer, obj, model, key, paid_states, paid_field):
+    """When Payroll decided a request and paid it. All rows of a list are read with one query."""
+    known = serializer.context.setdefault('_payroll_' + model, None)
+    if known is None:
+        from django.apps import apps
+        rows = getattr(serializer.parent, 'instance', None)
+        ids = [r.pk for r in rows] if isinstance(serializer.parent, serializers.ListSerializer) and rows is not None and not hasattr(rows, 'all') else [obj.pk]
+        known = {getattr(r, key): r for r in apps.get_model('payroll_bridge', model).objects.filter(**{key + '__in': ids})}
+        if len(ids) > 1:
+            serializer.context['_payroll_' + model] = known
+    row = known.get(obj.pk)
+    return {
+        'decided_on': timezone.localtime(row.decided_at).date().isoformat() if row and row.decided_at else None,
+        'paid': bool(row and row.payroll_status in paid_states),
+        'paid_on': getattr(row, paid_field).isoformat() if row and getattr(row, paid_field) else None,
+    }
+
+
 class ReimbursementRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee.full_name', read_only=True)
     category_name = serializers.SerializerMethodField()
     reporting_manager_name = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
 
     class Meta:
         model = ReimbursementRequest
         fields = [
             'id', 'company', 'employee', 'employee_name', 'category', 'category_name',
             'custom_category', 'amount', 'description', 'bill_attachment', 'status', 
-            'reporting_manager', 'reporting_manager_name', 'rejection_reason', 'created_at', 'updated_at'
+            'reporting_manager', 'reporting_manager_name', 'rejection_reason', 'created_at', 'updated_at', 'progress'
         ]
         read_only_fields = ['company', 'employee', 'status', 'reporting_manager', 'rejection_reason', 'created_at', 'updated_at']
+
+    def get_progress(self, obj):
+        return payroll_progress(self, obj, 'ReimbursementPayrollStatus', 'request_id', ('paid',), 'paid_at')
 
     def validate_bill_attachment(self, value):
         from app.utils import check_upload
@@ -2605,6 +2627,7 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
     category_name = serializers.ReadOnlyField(source='category.name')
     repayment_end_month = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanApplication
@@ -2621,6 +2644,9 @@ class LoanApplicationSerializer(serializers.ModelSerializer):
             "full_name": profile.full_name if profile else obj.employee.get_full_name() or obj.employee.username,
             "employee_id": profile.employee_id if profile else ""
         }
+
+    def get_progress(self, obj):
+        return payroll_progress(self, obj, 'LoanPayrollStatus', 'loan_id', ('disbursed', 'cleared'), 'disbursed_at')
 
     def get_repayment_end_month(self, obj):
         if not obj.created_at or not obj.repayment_months:

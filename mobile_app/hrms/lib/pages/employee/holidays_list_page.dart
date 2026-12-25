@@ -111,7 +111,7 @@ showBackButton: true,
     if (_isLoading) return const PageSkeleton();
     if (_error != null) return EmptyState.error(title: 'Could not load holidays', message: 'Check your connection and try again.', onAction: _fetchHolidays);
     if (_holidays.isEmpty) {
-      return const EmptyState(icon: Icons.celebration_rounded, title: 'No holidays coming up', message: 'New holidays show up here when HR adds them.', color: AppStitchTheme.kpiHolidays);
+      return EmptyState(icon: Icons.celebration_rounded, title: 'No holidays coming up', message: 'New holidays show up here when HR adds them.', color: AppStitchTheme.primary);
     }
     return RefreshIndicator(
       onRefresh: _fetchHolidays,
@@ -155,7 +155,7 @@ showBackButton: true,
             ),
           ),
           const SizedBox(width: 8),
-          Text(_getDaysUntil(holiday.date), style: t.labelLarge?.copyWith(color: AppStitchTheme.kpiHolidays)),
+          Text(_getDaysUntil(holiday.date), style: t.labelLarge?.copyWith(color: AppStitchTheme.primary)),
         ],
       ),
     );

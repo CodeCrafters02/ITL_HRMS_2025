@@ -37,7 +37,7 @@ class FCMService {
     try {
       // Initialize local notifications for Android
       const androidSettings = AndroidInitializationSettings(
-        '@mipmap/ic_launcher',
+        '@drawable/ic_stat_people',
       );
       const iosSettings = DarwinInitializationSettings(
         requestAlertPermission: true,

@@ -554,7 +554,8 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> with SafeSt
         ],
       );
 
-  static const _companyColor = AppStitchTheme.success, _mineColor = AppStitchTheme.warning, _outlookColor = AppStitchTheme.primary;
+  static const _companyColor = AppStitchTheme.success, _mineColor = AppStitchTheme.warning;
+  static const _outlookColor = Color(0xFF0067B8);
 
   Widget _legend() {
     Widget item(Color c, String label) => Row(mainAxisSize: MainAxisSize.min, children: [_dot(c), const SizedBox(width: 6), Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: AppStitchTheme.lightOnSurfaceVariant))]);
@@ -654,7 +655,7 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> with SafeSt
             child: ListView(
               padding: const EdgeInsets.only(bottom: 96),
               children: [
-                if (_outlookEvents.isEmpty) const EmptyState(icon: Icons.event_available_rounded, title: 'A free month', message: 'You have no Outlook events this month.'),
+                if (_outlookEvents.isEmpty) EmptyState(icon: Icons.event_available_rounded, title: 'A free month', message: 'You have no Outlook events this month.'),
                 for (final e in _outlookEvents) _buildOutlookEventTile(e),
                 const SizedBox(height: 6),
                 TextButton.icon(onPressed: _syncCompanyHolidaysToOutlook, icon: const Icon(Icons.sync_rounded), label: const Text('Copy company holidays to Outlook')),
@@ -746,7 +747,7 @@ class _PersonalCalendarPageState extends State<PersonalCalendarPage> with SafeSt
                   onTap: () => Navigator.pop(ctx, 'meeting'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.event_note_rounded, color: AppStitchTheme.primary),
+                  leading: Icon(Icons.event_note_rounded, color: AppStitchTheme.primary),
                   title: const Text('Personal event'),
                   subtitle: const Text('Only you can see it'),
                   onTap: () => Navigator.pop(ctx, 'event'),

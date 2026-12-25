@@ -274,7 +274,7 @@ IconButton(
                           currentUserId: _currentUserId,
                           onNodeTap: _showEmployeeDetail,
                         )
-                      : const EmptyState(icon: Icons.account_tree_rounded, title: 'No chart to show', message: 'The company chart is not available right now. Pull down to try again.'),
+                      : EmptyState(icon: Icons.account_tree_rounded, title: 'No chart to show', message: 'The company chart is not available right now. Pull down to try again.'),
                 ]),
                 // Reporting Line Tab
                 _buildTabContent([
@@ -286,7 +286,7 @@ IconButton(
                           hierarchy: _hierarchy,
                           reportees: _reportees,
                         )
-                      : const EmptyState(icon: Icons.groups_rounded, title: 'No team to show', message: 'Your reporting line is not available right now. Pull down to try again.'),
+                      : EmptyState(icon: Icons.groups_rounded, title: 'No team to show', message: 'Your reporting line is not available right now. Pull down to try again.'),
                 ]),
               ],
             ),

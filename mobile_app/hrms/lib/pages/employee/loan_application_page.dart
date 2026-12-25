@@ -1,8 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/request_steps.dart';
+import '../../widgets/done_tick.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/sheet_shell.dart';
-import '../../utils/text.dart';
 import '../../utils/safe_state.dart';
 import '../../widgets/page_states.dart';
 import '../../widgets/app_header.dart';
@@ -65,15 +66,6 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
     }
   }
 
-  void _showSuccess(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: const Color(0xFF047857),
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
-
   void _openApplySheet(LoanCategory category) {
     showModalBottomSheet(
       context: context,
@@ -87,7 +79,7 @@ class _LoanApplicationPageState extends State<LoanApplicationPage>
               setState(() => _myApplications = resp.data!);
             }
           });
-          _showSuccess('Loan application sent');
+          if (mounted) showDone(this.context, 'Loan application sent');
           _tabController.animateTo(1);
         },
               ),
@@ -286,7 +278,7 @@ class _LoanApplicationCard extends StatelessWidget {
       case LoanStatus.rejected:
         return const Color(0xFFDC2626);
       case LoanStatus.managerApproved:
-        return const Color(0xFF2563EB);
+        return AppStitchTheme.primary;
       default:
         return const Color(0xFFB45309);
     }
@@ -334,13 +326,7 @@ class _LoanApplicationCard extends StatelessWidget {
                         value: '${application.repaymentMonths} months'),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Applied on ${sayDate(application.createdAt)}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppStitchTheme.lightOnSurfaceMuted,
-                      ),
-                ),
+                RequestSteps(loanSteps(application)),
                 if (application.adminRemarks != null &&
                     application.adminRemarks!.isNotEmpty) ...[
                   const SizedBox(height: 8),

@@ -85,6 +85,8 @@ class BusyButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ElevatedButton(
         onPressed: busy ? null : onPressed,
+        clipBehavior: Clip.antiAlias,
+        style: const ButtonStyle(backgroundBuilder: AppStitchTheme.buttonDepth),
         child: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)) : Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
       );
 }
@@ -119,6 +121,9 @@ class PillTabs extends StatelessWidget {
   Widget build(BuildContext context) => GlassCard(
         padding: const EdgeInsets.all(5),
         borderRadius: 17,
-        child: TabBar(controller: controller, tabs: tabs, labelPadding: const EdgeInsets.symmetric(horizontal: 6)),
+        child: TabBar(
+          controller: controller,
+          // Long words shrink a little instead of being cut on small phones.
+          tabs: [for (final w in tabs) w is Tab && w.text != null && w.icon == null ? Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text(w.text!))) : w], labelPadding: const EdgeInsets.symmetric(horizontal: 6)),
       );
 }

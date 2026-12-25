@@ -138,9 +138,9 @@ class _FloorSheetState extends State<_FloorSheet> {
             for (final f in _floors!)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.layers_rounded, color: AppStitchTheme.primary),
+                leading: Icon(Icons.layers_rounded, color: AppStitchTheme.primary),
                 title: Text(f.name),
-                trailing: f.id == widget.floor?.id ? const Icon(Icons.check_rounded, color: AppStitchTheme.primary) : null,
+                trailing: f.id == widget.floor?.id ? Icon(Icons.check_rounded, color: AppStitchTheme.primary) : null,
                 onTap: () => Navigator.pop(context, (_office!, _floors!, f)),
               ),
         ],

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keep equal to SplashPage.sky -->
+    <color name="launch_sky">#E3EFFF</color>
+    <color name="launch_blue">#004AAD</color>
+</resources>

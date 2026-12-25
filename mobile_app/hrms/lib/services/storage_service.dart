@@ -1,4 +1,11 @@
+import 'dart:async';
+
+import 'app_entry.dart';
+import 'net.dart';
+import 'quick_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../theme/brand.dart';
 
 class StorageService {
   static const String _accessTokenKey = 'access_token';
@@ -23,7 +30,7 @@ class StorageService {
 
   /// Load the stored token into memory - call once at startup.
   static Future<void> warmUp() async {
-    await getAccessToken();
+    if ((await getAccessToken() ?? '').isNotEmpty) await Brand.restore();
   }
 
   // Save tokens after login
@@ -140,5 +147,9 @@ class StorageService {
     await prefs.remove(_lastNameKey);
     await prefs.remove(_biometricEnabledKey);
     await prefs.remove(_isDemoModeKey);
+    await Brand.clear();
+    await SavedAnswers.clear();
+    QuickLinks.chosen.value = null;
+    unawaited(AppEntry.signedOut());
   }
 }

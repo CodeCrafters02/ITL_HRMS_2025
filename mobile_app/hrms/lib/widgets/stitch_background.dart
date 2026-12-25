@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/brand.dart';
 import '../utils/performance_helper.dart';
 
 /// Which light the sky has. It follows the clock: warm in the morning, clear by day, violet in the evening.
@@ -29,12 +30,17 @@ class StitchBackground extends StatelessWidget {
   /// For tests; the current time otherwise.
   final DateTime? at;
 
-  static const _skies = {
-    DayPart.morning: [Color(0xFFBFE0FF), Color(0xFFE3F1FF), Color(0xFFFFF6EA), Color(0xFFF7FAFF)],
-    DayPart.day: [Color(0xFFB5DBFF), Color(0xFFDCEEFF), Color(0xFFF0F7FF), Color(0xFFF8FBFF)],
-    DayPart.evening: [Color(0xFFB9D2FF), Color(0xFFDBE8FF), Color(0xFFF4F4FF), Color(0xFFF8FAFF)],
-  };
-  static const _glows = {DayPart.morning: Color(0xFFFFD9A0), DayPart.day: Color(0xFFFFFFFF), DayPart.evening: Color(0xFFFFF1E6)};
+  /// Tinted with the company's colours, always light enough for dark text.
+  static List<Color> _sky(DayPart part) {
+    final b = Brand.now;
+    return switch (part) {
+      DayPart.morning => [b.air(0.70), b.air(0.86), const Color(0xFFFFF8EE), b.air(0.97)],
+      DayPart.day => [b.air(0.66), b.air(0.82), b.air(0.93), b.air(0.97)],
+      DayPart.evening => [Color.lerp(b.air(0.64), const Color(0xFFC4B5FD), 0.14)!, b.air(0.82), b.air(0.94), b.air(0.97)],
+    };
+  }
+
+  static const _glows = {DayPart.morning: Color(0xFFFFF2D8), DayPart.day: Color(0xFFFFFFFF), DayPart.evening: Color(0xFFFFF1E6)};
 
   @override
   Widget build(BuildContext context) {
@@ -46,7 +52,7 @@ class StitchBackground extends StatelessWidget {
         RepaintBoundary(
           child: DecoratedBox(
             decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: _skies[part]!, stops: const [0, 0.24, 0.52, 1]),
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: _sky(part), stops: const [0, 0.24, 0.52, 1]),
             ),
             child: DecoratedBox(
               decoration: BoxDecoration(

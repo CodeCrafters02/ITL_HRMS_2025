@@ -1,6 +1,12 @@
+import 'package:hrms/services/brand_service.dart';
 import 'package:hrms/services/storage_service.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'config/env.dart';
+import 'pages/employee/search_page.dart';
+import 'services/app_entry.dart';
+import 'services/net.dart';
+import 'widgets/offline_bar.dart';
 import 'pages/auth/register_page.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -51,7 +57,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Badge updates will happen when app comes to foreground
 }
 
-void main() async {
+// Every request of the app goes through SavingClient, so pages loaded before still open without a connection.
+void main() => http.runWithClient(_start, () => SavingClient(http.Client()));
+
+Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
   await StorageService.warmUp();
 
@@ -69,6 +78,9 @@ void main() async {
   // Register background message handler
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
+  SavedAnswers.tidy();
+  AppEntry.start();
+
   runApp(const MyApp());
 }
 
@@ -81,17 +93,27 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final ChatProvider _chatProvider;
 
   @override
   void initState() {
     super.initState();
     _chatProvider = ChatProvider();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// The admin may have changed the colours while the app was in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (Net.link.value != Link.online) Net.check();
+    BrandService.refresh();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _chatProvider.dispose();
     super.dispose();
   }
@@ -104,6 +126,7 @@ class _MyAppState extends State<MyApp> {
         debugShowCheckedModeBanner: false,
         theme: AppStitchTheme.lightTheme(),
         themeMode: ThemeMode.light,
+        builder: (_, child) => OfflineFrame(child: child!),
         home: AuthWrapper(
           authenticatedChild: const EmployeeHubPage(),
           unauthenticatedChild: const LoginPage(),
@@ -125,6 +148,7 @@ class _MyAppState extends State<MyApp> {
               const AuthGuard(child: AttendanceHistoryPage()),
           '/employee/leave-application': (context) =>
               const AuthGuard(child: LeaveApplicationPage()),
+          '/employee/search': (context) => const AuthGuard(child: SearchPage()),
           '/employee/notifications': (context) =>
               const AuthGuard(child: NotificationsPage()),
           '/employee/chat': (context) =>

@@ -81,7 +81,7 @@ class PerformanceCard extends StatelessWidget {
                         minHeight: 8,
                         backgroundColor:
                             AppStitchTheme.lightOutline.withValues(alpha: 0.55),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
+                        valueColor: AlwaysStoppedAnimation<Color>(
                           AppStitchTheme.primary,
                         ),
                       ),

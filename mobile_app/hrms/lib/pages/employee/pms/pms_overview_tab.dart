@@ -194,7 +194,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> with SafeState {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(colors: Pc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
+        gradient: LinearGradient(colors: Pc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
         boxShadow: [BoxShadow(color: Pc.hero.last.withValues(alpha: 0.25), blurRadius: 20, offset: const Offset(0, 8))],
       ),
       child: Column(
@@ -284,7 +284,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> with SafeState {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.grid_view_rounded, size: 14, color: Color(0xFF5EEAD4)),
+                  const Icon(Icons.grid_view_rounded, size: 14, color: Colors.white),
                   const SizedBox(width: 6),
                   Text(
                     '${_box['box_title']}',
@@ -532,7 +532,7 @@ class _PmsOverviewTabState extends State<PmsOverviewTab> with SafeState {
 
   Widget _kraWeights(List<Json> kras) {
     final total = kras.fold<num>(0, (s, k) => s + PmsService.n(k['weightage']));
-    const palette = [Pc.primary, Pc.roleSelf, Pc.rolePeer, Lc.warning, Color(0xFF7C3AED), Lc.success];
+    final palette = [Pc.primary, Pc.roleSelf, Pc.rolePeer, Lc.warning, const Color(0xFF7C3AED), Lc.success];
     return LmsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

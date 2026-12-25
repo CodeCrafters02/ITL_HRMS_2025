@@ -68,7 +68,7 @@ class _BiometricUnlockGateState extends State<BiometricUnlockGate> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Center(child: IconTile(Icons.lock_rounded, size: 76)),
+                      Center(child: IconTile(Icons.lock_rounded, size: 76)),
                       const SizedBox(height: 22),
                       Text('People Suite is locked', textAlign: TextAlign.center, style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),

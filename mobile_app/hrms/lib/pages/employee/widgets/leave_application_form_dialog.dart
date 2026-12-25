@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../widgets/done_tick.dart';
 import 'package:intl/intl.dart';
 
 import '../../../models/leave_model.dart';
@@ -69,7 +70,7 @@ class _LeaveApplicationFormDialogState extends State<LeaveApplicationFormDialog>
         _error = plainError(r.message ?? '', 'The request was not sent. Check your connection and try again.');
       });
     }
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Leave request sent')));
+    showDone(context, 'Leave request sent');
     Navigator.pop(context, true);
   }
 

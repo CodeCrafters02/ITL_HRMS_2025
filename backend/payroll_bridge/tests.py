@@ -125,3 +125,44 @@ class PayslipFlowTests(TestCase):
         self.assertEqual(anon.post('/payroll-bridge/v1/payslips/', {}, format='json').status_code, 401)
         ApiClient.objects.get().revoke()
         self.assertEqual(self.push().status_code, 401)
+
+
+class RequestProgressTests(TestCase):
+    """What an employee sees about the decision and payment of loans and expense claims."""
+
+    def setUp(self):
+        from app.models import LoanApplication, LoanCategory, ReimbursementRequest
+        self.company = Company.objects.create(name='C', address='a', email='c@x.com', phone_number='1')
+        self.user = UserRegister.objects.create_user(username='e', email='e@x.com', password='x', role='employee', company=self.company)
+        self.emp = Employee.objects.create(company=self.company, user=self.user, email='e@x.com', employee_id='E1', first_name='E')
+        kind = LoanCategory.objects.create(company=self.company, name='Personal', max_loan_limit=100000)
+        self.loans = [LoanApplication.objects.create(employee=self.user, category=kind, requested_amount=1000, repayment_months=10,
+                                                     interest_rate=0, emi_amount=100) for _ in range(3)]
+        self.claims = [ReimbursementRequest.objects.create(company=self.company, employee=self.emp, amount=10, description='x',
+                                                           custom_category='Travel') for _ in range(3)]
+        _, key = ApiClient.issue(self.company.id, 'k')
+        self.payroll = APIClient()
+        self.payroll.credentials(HTTP_AUTHORIZATION=f'Bearer {key}')
+
+    def rows(self, path):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        r = c.get(path, {'mine': 'true'})
+        self.assertEqual(r.status_code, 200, r.content[:200])
+        return {x['id']: x for x in (r.data['results'] if isinstance(r.data, dict) else r.data)}
+
+    def test_steps_follow_payroll(self):
+        from django.utils import timezone
+        from payroll_bridge.models import LoanPayrollStatus, ReimbursementPayrollStatus
+        today, now = timezone.localdate(), timezone.now()
+        a, b, _ = self.loans
+        LoanPayrollStatus.objects.create(loan_id=a.pk, payroll_status='approved', decided_at=now)
+        LoanPayrollStatus.objects.create(loan_id=b.pk, payroll_status='disbursed', decided_at=now, disbursed_at=today)
+        ReimbursementPayrollStatus.objects.create(request_id=self.claims[0].pk, payroll_status='paid', decided_at=now, paid_at=today)
+        day = today.isoformat()
+        none = {'decided_on': None, 'paid': False, 'paid_on': None}
+        got = self.rows('/app/loan-applications/')
+        self.assertEqual([got[x.pk]['progress'] for x in self.loans], [
+            {'decided_on': day, 'paid': False, 'paid_on': None}, {'decided_on': day, 'paid': True, 'paid_on': day}, none])
+        got = self.rows('/app/reimbursement-requests/')
+        self.assertEqual([got[x.pk]['progress'] for x in self.claims], [{'decided_on': day, 'paid': True, 'paid_on': day}, none, none])

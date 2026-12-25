@@ -1,16 +1,23 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
-/// The app's look: the same brand blue, sky tones and Nunito type as the People Suite website.
+import 'brand.dart';
+import 'page_motion.dart';
+
+/// The app's look: Nunito type, white cards on a bright sky, and the colours the company's admin chose ([Brand]).
 class AppStitchTheme {
   AppStitchTheme._();
 
   static const String font = 'Nunito';
 
-  static const Color primary = Color(0xFF0062E0);
-  static const Color primaryDim = Color(0xFF0053BE);
-  static const Color accentBlue = Color(0xFF38BDF8);
-  static const Color brandTint = Color(0xFFEBF2FD);
+  static Color get primary => Brand.now.primary;
+  static Color get primaryDim => Brand.now.deep;
+  static Color get accentBlue => Brand.now.accent;
+  static Color get brandTint => Brand.now.tint;
+
+  /// Two more shades of the company's palette, for icons that sit side by side.
+  static Color get second => Brand.now.second;
+  static Color get third => Brand.now.third;
 
   /// Meaning colours. Each is readable as text on white and behind white text.
   static const Color success = Color(0xFF047857);
@@ -18,13 +25,8 @@ class AppStitchTheme {
   static const Color danger = Color(0xFFDC2626);
   static const Color violet = Color(0xFF7C3AED);
 
-  static const Color kpiLeaves = Color(0xFF0F766E);
-  static const Color kpiHolidays = Color(0xFFB45309);
-  static const Color kpiTasks = Color(0xFF7C3AED);
-  static const Color kpiCalendar = Color(0xFF0369A1);
-
-  static const Color lightScaffold = Color(0xFFF3F8FF);
-  static const Color lightSurface = Color(0xFFF5F9FF);
+  static Color get lightScaffold => Brand.now.page;
+  static Color get lightSurface => Brand.now.page;
   static const Color lightSurfaceElevated = Colors.white;
   static const Color lightOutline = Color(0xFFCBD9EA);
   static const Color lightOnSurface = Color(0xFF0F1D33);
@@ -32,7 +34,7 @@ class AppStitchTheme {
   static const Color lightOnSurfaceMuted = Color(0xFF475569);
 
   // Names the older sign-up screens use.
-  static const Color scaffoldBackground = lightScaffold;
+  static Color get scaffoldBackground => lightScaffold;
   static const Color onSurface = lightOnSurface;
   static const Color onSurfaceVariant = lightOnSurfaceVariant;
   static const Color onSurfaceMuted = lightOnSurfaceMuted;
@@ -41,16 +43,24 @@ class AppStitchTheme {
   static const double radiusControl = 14;
   static const double radiusPill = 999;
 
-  static const LinearGradient brandGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF0053BE), Color(0xFF0062E0), Color(0xFF0284C7)],
-  );
+  static LinearGradient get brandGradient => Brand.now.gradient;
 
-  static const List<BoxShadow> cardShadow = [
-    BoxShadow(color: Color(0x140B3B7A), blurRadius: 22, offset: Offset(0, 8)),
-    BoxShadow(color: Color(0x0A0B3B7A), blurRadius: 3, offset: Offset(0, 1)),
-  ];
+  static List<BoxShadow> get cardShadow => [
+        BoxShadow(color: Brand.now.shadow.withValues(alpha: 0.08), blurRadius: 22, offset: const Offset(0, 8)),
+        BoxShadow(color: Brand.now.shadow.withValues(alpha: 0.04), blurRadius: 3, offset: const Offset(0, 1)),
+      ];
+
+  /// The glow under the main hero card.
+  static List<BoxShadow> get heroShadow => [BoxShadow(color: Brand.now.shadow.withValues(alpha: 0.26), blurRadius: 28, offset: const Offset(0, 14))];
+
+  /// Gives a main button a little depth. It only darkens, so white labels stay readable on any colour.
+  /// Set `clipBehavior: Clip.antiAlias` on the button too: `.icon` buttons do not clip by themselves.
+  static Widget buttonDepth(BuildContext _, Set<WidgetState> states, Widget? child) => states.contains(WidgetState.disabled)
+      ? child ?? const SizedBox.shrink()
+      : DecoratedBox(
+          decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0x00000000), Color(0x24000000)])),
+          child: child,
+        );
 
   static ThemeData lightTheme() {
     final base = ThemeData(
@@ -63,7 +73,7 @@ class AppStitchTheme {
         onPrimary: Colors.white,
         primaryContainer: brandTint,
         onPrimaryContainer: primaryDim,
-        secondary: const Color(0xFF0369A1),
+        secondary: second,
         onSecondary: Colors.white,
         secondaryContainer: brandTint,
         onSecondaryContainer: primaryDim,
@@ -116,11 +126,11 @@ class AppStitchTheme {
       ),
       cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero, shape: round(radiusCard)),
       dividerTheme: const DividerThemeData(color: Color(0xFFE2EAF4), space: 1, thickness: 1),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(color: primary, linearTrackColor: Color(0xFFDCE7F5)),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: primary, linearTrackColor: Brand.now.track),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF10233F),
-        actionTextColor: const Color(0xFF7DD3FC),
+        backgroundColor: Color.lerp(Brand.now.shadow, const Color(0xFF0F1D33), 0.72),
+        actionTextColor: Brand.now.air(0.55),
         contentTextStyle: const TextStyle(fontFamily: font, fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
         shape: round(radiusControl),
       ),
@@ -175,7 +185,8 @@ class AppStitchTheme {
           foregroundColor: Colors.white,
           disabledBackgroundColor: const Color(0xFFD5DFEC),
           disabledForegroundColor: const Color(0xFF52627A),
-          elevation: 0,
+          elevation: 3,
+          shadowColor: Brand.now.shadow.withValues(alpha: 0.5),
           minimumSize: const Size(64, 48),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
           shape: round(radiusControl),
@@ -241,10 +252,11 @@ class AppStitchTheme {
       ),
       checkboxTheme: CheckboxThemeData(shape: round(5), side: const BorderSide(color: Color(0xFF7C8CA3), width: 1.6)),
       listTileTheme: const ListTileThemeData(iconColor: lightOnSurfaceVariant),
-      pageTransitionsTheme: const PageTransitionsTheme(
+      pageTransitionsTheme: PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(backgroundColor: lightScaffold),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          for (final p in TargetPlatform.values) p: const GlidePageTransitionsBuilder(),
+          // iPhone keeps its own, with the swipe back from the edge.
+          TargetPlatform.iOS: const CupertinoPageTransitionsBuilder(),
         },
       ),
     );

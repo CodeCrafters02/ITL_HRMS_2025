@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/request_steps.dart';
 import '../../utils/safe_state.dart';
 import '../../widgets/status_pill.dart';
 import '../../utils/text.dart';
@@ -347,7 +348,7 @@ IconButton(
         Text('Your requests', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 18)),
         const SizedBox(height: 10),
         if (_appliedLeaves.isEmpty)
-          const GlassCard(child: EmptyState(icon: Icons.beach_access_rounded, title: 'No requests yet', message: 'Ask for leave and see the answer here.', color: AppStitchTheme.kpiLeaves))
+          GlassCard(child: EmptyState(icon: Icons.beach_access_rounded, title: 'No requests yet', message: 'Ask for leave and see the answer here.', color: AppStitchTheme.primary))
         else
           for (final l in _appliedLeaves) _buildAppliedLeaveCard(l),
       ],
@@ -381,18 +382,14 @@ IconButton(
                 StatusPill(leave.status),
               ],
             ),
+            RequestSteps(leaveSteps(leave)),
             if (leave.reason.isNotEmpty) ...[const SizedBox(height: 10), Text(leave.reason, style: t.bodyMedium?.copyWith(height: 1.45))],
             if (rejected) ...[const SizedBox(height: 6), Text('Why it was rejected: ${leave.rejectionReason}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.danger, fontWeight: FontWeight.w600))],
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Expanded(child: Text('Asked on ${sayDate(leave.createdAt)}', style: t.bodySmall?.copyWith(color: muted))),
-                if (leave.status == 'Pending' || leave.status == 'Approved')
-                  TextButton(onPressed: () => _handleCancelLeave(leave.id), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Cancel leave'))
-                else
-                  const SizedBox(height: 32),
-              ],
-            ),
+            if (leave.status == 'Pending' || leave.status == 'Approved')
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(onPressed: () => _handleCancelLeave(leave.id), style: TextButton.styleFrom(foregroundColor: AppStitchTheme.danger), child: const Text('Cancel leave')),
+              ),
           ],
         ),
       ),

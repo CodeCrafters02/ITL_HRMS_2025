@@ -41,9 +41,10 @@ class StatusPill extends StatelessWidget {
 
 /// A rounded square holding an icon, at the start of a list card.
 class IconTile extends StatelessWidget {
-  const IconTile(this.icon, {super.key, this.color = AppStitchTheme.primary, this.size = 46});
+  const IconTile(this.icon, {super.key, Color? color, this.size = 46}) : _color = color;
   final IconData icon;
-  final Color color;
+  final Color? _color;
+  Color get color => _color ?? AppStitchTheme.primary;
   final double size;
 
   @override

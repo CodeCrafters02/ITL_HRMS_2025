@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../widgets/done_tick.dart';
 import '../../../utils/safe_state.dart';
 import '../../../widgets/page_states.dart' show PageSkeleton;
 import '../../../theme/app_stitch_theme.dart';
@@ -110,6 +111,7 @@ class _QuizPageState extends State<QuizPage> with SafeState {
     }
     HapticFeedback.mediumImpact();
     setState(() => _result = (score: LmsService.n(r.data?['score']).round(), passed: r.data?['is_passed'] == true));
+    if (_result!.passed) showDone(context, 'You passed the quiz');
   }
 
   Future<bool> _confirmLeave() async =>
@@ -197,7 +199,7 @@ class _QuizPageState extends State<QuizPage> with SafeState {
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(colors: Lc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
+            gradient: LinearGradient(colors: Lc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
           ),
           child: Column(
             children: [

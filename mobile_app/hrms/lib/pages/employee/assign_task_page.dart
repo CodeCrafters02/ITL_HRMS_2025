@@ -200,7 +200,7 @@ class _AssignTaskPageState extends State<AssignTaskPage> with SafeState {
   Widget _list() {
     if (_loading) return const PageSkeleton();
     if (_failed) return EmptyState.error(title: 'Could not load the tasks', message: 'Check your connection and try again.', onAction: _load);
-    if (_tasks.isEmpty) return const EmptyState(icon: Icons.assignment_rounded, title: 'No team tasks yet', message: 'Tasks you give your team show up here.');
+    if (_tasks.isEmpty) return EmptyState(icon: Icons.assignment_rounded, title: 'No team tasks yet', message: 'Tasks you give your team show up here.');
     final t = Theme.of(context).textTheme;
     final q = _search.trim().toLowerCase();
     final groups = <String, List<Task>>{};
@@ -216,7 +216,7 @@ class _AssignTaskPageState extends State<AssignTaskPage> with SafeState {
         children: [
           TextField(onChanged: (v) => setState(() => _search = v), decoration: const InputDecoration(hintText: 'Search by task or person', prefixIcon: Icon(Icons.search_rounded))),
           const SizedBox(height: 12),
-          if (groups.isEmpty) const EmptyState(icon: Icons.search_off_rounded, title: 'Nothing found', message: 'Try another word.'),
+          if (groups.isEmpty) EmptyState(icon: Icons.search_off_rounded, title: 'Nothing found', message: 'Try another word.'),
           for (final g in taskGroups)
             if (groups[g] != null) ...[
               Padding(

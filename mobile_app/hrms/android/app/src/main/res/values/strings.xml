@@ -2,4 +2,8 @@
 <resources>
     <!-- Same Web client ID as Django GOOGLE_CLIENT_ID / Flutter serverClientId (public). -->
     <string name="default_web_client_id" translatable="false">482392351722-9ps8jbabvg72cgfn8n9i2udl1i9obfrd.apps.googleusercontent.com</string>
+    <string name="widget_about">See if you are checked in, and check in with one tap less</string>
+    <string name="widget_title">Ready to start?</string>
+    <string name="widget_line">Open the app to check in</string>
+    <string name="widget_button">Check in</string>
 </resources>

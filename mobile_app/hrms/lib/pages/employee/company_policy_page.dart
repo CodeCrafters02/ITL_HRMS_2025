@@ -90,7 +90,7 @@ IconButton(
 
   Widget _buildErrorState() => EmptyState.error(title: 'Could not load the policies', message: 'Check your connection and try again.', onAction: _fetchPolicies);
 
-  Widget _buildEmptyState() => const EmptyState(icon: Icons.policy_rounded, title: 'No policies yet', message: 'Company policies show up here when HR adds them.');
+  Widget _buildEmptyState() => EmptyState(icon: Icons.policy_rounded, title: 'No policies yet', message: 'Company policies show up here when HR adds them.');
 
   Widget _buildPoliciesGrid() => RefreshIndicator(
         onRefresh: _fetchPolicies,
@@ -122,7 +122,7 @@ IconButton(
               ],
             ),
           ),
-          if (has) IconButton(onPressed: () => saveFile(context, url, policy.name), tooltip: 'Save or share', icon: const Icon(Icons.ios_share_rounded, color: AppStitchTheme.primary)),
+          if (has) IconButton(onPressed: () => saveFile(context, url, policy.name), tooltip: 'Save or share', icon: Icon(Icons.ios_share_rounded, color: AppStitchTheme.primary)),
         ],
       ),
     );

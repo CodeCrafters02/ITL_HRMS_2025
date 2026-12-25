@@ -308,9 +308,9 @@ class _OrgTreeTileState extends State<_OrgTreeTile> with SafeState {
   bool _isPressed = false;
 
   Color get _depthColor {
-    const colors = [
+    final colors = [
       Color(0xFF7C3AED), // violet
-      Color(0xFF2563EB), // blue
+      AppStitchTheme.primary,
       Color(0xFF0F766E), // teal
       Color(0xFF047857), // emerald
       Color(0xFFB45309), // amber
@@ -777,7 +777,7 @@ class EmployeeDetailModal extends StatelessWidget {
                       Icons.email_rounded,
                       'Email',
                       node.email!,
-                      const Color(0xFF2563EB),
+                      AppStitchTheme.primary,
                     ),
                   if (node.mobile != null)
                     _buildDetailRow(

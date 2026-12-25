@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/done_tick.dart';
 import '../../widgets/office_map.dart' show plainError;
 import '../../widgets/sheet_shell.dart';
 import '../../utils/safe_state.dart';
@@ -57,7 +58,7 @@ class _ReferencesPageState extends State<ReferencesPage> with SafeState {
   Future<void> _openForm([EmployeeReference? reference]) async {
     final saved = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, backgroundColor: Colors.transparent, builder: (_) => _ReferenceForm(reference: reference));
     if (saved != true || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reference == null ? 'Reference sent' : 'Reference saved')));
+    showDone(context, reference == null ? 'Reference sent' : 'Reference saved');
     _fetchReferences();
   }
 
@@ -207,7 +208,7 @@ showBackButton: true,
                 onTap: () => _viewResume(reference),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.description_rounded,
                       size: 16,
                       color: AppStitchTheme.primary,

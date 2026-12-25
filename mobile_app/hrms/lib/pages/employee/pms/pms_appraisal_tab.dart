@@ -168,7 +168,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> with SafeState {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            gradient: const LinearGradient(colors: Pc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
+            gradient: LinearGradient(colors: Pc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,13 +178,13 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> with SafeState {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF5EEAD4).withValues(alpha: 0.18),
+                      color: Colors.white.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: const Text(
                       'Current review',
                       style: TextStyle(
-                        color: Color(0xFF5EEAD4),
+                        color: Colors.white,
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.8,
@@ -219,7 +219,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> with SafeState {
                   value: _targets.isEmpty ? 0 : done / _targets.length,
                   minHeight: 6,
                   backgroundColor: Colors.white.withValues(alpha: 0.15),
-                  valueColor: const AlwaysStoppedAnimation(Color(0xFF5EEAD4)),
+                  valueColor: const AlwaysStoppedAnimation(Colors.white),
                 ),
               ),
             ],
@@ -653,7 +653,7 @@ class _PmsAppraisalTabState extends State<PmsAppraisalTab> with SafeState {
             for (final c in _cycles)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const IconTile(Icons.event_note_outlined),
+                leading: IconTile(Icons.event_note_outlined),
                 title: Text('${c['name']}', style: Lc.h3),
                 subtitle: Text('Self-appraisal due ${fmtDateTime(c['self_appraisal_deadline'])}', style: Lc.small),
                 trailing: c['status'] == 'active' ? const Pill('Active', color: Lc.success) : null,

@@ -1,9 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/request_steps.dart';
+import '../../widgets/done_tick.dart';
 import '../../widgets/file_actions.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/sheet_shell.dart';
-import '../../utils/text.dart';
 import '../../utils/safe_state.dart';
 import '../../widgets/page_states.dart';
 import '../../widgets/app_header.dart';
@@ -58,15 +59,6 @@ class _ReimbursementPageState extends State<ReimbursementPage>
     }
   }
 
-  void _showSuccess(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: const Color(0xFF047857),
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
-
   void _openNewRequestSheet() {
     showModalBottomSheet(
       context: context,
@@ -76,7 +68,7 @@ class _ReimbursementPageState extends State<ReimbursementPage>
         categories: _categories,
         onSubmitted: () {
           _loadData();
-          _showSuccess('Claim sent');
+          if (mounted) showDone(this.context, 'Claim sent');
         },
               ),
     );
@@ -191,7 +183,6 @@ class _ReimbursementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    const muted = AppStitchTheme.lightOnSurfaceVariant;
     final bill = request.billAttachment;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -213,13 +204,8 @@ class _ReimbursementCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text('Why it was rejected: ${request.rejectionReason}', style: t.bodyMedium?.copyWith(color: AppStitchTheme.danger, fontWeight: FontWeight.w600)),
             ],
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Expanded(child: Text('Sent ${sayDate(request.createdAt)}', style: t.bodySmall?.copyWith(color: muted))),
-                if (bill != null && bill.isNotEmpty) TextButton.icon(onPressed: () => openFile(context, bill, 'Receipt'), icon: const Icon(Icons.receipt_long_rounded, size: 19), label: const Text('See receipt')) else const SizedBox(height: 32),
-              ],
-            ),
+            RequestSteps(claimSteps(request)),
+            if (bill != null && bill.isNotEmpty) TextButton.icon(onPressed: () => openFile(context, bill, 'Receipt'), icon: const Icon(Icons.receipt_long_rounded, size: 19), label: const Text('See receipt')),
           ],
         ),
       ),

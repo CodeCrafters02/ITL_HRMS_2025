@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/done_tick.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/conference_room_model.dart';
@@ -85,7 +86,7 @@ class _ConfRoomBookingPageState extends State<ConfRoomBookingPage> with SafeStat
       backgroundColor: Colors.transparent,
       builder: (_) => _RoomSheet(room: r, date: _date, bookings: _of(r), limit: _limit),
     );
-    if (said != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
+    if (said != null && mounted) said.contains('cancelled') ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said))) : showDone(context, said);
     if (said != null) _load();
   }
 
@@ -110,7 +111,7 @@ class _ConfRoomBookingPageState extends State<ConfRoomBookingPage> with SafeStat
   Widget _body(BuildContext context) {
     if (officeLoading) return const PageSkeleton();
     if (officeFailed) return EmptyState.error(title: 'Could not load the office', message: 'Check your connection and try again.', onAction: loadOffices);
-    if (floor == null) return const EmptyState(icon: Icons.meeting_room_rounded, title: 'No rooms to book yet', message: 'Rooms show up here when your company adds its floor plan.');
+    if (floor == null) return EmptyState(icon: Icons.meeting_room_rounded, title: 'No rooms to book yet', message: 'Rooms show up here when your company adds its floor plan.');
     return Column(
       children: [
         Align(
@@ -185,7 +186,7 @@ class _ConfRoomBookingPageState extends State<ConfRoomBookingPage> with SafeStat
             child: Row(children: [for (final n in const [0, 5, 10, 20]) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(n == 0 ? 'Any size' : '$n or more people'), selected: _people == n, showCheckmark: false, onSelected: (_) => setState(() => _people = n)))]),
           ),
           const SizedBox(height: 10),
-          if (shown.isEmpty) const EmptyState(icon: Icons.groups_rounded, title: 'No room that big here', message: 'Try a smaller size or another floor.'),
+          if (shown.isEmpty) EmptyState(icon: Icons.groups_rounded, title: 'No room that big here', message: 'Try a smaller size or another floor.'),
           for (final r in shown)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),

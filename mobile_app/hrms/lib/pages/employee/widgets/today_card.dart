@@ -7,6 +7,7 @@ import '../../../utils/safe_state.dart';
 import '../../../models/dashboard_model.dart';
 import '../../../models/presence_model.dart';
 import '../../../theme/app_stitch_theme.dart';
+import '../../../theme/brand.dart';
 import '../../../widgets/glass_card.dart';
 import 'day_type_banner.dart';
 import 'working_time_info.dart';
@@ -116,8 +117,7 @@ class _TodayCardState extends State<TodayCard> with SafeState {
         children: [
           Row(
             children: [
-              if (d.dayInfo != null) Flexible(child: DayTypePill(info: d.dayInfo!)),
-              const Spacer(),
+              Expanded(child: d.dayInfo == null ? const SizedBox.shrink() : Align(alignment: Alignment.centerLeft, child: DayTypePill(info: d.dayInfo!))),
               IconButton(onPressed: widget.onRefresh, tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded, color: AppStitchTheme.lightOnSurfaceVariant)),
             ],
           ),
@@ -151,7 +151,7 @@ class _TodayCardState extends State<TodayCard> with SafeState {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.groups_rounded, size: 20, color: AppStitchTheme.primary),
+                Icon(Icons.groups_rounded, size: 20, color: AppStitchTheme.primary),
                 const SizedBox(width: 8),
                 Flexible(child: Text('Microsoft Teams records your time', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700))),
               ],
@@ -161,7 +161,9 @@ class _TodayCardState extends State<TodayCard> with SafeState {
           else
             ElevatedButton.icon(
               onPressed: widget.busy ? null : widget.onCheckInOut,
+              clipBehavior: Clip.antiAlias,
               style: ElevatedButton.styleFrom(
+                backgroundBuilder: AppStitchTheme.buttonDepth,
                 backgroundColor: _checkedIn ? AppStitchTheme.danger : AppStitchTheme.primary,
                 minimumSize: const Size.fromHeight(56),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -252,11 +254,11 @@ class _RingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
       ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(c, r, line..color = const Color(0xFFE1ECFA));
+    canvas.drawCircle(c, r, line..color = Brand.now.track);
     if (share > 0) {
       line.shader = flat != null
           ? null
-          : const SweepGradient(colors: [Color(0xFF38BDF8), Color(0xFF0062E0), Color(0xFF0053BE), Color(0xFF38BDF8)], stops: [0, 0.5, 0.92, 1], transform: GradientRotation(-math.pi / 2 - 0.1))
+          : SweepGradient(colors: [Brand.now.accent, Brand.now.primary, Brand.now.deep, Brand.now.accent], stops: const [0, 0.5, 0.92, 1], transform: const GradientRotation(-math.pi / 2 - 0.1))
               .createShader(rect);
       if (flat != null) line.color = flat!;
       canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * share, false, line);

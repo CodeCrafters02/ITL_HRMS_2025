@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../widgets/done_tick.dart';
 import '../../widgets/page_states.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/sheet_shell.dart';
@@ -313,7 +314,7 @@ actions: [if (_selectedTab == 0) IconButton(onPressed: _isLoadingRequests ? null
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: _NewRequestForm(
         onSuccess: () {
-          _showSuccess('Request sent');
+          if (mounted) showDone(this.context, 'Request sent');
           _tabController.animateTo(0);
           _fetchRequests();
         },
@@ -588,7 +589,7 @@ class _SupplyItemCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final left = item.availableQuantity;
     final canAdd = quantity < item.maxPerOrder && quantity < left;
-    const fallback = IconTile(Icons.inventory_2_rounded, color: AppStitchTheme.success, size: 50);
+    final fallback = IconTile(Icons.inventory_2_rounded, color: AppStitchTheme.success, size: 50);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GlassCard(

@@ -75,7 +75,7 @@ class PresenceCard extends StatelessWidget {
             ),
           ),
           Text('Details', style: t.labelLarge?.copyWith(color: AppStitchTheme.primary)),
-          const Icon(Icons.chevron_right_rounded, color: AppStitchTheme.primary),
+          Icon(Icons.chevron_right_rounded, color: AppStitchTheme.primary),
         ],
       ),
     );

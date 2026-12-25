@@ -11,7 +11,7 @@ Future<bool> _confirm(
   required String title,
   required String message,
   required String confirmLabel,
-  Color color = AppStitchTheme.primary,
+  Color? color,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -24,13 +24,13 @@ Future<bool> _confirm(
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(24),
-          boxShadow: [BoxShadow(color: color.withValues(alpha: 0.10), blurRadius: 30, offset: const Offset(0, 10))],
+          boxShadow: [BoxShadow(color: (color ?? AppStitchTheme.primary).withValues(alpha: 0.10), blurRadius: 30, offset: const Offset(0, 10))],
         ),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.10), shape: BoxShape.circle),
-            child: Icon(icon, color: color, size: 32),
+            decoration: BoxDecoration(color: (color ?? AppStitchTheme.primary).withValues(alpha: 0.10), shape: BoxShape.circle),
+            child: Icon(icon, color: color ?? AppStitchTheme.primary, size: 32),
           ),
           const SizedBox(height: 16),
           Text(
@@ -70,7 +70,7 @@ Future<bool> _confirm(
               child: ElevatedButton(
                 onPressed: () => Navigator.of(context).pop(true),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: color,
+                  backgroundColor: color ?? AppStitchTheme.primary,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),

@@ -91,7 +91,7 @@ class _MyTasksPageState extends State<MyTasksPage> with SafeState {
   Widget _body(BuildContext context) {
     if (_isLoading) return const PageSkeleton();
     if (_failed) return EmptyState.error(title: 'Could not load your tasks', message: 'Check your connection and try again.', onAction: _fetchTasks);
-    if (_tasks.isEmpty) return const EmptyState(icon: Icons.task_alt_rounded, title: 'No tasks right now', message: 'Tasks your manager gives you show up here.');
+    if (_tasks.isEmpty) return EmptyState(icon: Icons.task_alt_rounded, title: 'No tasks right now', message: 'Tasks your manager gives you show up here.');
     final t = Theme.of(context).textTheme;
     final byGroup = <String, List<Task>>{};
     for (final task in [..._tasks]..sort((a, b) => a.deadline.compareTo(b.deadline))) {

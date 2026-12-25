@@ -275,7 +275,7 @@ class _MyLearningTabState extends State<_MyLearningTab> with SafeState {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(colors: Lc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
+        gradient: LinearGradient(colors: Lc.hero, begin: Alignment.topLeft, end: Alignment.bottomRight),
         boxShadow: [BoxShadow(color: Lc.hero.last.withValues(alpha: 0.22), blurRadius: 20, offset: const Offset(0, 8))],
       ),
       child: Column(
@@ -536,7 +536,7 @@ class _MyLearningTabState extends State<_MyLearningTab> with SafeState {
           width: 40,
           height: 40,
           decoration: BoxDecoration(color: Lc.tealSoft, borderRadius: BorderRadius.circular(10)),
-          child: const Icon(Icons.route_rounded, color: Lc.teal, size: 21),
+          child: Icon(Icons.route_rounded, color: Lc.teal, size: 21),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -570,11 +570,11 @@ class _MyLearningTabState extends State<_MyLearningTab> with SafeState {
                 children: [
                   Text(
                     start == null ? '--' : fmtDate(start.toIso8601String(), 'MMM'),
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.primary),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Lc.primary),
                   ),
                   Text(
                     start == null ? '--' : '${start.day}',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Lc.primary),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Lc.primary),
                   ),
                 ],
               ),
@@ -600,7 +600,7 @@ class _MyLearningTabState extends State<_MyLearningTab> with SafeState {
                     const SizedBox(height: 6),
                     GestureDetector(
                       onTap: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
-                      child: const Row(
+                      child: Row(
                         children: [
                           Icon(Icons.videocam_outlined, size: 15, color: Lc.primary),
                           SizedBox(width: 4),
@@ -969,7 +969,7 @@ class _ExploreTabState extends State<_ExploreTab> with SafeState {
       sliver: SliverToBoxAdapter(child: Text(_loading ? 'Loading…' : '$_count courses available', style: Lc.small)),
     ),
     if (_loading)
-      const SliverFillRemaining(
+      SliverFillRemaining(
         hasScrollBody: false,
         child: Center(child: CircularProgressIndicator(color: Lc.primary, strokeWidth: 2.5)),
       )
@@ -995,7 +995,7 @@ class _ExploreTabState extends State<_ExploreTab> with SafeState {
         ),
       ),
     if (_more)
-      const SliverToBoxAdapter(
+      SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.all(16),
           child: Center(child: CircularProgressIndicator(color: Lc.primary, strokeWidth: 2.5)),
@@ -1115,7 +1115,7 @@ class _ExploreTabState extends State<_ExploreTab> with SafeState {
             const SizedBox(width: 6),
             Text(
               titleCase(_difficulty),
-              style: const TextStyle(color: Lc.primary, fontWeight: FontWeight.w700, fontSize: 12.5),
+              style: TextStyle(color: Lc.primary, fontWeight: FontWeight.w700, fontSize: 12.5),
             ),
           ],
         ],

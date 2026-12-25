@@ -34,7 +34,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
   String? _error;
   int _selectedMonth = DateTime.now().month;
   int _selectedYear = DateTime.now().year;
-  bool _isCalendarView = false;
+  bool _isCalendarView = true;
   String _filter = 'all';
   String? _selectedDateStr;
 
@@ -216,9 +216,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildHero(),
-                const SizedBox(height: 12),
-                _buildStatTiles(),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 _buildViewToggle(),
                 const SizedBox(height: 14),
                 AnimatedSwitcher(
@@ -228,6 +226,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
                     child: _isCalendarView ? _buildCalendarView() : _buildRecordsList(),
                   ),
                 ),
+                if (_isCalendarView) ...[const SizedBox(height: 14), _buildStatTiles()],
               ],
             ),
           ),
@@ -484,8 +483,8 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
       ['Absent', s.absent, _style('absent')],
       ['Leave', s.leave, _style('leave')],
       ['Half day', s.halfDay, _style('half_day')],
-      ['Late', s.late, const _StatusStyle(AppStitchTheme.danger, Icons.schedule_rounded, 'Late')],
-      ['Workdays', s.workingDays, const _StatusStyle(Color(0xFF2563EB), Icons.calendar_month_rounded, 'Working days')],
+      ['Holidays', _attendanceData!.monthlyData.where(_isHoliday).length, _style('holiday')],
+      ['Workdays', s.workingDays, _StatusStyle(AppStitchTheme.primary, Icons.calendar_month_rounded, 'Working days')],
     ];
     return LayoutBuilder(
       builder: (context, c) {
@@ -516,7 +515,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
                     const SizedBox(height: 8),
                     Text(_num(t[1] as num), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _ink, height: 1)),
                     const SizedBox(height: 3),
-                    Text(t[0] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
+                    FittedBox(fit: BoxFit.scaleDown, child: Text(t[0] as String, maxLines: 1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted))),
                   ],
                 ),
               ),
@@ -588,6 +587,44 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
 
   // ───────────────────────────── calendar ─────────────────────────────
 
+  static const _lateColor = Color(0xFFDC2626);
+
+  /// Hours, overtime and late days of the month, added up from its days.
+  Widget _monthTotals() {
+    double sum(String Function(MonthlyAttendance) of) => _attendanceData!.monthlyData.fold(0.0, (n, r) => n + (double.tryParse(of(r)) ?? 0));
+    final late = _attendanceData!.summary.late;
+    final facts = [
+      (Icons.schedule_rounded, 'Total hours', sayHours((sum((r) => r.totalHours) * 3600).round()), _style('present').color),
+      (Icons.more_time_rounded, 'Overtime', sayHours((sum((r) => r.overtimeHours) * 3600).round()), _style('half_day').color),
+      (Icons.running_with_errors_rounded, 'Late days', '$late', late == 0 ? _muted : _lateColor),
+    ];
+    return IntrinsicHeight(
+      child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, (icon, label, value, color)) in facts.indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 20, color: color),
+                  const SizedBox(height: 6),
+                  FittedBox(fit: BoxFit.scaleDown, child: Text(value, maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _ink, height: 1.1))),
+                  FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: _muted))),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+      ),
+    );
+  }
+
   Widget _buildCalendarView() {
     final data = _attendanceData!;
     final byDate = {for (final r in data.monthlyData) r.date: r};
@@ -601,10 +638,12 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GlassCard(
-          padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 14),
           borderRadius: 26,
           child: Column(
             children: [
+              _monthTotals(),
+              const SizedBox(height: 16),
               Row(
                 children: ['S', 'M', 'T', 'W', 'T', 'F', 'S']
                     .map((d) => Expanded(
@@ -619,7 +658,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
                 Row(
                   children: List.generate(7, (c) {
                     final day = w * 7 + c - lead + 1;
-                    if (day < 1 || day > daysInMonth) return const Expanded(child: SizedBox(height: 46));
+                    if (day < 1 || day > daysInMonth) return const Expanded(child: SizedBox(height: 56));
                     final date = DateTime(_selectedYear, _selectedMonth, day);
                     final key = DateFormat('yyyy-MM-dd').format(date);
                     return Expanded(child: _calendarCell(day, date, byDate[key], key));
@@ -637,6 +676,11 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
                       const SizedBox(width: 5),
                       Text(_style(s).label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
                     ]),
+                  const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.schedule_rounded, size: 13, color: _lateColor),
+                    SizedBox(width: 4),
+                    Text('Late', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _muted)),
+                  ]),
                 ],
               ),
             ],
@@ -668,49 +712,53 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
     // Holidays and weekends are always marked (even in the future); attendance colours only for past/today.
     final filled = style != null && (holiday || weekend || !future);
     final isSel = _selectedDateStr == key;
-    final worked = weekend && rec.checkIn != '-' && rec.checkIn.isNotEmpty;
-    final numberColor = holiday
-        ? style!.color
-        : weekend
-            ? const Color(0xFF64748B)
-            : future
-                ? _muted.withValues(alpha: 0.55)
-                : (filled ? style.color : _ink);
-    return GestureDetector(
-      onTap: rec == null ? null : () => setState(() => _selectedDateStr = isSel ? null : key),
-      child: Container(
-        height: 42,
-        margin: const EdgeInsets.all(2.5),
-        decoration: BoxDecoration(
-          color: filled ? style.color.withValues(alpha: isSel ? 0.32 : (weekend ? 0.18 : 0.16)) : (isSel ? AppStitchTheme.primary.withValues(alpha: 0.10) : Colors.transparent),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: today ? AppStitchTheme.primary : (isSel ? AppStitchTheme.primary.withValues(alpha: 0.6) : Colors.transparent),
-            width: today ? 2 : 1.5,
+    final hours = rec == null || future ? null : double.tryParse(rec.totalHours);
+    final worked = hours != null && hours > 0;
+    final ink = !filled
+        ? (future ? _muted : _ink)
+        : weekend && !worked
+            ? const Color(0xFF475569)
+            : Color.lerp(weekend ? _style('present').color : style.color, Colors.black, 0.18)!;
+    final tint = !filled ? Colors.transparent : (weekend && worked ? _style('present').color : style.color).withValues(alpha: isSel ? 0.30 : (weekend && !worked ? 0.09 : 0.16));
+    final says = [
+      DateFormat('d MMMM').format(date),
+      if (filled) style.label,
+      if (worked) _hours(rec!.totalHours),
+      if (rec?.isLate ?? false) 'late',
+    ].join(', ');
+    return Semantics(
+      button: rec != null,
+      selected: isSel,
+      label: says,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: rec == null ? null : () => setState(() => _selectedDateStr = isSel ? null : key),
+        child: Container(
+          height: 51,
+          margin: const EdgeInsets.all(2.5),
+          decoration: BoxDecoration(
+            color: tint,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: today || isSel ? AppStitchTheme.primary : Colors.transparent, width: today ? 2 : 1.5),
           ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              '$day',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: today || filled ? FontWeight.w800 : FontWeight.w600,
-                color: numberColor,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('$day', style: TextStyle(fontSize: 15, height: 1.15, fontWeight: today || filled ? FontWeight.w800 : FontWeight.w600, color: ink)),
+                      if (worked) Text('${hours.toStringAsFixed(hours % 1 < 0.05 || hours >= 10 ? 0 : 1)}h', style: TextStyle(fontSize: 12, height: 1.2, fontWeight: FontWeight.w700, color: ink)),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            // holiday: blue dot; weekend: grey dot (green when worked); working day: attendance dot
-            Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(
-                color: filled ? (worked ? _style('present').color : style.color) : Colors.transparent,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ],
+              if (rec != null && rec.isLate && !future) const Positioned(top: -5, right: -5, child: DecoratedBox(decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle), child: Icon(Icons.schedule_rounded, size: 14, color: _lateColor))),
+            ],
+          ),
         ),
       ),
     );
@@ -1110,7 +1158,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.groups_rounded, size: 18, color: AppStitchTheme.primary),
               SizedBox(width: 8),
@@ -1168,7 +1216,7 @@ class _AttendanceHistoryPageState extends State<AttendanceHistoryPage> with Safe
   // ───────────────────── loading / error / empty ─────────────────────
   Widget _buildSkeleton() => const PageSkeleton();
   Widget _buildErrorState() => EmptyState.error(title: 'Could not load your attendance', message: 'Check your connection and try again.', onAction: _fetchAttendanceHistory);
-  Widget _buildEmptyState() => const EmptyState(icon: Icons.calendar_month_rounded, title: 'No attendance yet', message: 'Your days show up here after your first check in.');
+  Widget _buildEmptyState() => EmptyState(icon: Icons.calendar_month_rounded, title: 'No attendance yet', message: 'Your days show up here after your first check in.');
 }
 
 class _RingPainter extends CustomPainter {

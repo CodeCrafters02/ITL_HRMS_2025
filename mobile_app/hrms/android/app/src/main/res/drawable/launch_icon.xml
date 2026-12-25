@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group android:scaleX="0.21918" android:scaleY="0.21918" android:translateX="24.548" android:translateY="47.123">
+        <path android:fillColor="#5271FF" android:pathData="M385,363 L410,350 L448,377 C470,400 530,400 552,377 L590,350 L615,363 L571,408 C520,470 508,540 504,625 Q500,636 496,625 C492,540 480,470 429,408 Z"/>
+        <path android:fillColor="#5271FF" android:pathData="M440,323 a60,60 0 1,0 120,0 a60,60 0 1,0 -120,0 Z"/>
+        <path android:fillColor="#1A00AB" android:pathData="M278,326 C310,352 350,382 378,381 C405,380 430,352 446,342 L458,365 C425,400 412,440 412,490 C413,540 425,580 446,627 Q445,633 441,627 C420,560 370,440 292,383 C270,366 255,355 245,344 C228,322 250,306 278,326 Z"/>
+        <path android:fillColor="#1A00AB" android:pathData="M312,305 a60,60 0 1,0 120,0 a60,60 0 1,0 -120,0 Z"/>
+        <group android:scaleX="-1" android:translateX="1000">
+            <path android:fillColor="#004AAD" android:pathData="M278,326 C310,352 350,382 378,381 C405,380 430,352 446,342 L458,365 C425,400 412,440 412,490 C413,540 425,580 446,627 Q445,633 441,627 C420,560 370,440 292,383 C270,366 255,355 245,344 C228,322 250,306 278,326 Z"/>
+            <path android:fillColor="#004AAD" android:pathData="M312,305 a60,60 0 1,0 120,0 a60,60 0 1,0 -120,0 Z"/>
+        </group>
+        <path android:fillColor="#5BC5F2" android:pathData="M185,440 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0 Z"/>
+        <path android:fillColor="#004AAD" android:pathData="M203,588 a53,53 0 1,0 106,0 a53,53 0 1,0 -106,0 Z"/>
+        <path android:fillColor="#1A00AB" android:pathData="M776,473 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0 Z"/>
+        <path android:fillColor="#1A00AB" android:pathData="M671,609 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0 Z"/>
+        <path android:fillColor="#5BC5F2" android:pathData="M868,554 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0 Z"/>
+    </group>
+</vector>

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/done_tick.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/sheet_shell.dart';
 import '../../utils/text.dart';
@@ -85,7 +86,7 @@ class _WFHRequestPageState extends State<WFHRequestPage>
       builder: (context) => _WFHRequestForm(
         onSubmitted: () {
           _loadData();
-          _showSuccess('Request sent');
+          if (mounted) showDone(this.context, 'Request sent');
         },
               ),
     );
