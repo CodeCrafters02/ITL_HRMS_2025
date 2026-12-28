@@ -616,6 +616,7 @@ class AuthService {
   // Refresh token
   /// True only when the server itself said the sign-in is no longer valid.
   static bool _refreshRefused = false;
+  static bool get refreshRefused => _refreshRefused;
 
   static Future<ApiResponse<String>> refreshToken() async {
     _refreshRefused = false;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hrms/constants/app_pages.dart';
@@ -13,12 +14,34 @@ import 'package:hrms/services/app_entry.dart';
 import 'package:hrms/services/net.dart';
 import 'package:hrms/services/quick_links.dart';
 import 'package:hrms/widgets/done_tick.dart';
+import 'package:hrms/theme/app_stitch_theme.dart';
 import 'package:hrms/widgets/offline_bar.dart';
+import 'package:hrms/widgets/offline_view.dart';
+import 'package:hrms/widgets/page_reload.dart';
+import 'package:hrms/widgets/page_states.dart';
 import 'package:hrms/widgets/people_mark.dart';
 import 'package:hrms/widgets/request_steps.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Opened extends StatefulWidget {
+  const _Opened(this.onOpen);
+  final VoidCallback onOpen;
+  @override
+  State<_Opened> createState() => _OpenedState();
+}
+
+class _OpenedState extends State<_Opened> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onOpen();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Align(alignment: Alignment.topLeft, heightFactor: 1, child: Text('page'));
+}
 
 String bearer(int user) => 'Bearer x.${base64Url.encode(utf8.encode('{"user_id":$user}'))}.y';
 
@@ -28,10 +51,18 @@ void main() {
   late SavingClient app;
   final leave = Uri.parse('http://hr.test/leave/');
 
+  setUpAll(() async {
+    final font = FontLoader('Nunito');
+    for (final w in const [400, 600, 700, 800, 900]) {
+      font.addFont(rootBundle.load('assets/fonts/Nunito-$w.ttf'));
+    }
+    await font.load();
+  });
   setUp(() async {
     SharedPreferences.setMockInitialValues({'username': 'a@b.c'});
     dotenv.loadFromString(envString: 'API_BASE_URL=http://hr.test');
     Net.reset();
+    Net.rests = const [];
     Net.probe = () async => up ? null : throw http.ClientException('Failed host lookup');
     await SavedAnswers.clear();
     up = true;
@@ -53,6 +84,7 @@ void main() {
       expect(old.body, fresh.body);
       expect(old.statusCode, 200);
       await pumpEventQueue();
+      await Net.check();
       expect(Net.link.value, Link.offline);
       expect(Net.savedAt.value, isNotNull);
     });
@@ -104,33 +136,200 @@ void main() {
       await pumpEventQueue();
       expect(Net.link.value, Link.online);
     });
-    testWidgets('the bar appears, never covers the page, and offers to reload', (t) async {
+    test('a short break is not called offline, a real one is', () async {
+      Net.rests = const [Duration(milliseconds: 20), Duration(milliseconds: 20)];
+      var fails = 2, asked = 0;
+      Net.probe = () async {
+        asked++;
+        if (fails-- > 0) throw http.ClientException('Failed host lookup');
+      };
+      Net.lost('x');
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect((asked, Net.link.value), (3, Link.online));
+      fails = 3;
+      await Net.check();
+      expect(Net.link.value, Link.offline);
+    });
+    test('a dropped connection is tried once more before the page fails', () async {
+      var n = 0;
+      final c = SavingClient(MockClient((r) async => ++n == 1 ? throw http.ClientException('Connection closed') : http.Response('{}', 200)));
+      expect((await c.get(leave, headers: {'Authorization': bearer(1)})).statusCode, 200);
+      expect((n, Net.link.value), (2, Link.online));
+    });
+    test('failures in the background say nothing, and pages load again on return', () async {
+      final before = Net.reloads.value;
+      Net.away();
+      up = false;
+      Net.lost('x', shown: DateTime.now());
+      await pumpEventQueue();
+      expect(Net.link.value, Link.online);
+      up = true;
+      Net.here();
+      await pumpEventQueue();
+      expect((Net.link.value, Net.reloads.value, Net.savedAt.value), (Link.online, before + 1, null));
+    });
+    test('one slow page does not start again and again', () async {
+      final before = Net.reloads.value;
+      for (var i = 0; i < 4; i++) {
+        Net.lost('x', shown: DateTime.now());
+        await pumpEventQueue();
+      }
+      expect((Net.reloads.value, Net.returned.value), (before + 1, Back.old));
+    });
+
+    Future<void> open(WidgetTester t, Widget page) async {
       t.view.physicalSize = const Size(320, 640);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(
         builder: (_, c) => MediaQuery.withClampedTextScaling(minScaleFactor: 1.3, child: OfflineFrame(child: c!)),
-        home: const Scaffold(body: Align(alignment: Alignment.topLeft, child: Text('page'))),
+        home: Scaffold(body: page),
       ));
-      expect(t.getTopLeft(find.text('page')).dy, 0);
+    }
+
+    Future<void> settle(WidgetTester t) async {
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    testWidgets('the offline page opens by itself and leads back to the same page', (t) async {
+      var opened = 0;
+      await open(t, PageReload(child: _Opened(() => opened++)));
+      expect((t.getTopLeft(find.text('page')).dy, find.byType(OfflineView).evaluate().length), (0, 0));
       up = false;
       Net.lost('x', shown: DateTime.now());
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 400));
-      expect(find.text('You are offline'), findsOneWidget);
-      expect(find.textContaining('still work, as of'), findsOneWidget);
-      expect(t.getTopLeft(find.text('page')).dy, greaterThan(40));
+      await settle(t);
+      expect(find.byType(OfflineView).hitTestable(), findsOneWidget);
+      expect(find.text('page').hitTestable(), findsNothing);
+      await t.tap(find.text('Go to current page'));
+      await settle(t);
+      expect((find.byType(OfflineView).evaluate().length, opened), (0, 1));
+      expect(find.text('page').hitTestable(), findsOneWidget);
+      expect(t.getTopLeft(find.text('page')).dy, greaterThan(30));
+      // Still offline a few checks later: it does not open again.
+      await t.pump(const Duration(seconds: 11));
+      await settle(t);
+      expect(find.byType(OfflineView), findsNothing);
+      await t.tap(find.textContaining('You are offline. Saved'));
+      await settle(t);
       up = true;
       await t.tap(find.text('Try again'));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 400));
-      expect(find.text('You are back online'), findsOneWidget);
-      final before = Net.reloads.value;
-      await t.tap(find.text('Reload'));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 400));
-      expect(Net.reloads.value, before + 1);
+      await settle(t);
+      expect((opened, find.text('You are back online').evaluate().length), (2, 1));
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
       expect(find.text('You are back online'), findsNothing);
+      up = false;
+      Net.lost('x');
+      await settle(t);
+      expect(find.byType(OfflineView), findsOneWidget);
+      Net.reset();
+      await t.pump(const Duration(seconds: 2));
+    });
+    testWidgets('the offline page closes by itself when the connection returns', (t) async {
+      var opened = 0;
+      await open(t, PageReload(child: _Opened(() => opened++)));
+      up = false;
+      Net.lost('x');
+      await settle(t);
+      up = true;
+      await t.tap(find.text('Try again'));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.descendant(of: find.byType(OfflineView), matching: find.text('You are back online')), findsOneWidget);
+      expect(find.text('Go to current page').hitTestable(), findsNothing);
+      await t.pump(const Duration(seconds: 1));
+      await settle(t);
+      expect((find.byType(OfflineView).evaluate().length, find.text('You are back online').evaluate().length, opened), (0, 0, 2));
+      expect(t.getTopLeft(find.text('page')).dy, 0);
+      Net.reset();
+    });
+    testWidgets('typed text is kept until the person taps Reload', (t) async {
+      var opened = 0;
+      await open(t, PageReload(child: Column(children: [_Opened(() => opened++), const TextField()])));
+      await t.enterText(find.byType(TextField), 'my reason');
+      up = false;
+      Net.lost('x', shown: DateTime.now());
+      await settle(t);
+      expect(find.byType(OfflineView), findsNothing);
+      up = true;
+      await t.tap(find.text('Try again'));
+      await settle(t);
+      expect((opened, find.text('my reason').evaluate().length), (1, 1));
+      await t.tap(find.text('Reload'));
+      await settle(t);
+      expect((opened, find.text('my reason').evaluate().length), (2, 0));
+      Net.reset();
+    });
+    testWidgets('a page under another one loads again when it is back in front', (t) async {
+      var opened = 0;
+      await open(t, PageReload(child: _Opened(() => opened++)));
+      final nav = t.state<NavigatorState>(find.byType(Navigator));
+      nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('form'))));
+      await settle(t);
+      up = false;
+      Net.lost('x');
+      await settle(t);
+      up = true;
+      await Net.check();
+      await settle(t);
+      expect(opened, 1);
+      nav.pop();
+      await settle(t);
+      await settle(t);
+      expect(opened, 2);
+      Net.reset();
+    });
+    for (final size in const [Size(280, 653), Size(320, 568), Size(412, 915), Size(568, 320), Size(844, 390), Size(800, 1280), Size(1280, 800)]) {
+      for (final scale in const [1.0, 2.0]) {
+        testWidgets('offline page and card fit $size at text $scale', (t) async {
+          t.view.physicalSize = size;
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+          up = false;
+          await t.pumpWidget(MaterialApp(
+            theme: AppStitchTheme.lightTheme(),
+            builder: (_, c) => MediaQuery.withClampedTextScaling(minScaleFactor: scale, child: OfflineFrame(child: c!)),
+            home: Scaffold(body: EmptyState.error(onAction: () {})),
+          ));
+          Net.lost('x', shown: DateTime.now());
+          await settle(t);
+          final mine = find.byType(OfflineView).hitTestable();
+          final page = find.widgetWithText(ElevatedButton, 'Go to current page');
+          if (scale == 1 && size.height > 330) expect(t.getBottomLeft(find.widgetWithText(TextButton, 'Try again')).dy, lessThanOrEqualTo(size.height));
+          await t.ensureVisible(page);
+          await t.pump();
+          await t.tap(page);
+          await settle(t);
+          expect(mine, findsOneWidget);
+          expect(find.byType(OfflineArt), findsOneWidget);
+          if (scale == 1) expect(t.getBottomLeft(find.widgetWithText(ElevatedButton, 'Try again')).dy, lessThanOrEqualTo(size.height));
+          await t.tap(find.textContaining('You are offline').first);
+          await settle(t);
+          await t.ensureVisible(find.widgetWithText(ElevatedButton, 'Try again'));
+          expect(t.takeException(), isNull);
+          Net.reset();
+        });
+      }
+    }
+    testWidgets('a page with nothing saved shows the offline page and tries again by itself', (t) async {
+      var loads = 0;
+      await open(t, EmptyState.error(title: 'Could not load your leave', onAction: () => loads++));
+      expect(find.text('Could not load your leave'), findsOneWidget);
+      up = false;
+      Net.lost('x');
+      await settle(t);
+      await t.tap(find.text('Go to current page'));
+      await settle(t);
+      expect(find.byType(OfflineView), findsOneWidget);
+      expect(find.text('Could not load your leave'), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      up = true;
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
+      expect((loads, find.byType(OfflineView).evaluate().length), (1, 0));
       Net.reset();
     });
   });

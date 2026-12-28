@@ -40,6 +40,9 @@ class StitchBackground extends StatelessWidget {
     };
   }
 
+  /// What sits above a page uses this, so it looks like one sky.
+  static Color get top => _sky(dayPartAt(DateTime.now())).first;
+
   static const _glows = {DayPart.morning: Color(0xFFFFF2D8), DayPart.day: Color(0xFFFFFFFF), DayPart.evening: Color(0xFFFFF1E6)};
 
   @override

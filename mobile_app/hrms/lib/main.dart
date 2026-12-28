@@ -8,6 +8,7 @@ import 'services/app_entry.dart';
 import 'services/app_update.dart';
 import 'services/net.dart';
 import 'widgets/offline_bar.dart';
+import 'widgets/page_reload.dart';
 import 'pages/auth/register_page.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -105,11 +106,20 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdate.check());
   }
 
+  /// Back closes the offline page, not the page under it.
+  @override
+  Future<bool> didPopRoute() async {
+    final covered = OfflineFrame.covered.value;
+    OfflineFrame.covered.value = false;
+    return covered;
+  }
+
   /// The admin may have changed the colours while the app was in the background.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) Net.away();
     if (state != AppLifecycleState.resumed) return;
-    if (Net.link.value != Link.online) Net.check();
+    Net.here();
     BrandService.refresh();
     AppUpdate.check();
   }
@@ -131,7 +141,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         themeMode: ThemeMode.light,
         builder: (_, child) => OfflineFrame(child: child!),
         home: AuthWrapper(
-          authenticatedChild: const EmployeeHubPage(),
+          authenticatedChild: const PageReload(child: EmployeeHubPage()),
           unauthenticatedChild: const LoginPage(),
         ),
         routes: {

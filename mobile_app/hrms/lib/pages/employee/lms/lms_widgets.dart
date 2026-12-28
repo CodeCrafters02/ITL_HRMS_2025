@@ -334,17 +334,7 @@ class ErrorRetry extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => EmptyState(
-    icon: Icons.cloud_off_rounded,
-    title: 'Could not load this',
-    message: 'Check your connection and try again.',
-    action: FilledButton.icon(
-      onPressed: onRetry,
-      style: lmsPrimaryButton(height: 44),
-      icon: const Icon(Icons.refresh_rounded, size: 18),
-      label: const Text('Try again'),
-    ),
-  );
+  Widget build(BuildContext context) => app.EmptyState.error(message: 'Check your connection and try again.', onAction: onRetry);
 }
 
 ButtonStyle lmsPrimaryButton({double height = 48, Color? color}) => FilledButton.styleFrom(

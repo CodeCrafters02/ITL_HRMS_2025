@@ -1,19 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../services/net.dart';
 import '../theme/app_stitch_theme.dart';
 import '../theme/brand.dart';
 import '../utils/performance_helper.dart';
+import 'offline_view.dart';
 
 bool _still(BuildContext context) => MediaQuery.disableAnimationsOf(context) || !PerformanceHelper.enableAnimations;
 
 /// Shown when a list is empty or could not load: what it means and what to do next.
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.icon, required this.title, this.message, this.actionLabel, this.onAction, Color? color}) : _color = color;
+  const EmptyState({super.key, required this.icon, required this.title, this.message, this.actionLabel, this.onAction, Color? color}) : _color = color, _failed = false;
 
   const EmptyState.error({super.key, this.message, this.onAction, this.title = 'Could not load this'})
       : icon = Icons.cloud_off_rounded,
         actionLabel = 'Try again',
-        _color = AppStitchTheme.danger;
+        _color = AppStitchTheme.danger,
+        _failed = true;
 
   final IconData icon;
   final String title;
@@ -21,10 +24,13 @@ class EmptyState extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final Color? _color;
+  final bool _failed;
   Color get color => _color ?? AppStitchTheme.primary;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _failed && onAction != null ? _LoadsAgain(onAction!, _say(context)) : _say(context);
+
+  Widget _say(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return Center(
       child: SingleChildScrollView(
@@ -73,6 +79,42 @@ class EmptyState extends StatelessWidget {
   }
 
   Widget _dot(double s, Color c) => Container(width: s, height: s, decoration: BoxDecoration(shape: BoxShape.circle, color: c));
+}
+
+/// Tries again by itself when the connection returns, and says so while there is none.
+class _LoadsAgain extends StatefulWidget {
+  const _LoadsAgain(this.load, this.problem);
+  final VoidCallback load;
+  final Widget problem;
+
+  @override
+  State<_LoadsAgain> createState() => _LoadsAgainState();
+}
+
+class _LoadsAgainState extends State<_LoadsAgain> {
+  @override
+  void initState() {
+    super.initState();
+    Net.retries.addListener(_again);
+  }
+
+  @override
+  void dispose() {
+    Net.retries.removeListener(_again);
+    super.dispose();
+  }
+
+  // After the next frame, because the whole page may be starting again already.
+  void _again() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.load();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder(valueListenable: Net.link, builder: (_, link, _) => link == Link.online ? widget.problem : const OfflineView());
 }
 
 /// Grey card shapes that breathe while a page loads.

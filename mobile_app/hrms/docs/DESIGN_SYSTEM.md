@@ -52,7 +52,9 @@ The admin picks three colours, a name and a logo on the website under Branding a
 | Opening and saving files with the login | `file_actions` |
 | Tick after sending or finishing | `done_tick` (`showDone`) |
 | How far a request has come | `request_steps` (only steps that really exist) |
-| No connection bar and saved pages | `offline_bar`, `services/net.dart` (every GET is kept a week, removed at log out) |
+| No connection card and saved pages | `offline_bar`, `services/net.dart` (every GET is kept a week, removed at log out; never judged while the app is in the background) |
+| Offline page | `offline_view`. `OfflineFrame` opens it over the app when the connection goes (not while someone types); "Go to current page" closes it. `EmptyState.error` shows it on a page with nothing saved |
+| Loading again when the connection returns | `page_reload` (waits while text is typed), `EmptyState.error` |
 | New version bar | `offline_bar`, `services/app_update.dart` (Android, Play Store installs only; Later hides it for a day) |
 | List of pages for search and quick links | `constants/app_pages.dart` (add new pages here) |
 | Check-in widget and app icon shortcuts | `services/app_entry.dart`, `CheckInWidget.kt` |

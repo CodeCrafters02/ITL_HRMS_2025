@@ -71,7 +71,7 @@ class EmployeeService {
           }
 
           // Token refresh failed, return the 401 response
-          await AuthService.logout();
+          if (AuthService.refreshRefused) await AuthService.logout();
           return response;
         }
       }

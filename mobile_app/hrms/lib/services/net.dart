@@ -10,6 +10,9 @@ import '../config/api_config.dart';
 
 enum Link { online, offline, unreachable }
 
+/// After the connection returned: pages were loaded again, one waits because of typed text, or one may be out of date.
+enum Back { no, done, waiting, old }
+
 /// Whether the app can reach the server, and how old the information on the screen is.
 class Net {
   Net._();
@@ -19,14 +22,32 @@ class Net {
   /// When the saved information on the screen was loaded. Null while everything is fresh.
   static final savedAt = ValueNotifier<DateTime?>(null);
 
-  /// The connection returned and the open page may still show old information.
-  static final returned = ValueNotifier(false);
+  /// What to say after the connection returned.
+  static final returned = ValueNotifier(Back.no);
 
-  /// Goes up when the person asks to load the open page again.
+  /// True while the server is being asked whether it is there.
+  static final checking = ValueNotifier(false);
+
+  /// Goes up when open pages should load again.
   static final reloads = ValueNotifier(0);
 
-  static bool _missed = false, _asking = false;
+  /// Goes up when anything that failed to load should try again.
+  static final retries = ValueNotifier(0);
+
+  /// The person tapped Reload, so typed text no longer holds a page back.
+  static bool asked = false;
+
+  /// Set by a page that did not reload because something is typed on it.
+  static bool held = false;
+
+  static bool _missed = false, _asking = false, _away = false;
   static Timer? _again, _hide;
+  static DateTime? _quietly;
+
+  /// Rests between the questions before the app says there is no connection.
+  @visibleForTesting
+  static List<Duration> rests = _rests;
+  static const _rests = [Duration(seconds: 1), Duration(seconds: 2)];
 
   /// How to ask the server for a sign of life. Any answer counts.
   static Future<void> Function() probe = _ask;
@@ -46,20 +67,41 @@ class Net {
     if (link.value == Link.online) check();
   }
 
-  /// One request can fail by accident, so the server is asked once more before saying anything.
+  /// The app went to the background. Phones cut its connection there, which says nothing about the internet.
+  static void away() {
+    _away = true;
+    _again?.cancel();
+    _again = null;
+  }
+
+  static void here() {
+    _away = false;
+    if (_missed || link.value != Link.online) check();
+  }
+
+  /// Requests fail by accident when a phone wakes up or changes network, so the server is asked a few times before saying anything.
   static Future<void> check() async {
-    if (_asking) return;
-    _asking = true;
-    try {
-      await probe();
-      _asking = false;
-      reached();
-    } catch (e) {
-      _asking = false;
-      link.value = _kind(e);
-      returned.value = false;
-      _again ??= Timer.periodic(const Duration(seconds: 8), (_) => check());
+    if (_asking || _away) return;
+    _asking = checking.value = true;
+    final rest = link.value == Link.online ? rests : const <Duration>[];
+    Object? problem;
+    for (var i = 0; i <= rest.length && !_away; i++) {
+      if (i > 0) await Future<void>.delayed(rest[i - 1]);
+      try {
+        await probe();
+        problem = null;
+        break;
+      } catch (e) {
+        problem = e;
+      }
     }
+    _asking = checking.value = false;
+    if (problem == null) return reached();
+    _missed = true;
+    if (_away) return;
+    link.value = _kind(problem);
+    returned.value = Back.no;
+    _again ??= Timer.periodic(const Duration(seconds: 5), (_) => check());
   }
 
   static Link _kind(Object e) {
@@ -69,27 +111,50 @@ class Net {
 
   static void reached() {
     if (_asking) return;
-    final was = link.value != Link.online;
+    final was = link.value != Link.online, missed = _missed, old = savedAt.value != null;
     link.value = Link.online;
     _again?.cancel();
     _again = null;
-    if ((was || savedAt.value != null) && _missed) {
-      returned.value = true;
-      _hide?.cancel();
-      _hide = Timer(const Duration(seconds: 12), forget);
-    }
     _missed = false;
+    if (!missed && !was) return;
+    // A single slow page must not start again and again.
+    final now = DateTime.now();
+    final often = !was && _quietly != null && now.difference(_quietly!) < const Duration(minutes: 5);
+    if (often) {
+      if (old) _say(Back.old);
+      return;
+    }
+    if (!was) _quietly = now;
+    held = false;
+    if (was || old) {
+      savedAt.value = null;
+      reloads.value++;
+    }
+    retries.value++;
+    if (held) {
+      _say(was ? Back.waiting : Back.old);
+    } else if (was) {
+      _say(Back.done);
+    }
+  }
+
+  static void _say(Back what) {
+    returned.value = what;
+    _hide?.cancel();
+    _hide = Timer(Duration(seconds: what == Back.done ? 4 : 20), forget);
   }
 
   static void forget() {
     _hide?.cancel();
-    returned.value = false;
+    returned.value = Back.no;
     if (link.value == Link.online) savedAt.value = null;
   }
 
   static void reload() {
     forget();
+    asked = true;
     reloads.value++;
+    asked = false;
   }
 
   @visibleForTesting
@@ -97,10 +162,12 @@ class Net {
     _again?.cancel();
     _hide?.cancel();
     _again = _hide = null;
-    _missed = _asking = false;
+    _missed = _asking = _away = asked = held = checking.value = false;
+    _quietly = null;
+    rests = _rests;
     link.value = Link.online;
     savedAt.value = null;
-    returned.value = false;
+    returned.value = Back.no;
     probe = _ask;
   }
 }
@@ -218,6 +285,11 @@ class SavingClient extends http.BaseClient {
     }
   }
 
+  Future<(http.StreamedResponse, Uint8List)> _load(http.BaseRequest request) async {
+    final r = await _inner.send(request);
+    return (r, await r.stream.toBytes());
+  }
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.url.host != Uri.parse(ApiConfig.baseUrl).host) return _inner.send(request);
@@ -232,10 +304,16 @@ class SavingClient extends http.BaseClient {
         return r;
       }
       final (r, bytes) = await () async {
-        final r = await _inner.send(request);
-        return (r, await r.stream.toBytes());
+        try {
+          return await _load(request);
+        } on Exception catch (e) {
+          // The phone may have dropped an idle connection, so a page is asked for once more.
+          if (Net.link.value != Link.online || (e is! http.ClientException && e is! SocketException)) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return _load(http.Request('GET', request.url)..headers.addAll(request.headers));
+        }
       }()
-          .timeout(saved == null ? const Duration(minutes: 5) : const Duration(seconds: 20));
+          .timeout(saved == null ? const Duration(minutes: 5) : Duration(seconds: Net.link.value == Link.online ? 20 : 4));
       Net.reached();
       if (r.statusCode == 200 && (r.headers['content-type'] ?? '').contains('json')) {
         unawaited(SavedAnswers.write(who, url, utf8.decode(bytes, allowMalformed: true), round));

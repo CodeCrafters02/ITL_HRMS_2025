@@ -149,7 +149,7 @@ class HttpClientService {
           }
 
           // Token refresh failed, logout user
-          await AuthService.logout();
+          if (AuthService.refreshRefused) await AuthService.logout();
           return response; // Return the original 401 response
         }
       }
