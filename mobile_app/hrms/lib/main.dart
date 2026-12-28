@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'config/env.dart';
 import 'pages/employee/search_page.dart';
 import 'services/app_entry.dart';
+import 'services/app_update.dart';
 import 'services/net.dart';
 import 'widgets/offline_bar.dart';
 import 'pages/auth/register_page.dart';
@@ -101,6 +102,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.initState();
     _chatProvider = ChatProvider();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdate.check());
   }
 
   /// The admin may have changed the colours while the app was in the background.
@@ -109,6 +111,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) return;
     if (Net.link.value != Link.online) Net.check();
     BrandService.refresh();
+    AppUpdate.check();
   }
 
   @override
